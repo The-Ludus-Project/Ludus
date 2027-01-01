@@ -8554,8 +8554,10 @@ the mirrored blocker to the saved knife-edge World and runs
 the installed template's measure and resolve passes for this test only.
 They generate and trace one connection per non-null draw on the GPU, then
 reduce three raw powers at the same receiver. Read records 0, 1 and 2 as
-slice, uniform and midpoint power respectively. The field lanes are unused.
-There is no complex field for the whole source.
+slice, uniform and midpoint power respectively. The first pair of field
+lanes holds the complex probe for draw zero, or zero for a null. The
+project uses the diffracted pair for the power second moment and the
+mean without interference. There is no complex field for the whole source.
 
 Each estimator uses 16,384 draws. Addressed key 3690, scope zero, event
 equal to the draw index and dimensions 0–2 reproduce the slice draws.
@@ -8578,6 +8580,64 @@ dimensionless powers for the saved World with the partial blocker.
 
 Dropping the interference term raised CPU midpoint power to 0.40502495.
 See the [GPU coverage ledger](gpu-coverage-ledger.md) for physical backend gaps.
+
+#### Bind a straight diffraction boundary
+
+Use `OpticalBoundary` in `<ludus/graphics/renderer/optical_slice.hpp>`
+for the single-edge experiment in [#4711](https://github.com/The-Ludus-Project/Ludus/issues/4711).
+Choose **Block Only**, keep the detector footprint at one and provide the
+World source ID and its current nonzero publication generation. Rebind
+after an edit. Call `ValidateOpticalBoundary` before publishing the graph.
+On failure, show `DescribeOpticalBoundary` and retain the previous measurement.
+`MeasureBoundaryPower` revalidates the binding before freezing the CPU scene.
+
+| Boundary model | Admitted geometry | Proposal support |
+| --- | --- | --- |
+| `AnalyticLine` | One rigid half-plane with its edge on the world Y axis. Mesh blockers are allowed. | The line has no endpoints. Every signed root in the rectangle is eligible. |
+| `MeshSegment` | One static opaque triangle in the Z = 0 plane. Exactly two corners lie on the Y axis. Their order is increasing Y, independent of index order. The third determines the opaque side. | The entire stationary interval must lie strictly between those endpoints. The opaque part of the direct crossing must fit on the face. |
+
+Both use the absorbing straight-edge coefficient of the
+[#3689 detector](https://github.com/The-Ludus-Project/Ludus/issues/3689).
+For source height s, receiver height t and transverse distances p and q
+to the line, the stationary height is (q s + p t)/(p + q). Its extrema
+over the source occur at the two limiting heights and the minimum and
+maximum p. Check those four combinations and the projected face width
+before sampling. A clipped domain fails the experiment. An endpoint hit
+or an explicit `FiniteTip` request reports `UnsupportedTip`. This model
+omits corner diffraction, additional edges of the triangle, shared
+wedges and multiple scattering.
+
+After admission, both adapters use the [#3690](https://github.com/The-Ludus-Project/Ludus/issues/3690)
+two-root area map above. Replay a draw with `DrawOpticalSlice({key, index})`
+and check its density with `EvaluateOpticalSliceDensity(draw.OffsetWorld)`
+for a sample. The segment test never renormalizes the density or adds
+nulls. The source tests repeat the comparison with keys 3690 and 4711.
+For N independent draws the estimated standard error is
+sqrt((second moment − mean²)/(N − 1)). Midpoints are deterministic.
+
+A Field without a feature adapter fails at
+`Bench / Optical / Connections → boundary → Field → enumerate edges`.
+Set `BoundedField::IsBoundaryExcluded` explicitly to omit its diffraction.
+The installed graph still selects TriangleBvh, Analytic and Field for
+both nearest surface and any blocker. Test the direct ray and both edge
+legs with those blockers. A failed march leaves the result unresolved.
+The standard coherent detector keeps its previous Field restriction.
+
+In the installed test, `GetSliceBoundary` reads the active screen or
+constructs the ordered edge from the triangle. `MeasureSceneBoundaryPoint`
+clips the stationary point again before accumulating the field. Move the
+same Field into the beam and repeat both representations. Require matched
+CPU probes and means within 1e-10, GPU complex distance at most 0.0015
+and absolute errors at most 0.004 for power, second moment and
+power without interference. These are raw linear values.
+
+On Apple M5 Metal at `a9f7d6cc2`, midpoint power for the line and
+segment agreed to 1e-10. Both changed from 0.48703441 to 0.25821763
+when the Field entered the beam. Across the original mesh blocker
+and all four line/segment and Field placements, the largest absolute
+differences from the CPU were 1.25e-6 for the complex probe, 7.74e-5
+for the mean, 9.96e-5 for the second moment and 6.20e-5 for the
+no-interference control, rounded up.
 
 #### Audit measurement ownership
 
@@ -9783,6 +9843,22 @@ the class, the pass when there is one, and both repairs:
    graph. **Back** in the canvas returns to where you were.
 4. Choose **Show in World** to return to the object.
 
+To start from a camera decision, choose **Inspect camera culling** in
+**Scene participation**. The panel switches to the drawing World. It picks
+the first incorrect rejection if a selector failed, otherwise an off-camera
+receiver, then a retained receiver. Read its source ID, World bounds in
+metres and pass totals in the **Receiver** row. Choose **Show in World** to
+locate it. The source number belongs to this extraction. Use the World
+object identity across edits.
+
+![Scene participation for a culled receiver with a separate shadow pass](images/camera-candidates.png)
+
+In this panel fixture, source 17 lies outside the camera. Two of nine
+receivers remain in the color pass. The house can still cast a shadow.
+An overflow or unsafe rejection reports the full scan that replaced the
+candidate list. See [camera preparation](../architecture/rendering-algorithms.md#raster-camera-preparation)
+for the host interface and measurement limits.
+
 | Status | Meaning |
 | --- | --- |
 | Covered | A pass serves the object. *Approximate* marks shadow maps. *Culled, off camera* means only the direct view skips it; blockers and reflected surfaces still take part |
@@ -9836,8 +9912,9 @@ readback. No extra attachment aliasing is enabled. Query work still uses
 the existing empty results (miss for closest and clear for visibility)
 and keeps off-camera blockers.
 
-The installed `ludus_sdk_render_graph_runtime_consumer` repeats each of
-seven World edits with pruning off and on in all three execution modes.
+The installed `ludus_sdk_render_graph_runtime_consumer` runs nine World
+edits for each of three camera traversals. Each edit runs with pruning off
+and on in all three execution modes, for 162 captures in total.
 It checks every exported byte against the direct control, the generation
 and pipeline counts, and the last writer after pane removal and reinsertion.
 Its timings include recording, submission, completion, export readback and
@@ -13198,10 +13275,12 @@ scene geometry cast shadows.
 
 A caster's plane holds only on its own facet. Extended past a convex edge, it
 passes in front of the next facet and darkens it, which drew specks near the
-terminator of a sphere. When the four comparisons disagree, the resolve looks
-for a texel whose plane the receiver lies on, within the same tolerance. It
-extends that plane to the other texels and counts a texel as lit when its
-stored caster is not in front of the plane. The bias stays at 0.001, so shadows
+terminator of a sphere. The resolve looks for a
+texel whose plane the receiver lies on, within the same tolerance. It extends
+that plane to the other texels and counts a texel as lit when its stored caster
+is not in front of the plane. Only receivers whose four comparisons disagree
+change. The resolve selects these results without branching, because the
+[Windows Server software adapter limits how deeply branches nest](../architecture/windows-direct3d12.md). The bias stays at 0.001, so shadows
 still start where objects touch. Slight unevenness can remain in the last dim
 band beside the terminator, where no sampled texel stores the receiver's facet.
 
@@ -15946,12 +16025,11 @@ What each fixture establishes:
   each activation it reads the exported color back through the RHI and compares
   every byte with the compiled-header frame. The masked graph must also keep its
   covered half and leave the discarded half at the cleared background.
-- The native consumer also edits a World in one activated `scene_domains` graph:
-  empty, one plate, off camera, back in view, a transparent pane, both removed and
-  the plate inserted again. After each edit it compares the pass report, the
-  plate's roles and the pixels with the table in
-  `tests/sdk_consumer/scene_lifecycle.h`, and checks that no pipeline was
-  prepared. An Editor preview test runs the same table.
+- The native consumer and Editor preview use the same nine edits in
+  `tests/sdk_consumer/scene_lifecycle.h` for each camera traversal. They
+  check counts, role coverage, every pixel and generation reuse in
+  `scene_domains`. The consumer also checks the prepared pipeline count.
+  See the [comparison](../architecture/rendering-algorithms.md#raster-camera-preparation).
 - Editor `[render-graph]` tests cover canonical JSON bytes, draft/save separation,
   undo coalescing, save conflicts, snapshots and diagnostic navigation. They run
   the real CLI to check that the editor and CLI produce the same plan and the same

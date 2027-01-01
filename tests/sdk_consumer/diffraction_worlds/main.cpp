@@ -106,6 +106,8 @@ struct Experiment final
     renderer::RenderGraphMesh Blocker;
     renderer::RenderGraphItem Item;
     usize MeshCount = 0;
+    renderer::BoundedField Field;
+    bool HasField = false;
     bool HasLight = false;
     bool HasDetector = false;
 };
@@ -380,6 +382,10 @@ renderer::SceneShaderInputs MakeInputs(const Experiment& experiment) noexcept
     inputs.Lights = {&experiment.Light, 1};
     inputs.AnalyticSurfaces = {experiment.Surfaces.GetData(), experiment.SurfaceCount};
     inputs.DetectorOrNull = &experiment.Detector;
+    if (experiment.HasField == true)
+    {
+        inputs.Fields = {&experiment.Field, 1};
+    }
     return inputs;
 }
 /// The renderer must see every authored edge once, with its identity, place and opaque side.
@@ -573,8 +579,9 @@ bool DrawCells(GraphRun& inoutRun,
     renderer::RenderGraph* graphOrNull = inoutRun.Activation.GetActiveOrNull();
     rhi::SubmissionToken completion;
     rhi::BufferHandle buffer;
-    const usize records = experiment.MeshCount == 0 ? usize{experiment.Detector.Columns} * experiment.Detector.Rows
-                                                    : LUDUS_SLICE_METHOD_COUNT;
+    const usize records = experiment.MeshCount == 0 && experiment.HasField == false
+                              ? usize{experiment.Detector.Columns} * experiment.Detector.Rows
+                              : LUDUS_SLICE_METHOD_COUNT;
     return graphOrNull != nullptr &&
            graphOrNull->Render(inoutRun.Surface, EXTENT, EXTENT, completion) == Status::Ready &&
            WaitUntilReady("drawing", Status::Pending, [&] { return rhi::GetStatus(inoutRun.Device, completion); }) ==
@@ -800,11 +807,118 @@ bool CheckSlice(GraphRun& inoutRun, const Experiment& experiment, const Powers& 
         {
             return Refuse("Unresolved or stale optical power record.");
         }
-        LUDUS_LOG_INFO(LOG_DIFFRACTION, "Method {} GPU relative power {}", index, record.Cell.RelativePower);
-        if (math::IsFinite(record.Cell.RelativePower) == false ||
-            math::Abs(record.Cell.RelativePower - powers[index].Mean) > POWER_TOLERANCE)
+        const renderer::OpticalPower& power = powers[index];
+        const float64 probeError = wave_test::ComputeDistance(record.Cell.Field, power.Probe);
+        const float64 meanError = math::Abs(record.Cell.RelativePower - power.Mean);
+        const float64 momentError = math::Abs(record.Cell.DiffractedField.Real - power.SecondMoment);
+        const float64 controlError = math::Abs(record.Cell.DiffractedField.Imaginary - power.WithoutInterference);
+        LUDUS_LOG_INFO(LOG_DIFFRACTION,
+                       "Method {} GPU power {}, errors field {} mean {} second {} control {}",
+                       index,
+                       record.Cell.RelativePower,
+                       probeError,
+                       meanError,
+                       momentError,
+                       controlError);
+        if ((probeError <= FIELD_TOLERANCE && meanError <= POWER_TOLERANCE && momentError <= POWER_TOLERANCE &&
+             controlError <= POWER_TOLERANCE) == false)
         {
-            return Refuse("GPU optical power differs from the CPU mean.");
+            return Refuse("GPU coherent probe or raw power statistics differ from the CPU.");
+        }
+    }
+    return true;
+}
+
+// Keep the saved half-plane's World identity and negative-X covered side. Switch only its representation.
+// The Field moves from a clear position onto some incident legs and stays in both visibility collections.
+bool CheckAdapters(GraphRun& inoutRun, const Experiment& saved) noexcept
+{
+    constexpr usize CORNERS = 3;
+    constexpr StaticArray<math::Vector3, CORNERS> SCREEN_WORLD{{{-1, 0, 0}, {0, 1, 0}, {0, -1, 0}}};
+    constexpr uint64 FIELD_ID = 4711;
+    constexpr float32 BLOCKER_X_WORLD = 0.035F;
+    constexpr float32 BLOCKER_Z_WORLD = 0.25F;
+    constexpr math::Vector3 HALF_EXTENT_WORLD{0.01F, 0.025F, 0.001F};
+    constexpr float64 MATCH = 1e-10;
+    using Model = renderer::OpticalBoundaryModel;
+    using Method = renderer::OpticalIntegration;
+    constexpr StaticArray<Method, LUDUS_SLICE_METHOD_COUNT> METHODS{{Method::Slice, Method::Uniform, Method::Midpoint}};
+    Experiment experiment = saved;
+    experiment.HasField = true;
+    experiment.Field.SourceId = FIELD_ID;
+    experiment.Field.HalfExtent = HALF_EXTENT_WORLD;
+    experiment.Item.SourceId = experiment.Surfaces[0].SourceId;
+    experiment.Blocker.Geometry = {SCREEN_WORLD.GetData(), CORNERS, INDICES.GetData(), CORNERS};
+    float64 clearPower = 0;
+    for (const bool isBlocked : {false, true})
+    {
+        experiment.Field.FieldToWorld.Translation = {isBlocked == true ? BLOCKER_X_WORLD : 1, 0, BLOCKER_Z_WORLD};
+        Powers reference{};
+        for (const Model model : {Model::AnalyticLine, Model::MeshSegment})
+        {
+            experiment.SurfaceCount = model == Model::AnalyticLine ? 1 : 0;
+            experiment.MeshCount = model == Model::MeshSegment ? 1 : 0;
+            renderer::RenderGraphSceneDescription scene;
+            scene.SourceGeneration = inoutRun.Revision + 1;
+            scene.HasMaterialInterface = true;
+            scene.Meshes = {&experiment.Blocker, experiment.MeshCount};
+            scene.Items = {&experiment.Item, experiment.MeshCount};
+            const renderer::OpticalBoundary boundary{{experiment.Item.SourceId, scene.SourceGeneration}, model};
+            experiment.Field.IsBoundaryExcluded = false;
+            scene.Inputs = MakeInputs(experiment);
+            if (renderer::ValidateOpticalBoundary(scene, boundary) !=
+                renderer::OpticalBoundaryStatus::MissingFieldBoundary)
+            {
+                return Refuse("Expected a missing Field edge adapter.");
+            }
+            experiment.Field.IsBoundaryExcluded = true;
+            const renderer::OpticalBoundaryStatus admission = renderer::ValidateOpticalBoundary(scene, boundary);
+            if (admission != renderer::OpticalBoundaryStatus::Ready)
+            {
+                LUDUS_LOG_INFO(LOG_DIFFRACTION, "{}", renderer::DescribeOpticalBoundary(admission));
+                return false;
+            }
+            Powers powers{};
+            for (usize index = 0; index < METHODS.GetSize(); ++index)
+            {
+                renderer::OpticalPower& power = powers[index];
+                if (renderer::MeasureBoundaryPower(scene,
+                                                   SCENE_BYTES,
+                                                   boundary,
+                                                   METHODS[index],
+                                                   LUDUS_SLICE_KEY,
+                                                   power) != Status::Ready)
+                {
+                    return Refuse("Cannot evaluate the bound optical connection.");
+                }
+                if (model == Model::AnalyticLine)
+                {
+                    reference[index] = power;
+                }
+                else if (math::Abs(reference[index].Mean - power.Mean) > MATCH ||
+                         wave_test::ComputeDistance(reference[index].Probe, power.Probe) > MATCH ||
+                         reference[index].Nulls != power.Nulls)
+                {
+                    return Refuse("Representation changed the matched interior field or area proposal.");
+                }
+            }
+            LUDUS_LOG_INFO(LOG_DIFFRACTION,
+                           "Mesh {} Field in beam {} CPU midpoint {}",
+                           experiment.MeshCount,
+                           isBlocked,
+                           powers[2].Mean);
+            if (CheckSlice(inoutRun, experiment, powers) == false)
+            {
+                return false;
+            }
+        }
+        if (isBlocked == false)
+        {
+            clearPower = reference[2].Mean;
+        }
+        else if (clearPower - reference[2].Mean <= POWER_TOLERANCE)
+        {
+            return Refuse("Excluding diffraction also lost the Field shadow.");
         }
     }
     return true;
@@ -915,7 +1029,7 @@ int Run(const InputFile& package, const InputFile& world, RunMode mode) noexcept
     LUDUS_LOG_INFO(LOG_DIFFRACTION, "{} on adapter {}", world.Name, info.Adapter.Name.GetData());
     if (isSlice == true)
     {
-        return CheckSlice(run, experiments[0], powers) == true ? 0 : 1;
+        return CheckSlice(run, experiments[0], powers) == true && CheckAdapters(run, experiments[0]) == true ? 0 : 1;
     }
     for (usize index = 0; index < experiments.GetSize(); ++index)
     {

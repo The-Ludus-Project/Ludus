@@ -495,11 +495,16 @@ bool RenderGraphImages(const Device& device,
     REQUIRE(initialized == S::Ready);
     REQUIRE((source == ColorSource::FirstResource || HYBRID_RAY_PASS_INDEX < plan.Passes.GetSize()));
     const uint32 colorResource = source == ColorSource::FirstResource ? 0 : plan.Passes[HYBRID_RAY_PASS_INDEX].Color;
+    using ludus::content::render_graph_format::CameraTraversal;
     uint64 revision = 0;
-    for (LinearImage* image : {&outBlockerVisible, &outBlockerOffscreen})
+    LinearImage moved{};
+    for (LinearImage* image : {&outBlockerVisible, &outBlockerOffscreen, &moved})
     {
+        // Keep the box outside the second camera window. Its shadow must move with it.
+        scene.Items[1].MeshToWorld.Translation.Y = image == &moved ? BLOCKER_MAXIMUM_WORLD.Y : 0;
         const float32 offsetWorld = image == &outBlockerVisible ? BLOCKER_VISIBLE_CAMERA_OFFSET_WORLD : 0;
         scene.Cameras[0].WorldToClip = BuildCamera(offsetWorld);
+        scene.Cameras[0].Preparation.Traversal = CameraTraversal::SharedGroups;
         ++revision;
         UpdateGraph(graph, scene, revision);
         LinearImage firstFrame{};
@@ -511,7 +516,17 @@ bool RenderGraphImages(const Device& device,
         {
             CHECK(firstFrame == *image);
         }
+        // A change to camera preparation alone cannot remove the caster from the light or ray view.
+        for (const CameraTraversal method : {CameraTraversal::FullScan, CameraTraversal::Compact})
+        {
+            scene.Cameras[0].Preparation.Traversal = method;
+            UpdateGraph(graph, scene, ++revision);
+            LinearImage comparison{};
+            ReadGraphImage(device, graph, colorResource, comparison);
+            CHECK(comparison == *image);
+        }
     }
+    CHECK(moved != outBlockerOffscreen);
     return true;
 }
 
@@ -626,8 +641,7 @@ void RenderReferenceImages(const Device& device,
 }
 } // namespace
 
-TEST_CASE("Raster shadows and RT1 keep an offscreen blocker's shadow",
-          "[render-graph][gpu][hybrid-shadows][reference-compute]")
+TEST_CASE("RT1 keeps an offscreen blocker's shadow", "[render-graph][gpu][hybrid-shadows][reference-compute]")
 {
     Device device(false);
     const float32 litRadiance = ComputeLitRadiance();
@@ -662,7 +676,14 @@ TEST_CASE("Raster shadows and RT1 keep an offscreen blocker's shadow",
         // Float32 RT1 transport against the float64 BSDF evaluation of the same profile.
         RequireNoMisclassification(Compare(*image, offsetWorld, litRadiance), 1e-4F * litRadiance + 1e-6F, 0);
     }
+}
 
+TEST_CASE("Camera traversal preserves a moving offscreen blocker and its raster shadow",
+          "[render-graph][gpu][hybrid-shadows][camera-candidates][reference-compute]")
+{
+    Device device(false);
+    const float32 litRadiance = ComputeLitRadiance();
+    INFO("expected lit radiance=" << litRadiance);
     // Raster baseline: the default clustered deferred graph's cached directional shadow map.
     LinearImage rasterVisible{};
     LinearImage rasterOffscreen{};

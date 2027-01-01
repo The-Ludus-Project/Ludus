@@ -134,6 +134,7 @@ private:
 
     QPointer<RenderPreview> mPreview;
     QString mWorldPath;
+    QString mViewportFolder;
     QVector<RenderGraphCaptureTarget> mTargets;
     QVector<CandidateControls> mCandidates;
     QVector<ExperimentCameraPose> mPoses;

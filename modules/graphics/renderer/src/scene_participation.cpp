@@ -112,9 +112,12 @@ bool IsOutsideCameras(const SceneMember& member, BorrowedView<const ViewDescript
         math::Frustum frustum;
         math::FrustumRelation relation = math::FrustumRelation::Intersecting;
         // An unusable camera proves nothing, so the member keeps counting as in view.
-        if (math::TryExtractFrustum(camera.WorldToClip, math::FrustumMode::FinitePerspectiveOrOrthographic, frustum) !=
+        const math::FrustumMode mode = camera.InfiniteFar == true ? math::FrustumMode::InfiniteReverseZPerspective
+                                                                  : math::FrustumMode::FinitePerspectiveOrOrthographic;
+        if (camera.Reference == true ||
+            math::TryExtractFrustum(camera.WorldToClip, mode, frustum) != math::MathStatus::Success ||
+            math::TryClassifyAabb(frustum, member.BoundsWorld, camera.CullMargin, relation) !=
                 math::MathStatus::Success ||
-            math::TryClassifyAabb(frustum, member.BoundsWorld, 0, relation) != math::MathStatus::Success ||
             relation != math::FrustumRelation::Outside)
         {
             return false;
@@ -446,6 +449,8 @@ SceneParticipationRecord GetMemberParticipation(const SceneRoleRules& rules,
                                                 BorrowedView<const ViewDescription> cameras) noexcept
 {
     SceneParticipationRecord record = ClassifyMember(rules, member, role);
+    record.HasBounds = member.HasBounds;
+    record.BoundsWorld = member.BoundsWorld;
     record.IsOutsideView = IsOutsideCameras(member, cameras);
     return record;
 }

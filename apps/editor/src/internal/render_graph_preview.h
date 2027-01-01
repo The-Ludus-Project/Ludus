@@ -548,6 +548,9 @@ public:
     /// Members, pass service and pass work of one extraction of the active graph; SceneRevision is zero without one.
     [[nodiscard]] graphics::renderer::SceneParticipationReport
     GetSceneParticipationReport(graphics::renderer::SceneExtraction extraction) const noexcept;
+    /// Find a drawing receiver to inspect, preferring a false negative, then a culled source, then a retained one.
+    /// Resolves only on request against this generation's World names. Empty if none is addressable.
+    [[nodiscard]] QString FindCameraExample() const;
     /// Changes whenever GetObjectParticipation may answer differently. Cheap enough to compare each tick.
     [[nodiscard]] QByteArray GetParticipationIdentity() const;
     /// Pixels and main reason of the latched failure colour, or empty; part of GetDisplayStatus.

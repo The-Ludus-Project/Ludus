@@ -1,3 +1,4 @@
+#include "internal/file_input.hpp"
 #include <ludus/audio/content/definitions.h>
 #include <ludus/content/json.h>
 
@@ -132,6 +133,26 @@ uint32 Index(std::span<const std::string_view> names, std::string_view name) noe
     return static_cast<uint32>(names.size());
 }
 } // namespace
+ContentStatus InspectSourceFile(std::string_view root,
+                                const ludus::content::Resource& source,
+                                SourceInfo& outInfo,
+                                std::span<float32> peaks) noexcept
+{
+    const std::string_view path = source.Path.View();
+    if (source.Type != ludus::content::Kind::AudioSource ||
+        (path.ends_with(".wav") == false && path.ends_with(".flac") == false))
+    {
+        return ContentStatus::Invalid;
+    }
+    internal::FileInput input;
+    const ContentStatus status = input.File.Open(root, path);
+    if (status != ContentStatus::Ok)
+    {
+        return status;
+    }
+    const SourceFormat format = path.ends_with(".flac") ? SourceFormat::Flac : SourceFormat::Wav;
+    return InspectSource(input, format, outInfo, peaks) == Status::Ok ? ContentStatus::Ok : ContentStatus::Invalid;
+}
 ContentStatus ReadSound(std::string_view json, Sound& output, Diagnostic& diagnostic) noexcept
 {
     ludus::content::JsonDocument doc;

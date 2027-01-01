@@ -184,6 +184,11 @@ bool MultiplyDivide(uint64 value, uint64 multiplier, uint64 divisor, DivisionRes
 }
 } // namespace
 
+bool AreMusicLayersAligned(const SourceInfo& first, const SourceInfo& second) noexcept
+{
+    return first.Frames == second.Frames && first.SampleRate == second.SampleRate && first.Channels == second.Channels;
+}
+
 bool IsDynamicMusicDocument(std::string_view json) noexcept
 {
     ludus::content::JsonDocument document;

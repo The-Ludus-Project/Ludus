@@ -955,6 +955,8 @@ TEST_CASE("Hybrid rough reflections of offscreen geometry match the oracle and R
     renderer::RenderGraph graph;
     REQUIRE(Poll(graph, graph.Initialize(device.Handle, plan, programs, nullptr, WIDTH, HEIGHT)) == S::Ready);
     GraphScene scene;
+    // The compact receiver list must leave offscreen reflection sources in the ray domain.
+    scene.Cameras[0].Preparation.Traversal = ludus::content::render_graph_format::CameraTraversal::Compact;
 
     StaticArray<StaticArray<LinearImage, CHECKPOINT_COUNT>, STATE_COUNT> checkpoints{};
     uint64 revision = 0;

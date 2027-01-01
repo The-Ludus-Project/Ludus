@@ -1,8 +1,12 @@
 #include "internal/audio_preview.h"
 #include "internal/content_import.h"
+#include "internal/score_audition.h"
 #include <ludus/audio/audio_source.h>
 #include <ludus/audio/content/loader.h>
 #include <ludus/foundation/base/assert.hpp>
+#include <ludus/foundation/base/pointer.hpp>
+#include <ludus/foundation/containers/span_compatibility.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/threading/worker_queue.hpp>
 
 #include <QByteArray>
@@ -18,8 +22,15 @@ namespace ludus::editor
 using namespace foundation;
 namespace
 {
+constexpr uint32 OFFLINE_UPDATES_PER_SECOND = 60;
+constexpr uint32 OFFLINE_FRAMES = audio::DEFAULT_SAMPLE_RATE / OFFLINE_UPDATES_PER_SECOND;
+constexpr audio::ChannelLayout OFFLINE_LAYOUT = audio::ChannelLayout::Stereo;
+constexpr usize OFFLINE_SAMPLES = static_cast<usize>(OFFLINE_FRAMES) * audio::ChannelCount(OFFLINE_LAYOUT);
+/// Bound retries when even the two steady sections cannot share the stream pool.
+constexpr uint64 HANDOFF_WAIT_TICKS = uint64{10} * OFFLINE_UPDATES_PER_SECOND;
+constexpr uint64 TRANSPORT_INTERVAL_TICKS = 6;
 constexpr uint32 PREVIEW_POLL_INTERVAL_MICROSECONDS = 16667;
-}
+} // namespace
 struct AudioPreview::Impl final
 {
     explicit Impl(AudioPreview* preview) : Preview(preview) {}
@@ -34,6 +45,9 @@ struct AudioPreview::Impl final
     bool StopCommand = false;
     bool MusicCommand = false;
     bool ImportCommand = false;
+    ScoreRequest Request;
+    ScoreControl Control;
+    bool HasControl = false;
     QString File;
     QString Id;
     QString Root;
@@ -63,21 +77,22 @@ struct AudioPreview::Impl final
     }
     void Run() noexcept
     {
-        audio::BusConfig buses[3];
+        audio::BusConfig buses[std::size(PREVIEW_BUSES)];
         buses[0].ParentIndex = audio::kNoParent;
         buses[1].ParentIndex = 0;
         buses[2].ParentIndex = 0;
-        audio::GroupConfig groups[2];
-        const std::string_view busNames[] = {"master", "sfx", "music"}, groupNames[] = {"default", "impacts"};
-        const audio::content::Routing routing{busNames, groupNames};
+        StaticArray<audio::GroupConfig, std::size(PREVIEW_GROUPS)> groups{};
         audio::AudioSystem system;
         audio::SystemConfig config;
         config.SystemMode = audio::Mode::Device;
         config.Buses = buses;
-        config.Groups = groups;
+        config.Groups = MakeSpan(groups);
         const auto init = system.Initialize(config);
+        bool isOffline = false;
         if (init != audio::Status::Ok)
         {
+            config.SystemMode = audio::Mode::Offline;
+            isOffline = system.Initialize(config) == audio::Status::Ok;
             Q_EMIT Preview->Message(QStringLiteral("Audio device: ") + QString::fromUtf8(audio::ToString(init)));
         }
         audio::content::Loader loader(system);
@@ -85,17 +100,28 @@ struct AudioPreview::Impl final
         audio::content::Lease lease{};
         bool hasLease = false, pending = false;
         audio::VoiceHandle voice{};
+        UniquePtr<ScoreAudition> playing;
+        UniquePtr<ScoreAudition> preparing;
+        uint64 preparationEpoch = 0;
+        uint64 retryTick = 0;
+        uint64 firstCapacityTick = 0;
         uint64 tick = 0;
         while (Closing.load(std::memory_order_acquire) == false)
         {
             bool command = false, stop = false, isMusic = false, import = false;
             QString root, file, importId;
+            ScoreRequest request;
+            ScoreControl control;
+            bool hasControl = false;
             uint64 epoch = 0;
             audio::content::Sound sound;
             audio::content::Music music;
             {
                 const QMutexLocker locker(&Mutex);
                 command = HasCommand;
+                hasControl = HasControl;
+                control = Control;
+                HasControl = false;
                 epoch = Epoch.load(std::memory_order_relaxed);
                 if (command)
                 {
@@ -105,6 +131,7 @@ struct AudioPreview::Impl final
                     root = Root;
                     file = File;
                     importId = Id;
+                    request = Request;
                     sound = Sound;
                     music = Music;
                     HasCommand = false;
@@ -114,9 +141,30 @@ struct AudioPreview::Impl final
             {
                 loader.Cancel();
                 pending = false;
+                preparing.Reset();
                 if (stop)
                 {
+                    playing.Reset();
                     system.StopAll();
+                }
+                else if (request.Run != 0)
+                {
+                    preparationEpoch = epoch;
+                    retryTick = 0;
+                    if (init == audio::Status::Ok || isOffline == true)
+                    {
+                        preparing.Reset(new (std::nothrow) ScoreAudition(system, request));
+                    }
+                    if (preparing.Get() == nullptr || preparing->Begin() == false)
+                    {
+                        preparing.Reset();
+                        Q_EMIT Preview->Transport(
+                            request.Run,
+                            init == audio::Status::Ok || isOffline == true
+                                ? QStringLiteral("Cannot prepare this score. Check the ID and catalog, then retry.")
+                                : QStringLiteral("No playback device. Connect an output and reopen the project."));
+                        Q_EMIT Preview->Rejected(request.Run, playing.Get() != nullptr ? playing->Run() : 0);
+                    }
                 }
                 else if (import)
                 {
@@ -182,11 +230,99 @@ struct AudioPreview::Impl final
                                                     : QStringLiteral("Draft preparation rejected."));
                 }
             }
+            if (preparing.Get() != nullptr && tick >= retryTick)
+            {
+                // A retry already holds the complete score and stinger leases.
+                const content::Status status = retryTick == 0 ? preparing->Poll(PREVIEW_ROUTING) : content::Status::Ok;
+                if (Closing.load(std::memory_order_acquire) == true ||
+                    Epoch.load(std::memory_order_acquire) != preparationEpoch)
+                {
+                    preparing.Reset();
+                }
+                else if (status != content::Status::Pending)
+                {
+                    const audio::Status start =
+                        status == content::Status::Ok ? preparing->Start() : audio::Status::InvalidArgument;
+                    if (start == audio::Status::Ok)
+                    {
+                        playing = Move(preparing);
+                        if (hasLease == true)
+                        {
+                            (void)system.Stop(voice);
+                            (void)loader.Release(lease);
+                            hasLease = false;
+                            voice = {};
+                        }
+                    }
+                    else if (start == audio::Status::StreamCapacity && playing.Get() != nullptr &&
+                             (retryTick == 0 || tick - firstCapacityTick < HANDOFF_WAIT_TICKS))
+                    {
+                        // Service and render the old transition below, including its outgoing fade.
+                        // Start retires partial preparations, so the candidate can retry intact.
+                        if (retryTick == 0)
+                        {
+                            firstCapacityTick = tick;
+                            Q_EMIT Preview->Transport(preparing->Run(),
+                                                      QStringLiteral("Waiting for streams. Stop the score to cancel."),
+                                                      true);
+                        }
+                        retryTick = tick + TRANSPORT_INTERVAL_TICKS;
+                    }
+                    else
+                    {
+                        Q_EMIT Preview->Transport(
+                            preparing->Run(),
+                            start == audio::Status::StreamCapacity
+                                ? QStringLiteral("No free streams. Stop the current score and retry the audition.")
+                                : QStringLiteral(
+                                      "Cannot play %1. Check the bus, source IDs, aligned loops and non-looping "
+                                      "accents. Stop other streams and retry.")
+                                      .arg(preparing->Dependency()));
+                        Q_EMIT Preview->Rejected(preparing->Run(), playing.Get() != nullptr ? playing->Run() : 0);
+                        preparing.Reset();
+                    }
+                }
+            }
+            if (isOffline == true && (playing.Get() != nullptr || preparing.Get() != nullptr))
+            {
+                StaticArray<float32, OFFLINE_SAMPLES> output{};
+                if (system.RenderOffline(MakeSpan(output),
+                                         OFFLINE_LAYOUT,
+                                         audio::BufferLayout::Interleaved,
+                                         OFFLINE_FRAMES) != audio::Status::Ok &&
+                    playing.Get() != nullptr)
+                {
+                    Q_EMIT Preview->Transport(playing->Run(), QStringLiteral("Offline mix failed. Restart the score."));
+                    Q_EMIT Preview->Rejected(playing->Run(), 0);
+                    playing.Reset();
+                }
+            }
+            if (playing.Get() != nullptr)
+            {
+                if (hasControl == true && control.Run == playing->Run())
+                {
+                    const audio::Status result = playing->Control(control);
+                    if (result != audio::Status::Ok && result != audio::Status::Pending)
+                    {
+                        Q_EMIT Preview->Message(
+                            QStringLiteral(
+                                "Control rejected (%1). Wait for the current cue or restart from a connected section.")
+                                .arg(QString::fromUtf8(audio::ToString(result))));
+                    }
+                }
+                const QString report = playing->Update();
+                if (tick % TRANSPORT_INTERVAL_TICKS == 0)
+                {
+                    Q_EMIT Preview->Transport(
+                        playing->Run(),
+                        isOffline == true ? QStringLiteral("Offline · no output device · ") + report : report);
+                }
+            }
             if (pending)
             {
                 ludus::content::Diagnostic diagnostic;
                 audio::content::Lease candidate;
-                const auto result = loader.Poll(routing, candidate, diagnostic);
+                const content::Status result = loader.Poll(PREVIEW_ROUTING, candidate, diagnostic);
                 if (result != ludus::content::Status::Pending)
                 {
                     pending = false;
@@ -215,6 +351,7 @@ struct AudioPreview::Impl final
                         }
                         if (status == audio::Status::Ok)
                         {
+                            playing.Reset();
                             if (previousVoice.IsValid())
                             {
                                 (void)system.Stop(previousVoice);
@@ -257,6 +394,8 @@ struct AudioPreview::Impl final
             }
             QThread::usleep(PREVIEW_POLL_INTERVAL_MICROSECONDS);
         }
+        preparing.Reset();
+        playing.Reset();
         loader.Cancel();
         system.StopAll();
         (void)system.BeginShutdown();
@@ -316,6 +455,7 @@ void AudioPreview::Play(const QString& root, const audio::content::Sound& sound)
         return;
     }
     const QMutexLocker locker(&Impl_->Mutex);
+    Impl_->Request = {};
     Impl_->Root = root;
     Impl_->Sound = sound;
     Impl_->ImportCommand = false;
@@ -332,6 +472,7 @@ void AudioPreview::Play(const QString& root, const audio::content::Music& music)
         return;
     }
     const QMutexLocker locker(&Impl_->Mutex);
+    Impl_->Request = {};
     Impl_->Root = root;
     Impl_->Music = music;
     Impl_->ImportCommand = false;
@@ -340,6 +481,37 @@ void AudioPreview::Play(const QString& root, const audio::content::Music& music)
     Impl_->Epoch.fetch_add(1, std::memory_order_release);
     Impl_->HasCommand = true;
 }
+void AudioPreview::Audition(const ScoreRequest& request)
+{
+    if (start() == false)
+    {
+        Q_EMIT Transport(request.Run, QStringLiteral("Preview worker unavailable. Reopen the project and retry."));
+        Q_EMIT Rejected(request.Run, 0);
+        return;
+    }
+    const QMutexLocker locker(&Impl_->Mutex);
+    Impl_->Request = request;
+    Impl_->ImportCommand = false;
+    Impl_->StopCommand = false;
+    Impl_->HasControl = false;
+    Impl_->Epoch.fetch_add(1, std::memory_order_release);
+    Impl_->HasCommand = true;
+}
+void AudioPreview::Control(const ScoreControl& control)
+{
+    if (Impl_ != nullptr)
+    {
+        const QMutexLocker locker(&Impl_->Mutex);
+        if (Impl_->HasControl == true && (Impl_->Control.Operation != ScoreControl::Action::Intensity ||
+                                          control.Operation != ScoreControl::Action::Intensity))
+        {
+            Q_EMIT Message(QStringLiteral("Another control is pending. Retry on the next beat."));
+            return;
+        }
+        Impl_->Control = control;
+        Impl_->HasControl = true;
+    }
+}
 void AudioPreview::Import(const ContentImportSource& source)
 {
     if (start() == false)
@@ -347,6 +519,7 @@ void AudioPreview::Import(const ContentImportSource& source)
         return;
     }
     const QMutexLocker locker(&Impl_->Mutex);
+    Impl_->Request = {};
     Impl_->Root = source.Root;
     Impl_->File = source.File;
     Impl_->Id = source.Id;

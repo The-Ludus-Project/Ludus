@@ -443,6 +443,123 @@ Intent per primitive, provider or detector remains proposed.
   diagnostics separately. Retire old resources after all producers and
   consumers complete. Reinsert the first SDF without rebuilding shader source.
 
+### Raster camera preparation
+
+The host can select a preparation method per raster view without recooking
+the graph. Set `ViewDescription::Preparation.Traversal` before submitting the
+view. This is a host program for mesh receivers. It adds no shader stage,
+serialized pointer, native acceleration build or reference transport path.
+The RHI still owns native builds and their lifetime.
+
+| Method | Work before sorting |
+| --- | --- |
+| `FullScan` | Test each receiver against the frustum and margin. Use this as the correctness control. |
+| `SharedGroups` | Reuse the snapshot's group bounds, testing individual bounds for intersecting groups. This remains the default. |
+| `Compact` | Produce a complete ordered list of indices in the existing sort workspace. Consume this prefix before sorting can overwrite it. |
+
+In `Compact`, an optional `ViewDescription::SelectCameraGeometryOrNull`
+receives batches of up to `CameraPreparationPlan::BATCH_CAPACITY` records
+in extraction order. Each record pairs a source ID with conservative World
+bounds. Read only the supplied live extent. Write one retain bit per entry.
+A missing program uses the engine frustum test. A supplied program is
+checked against that same test, including the view's cull margin. This
+qualification cost is part of traversal.
+
+`CameraPreparationReport::InputCount` counts all eligible receivers in
+the pass. Empty input invokes no program and produces zero candidates.
+The compact output capacity is the smaller of the requested capacity
+and the renderer's reserved slots. Zero capacity is valid. If another
+receiver is needed, discard the prefix and rescan the full pass.
+`HasOverflow` identifies exhaustion. `FirstFalseNegative` records the first
+unsafe rejection and its bounds. `Retained` always describes the complete
+result, including fallback. An invalid method rejects the update.
+
+Each camera or resize prepares a new selection. A mesh revision change
+invalidates cached local bounds. With unchanged geometry the participation
+table can refit instance bounds after a transform edit. A content update
+rebuilds the raster snapshot. Neither a failed reload nor a pending update
+replaces the drawing generation's results. In-flight views keep their own
+packets. Overlays, foliage, light views and ray queries retain independent
+traversal. The [Editor inspector](../development/render-graph-authoring.md#see-how-one-object-takes-part)
+looks up the drawing extraction on demand.
+
+#### Reproduce the comparison
+
+Run `ludus_renderer_tests "[camera-candidates]"`, the Editor test
+`"World edits reproduce*"` and the installed SDK's
+`ludus_sdk_render_graph_runtime_consumer`. Both hosts replay
+`tests/sdk_consumer/scene_lifecycle.h` at 96 × 64. Start empty, insert the
+plate, add a transparent pane, move the pane out, mirror it on return,
+turn the camera away, return without the pane, reinsert it and remove
+everything. The expected triangle covers exactly 384 pixels when present.
+Every pixel must match the background or the expected color within one
+RGBA8 code after blending. The Editor repeats with object inspection off.
+
+Run `ludus_renderer_render_tests "[camera-candidates]"` to compare
+clustered raster shadows against the analytic projection independently
+of the RT1 reference captures. On Linux with llvmpipe, use the CI setting
+`GALLIVM_PERF=nopt` for this correctness check.
+
+Set `ShouldMeasurePreparation` to record snapshot and receiver times.
+Camera zero also requests CPU submission timing from preparation for
+encoding through the single-call `Render` submission, excluding readback.
+The installed consumer checks six captures per edit across execution modes
+and pruning settings. It emits a single camera sample from the direct
+capture with pruning enabled, after the unpruned control. Each host emits
+27 samples per replay. The original measurements below predate this
+additional execution-mode comparison.
+
+Each `camera,` line gives method, edit, inputs, retained count, snapshot
+and traversal nanoseconds summed across passes, CPU submission nanoseconds,
+whole-submission GPU nanoseconds (−1 if unavailable), peak RHI logical
+resource bytes, peak RHI host bytes and leaf tests. Peaks span the device
+storage epoch. They measure neither process RSS nor physical VRAM.
+
+#### Software Vulkan measurements
+
+On 2026-12-30, revision `af836df96` ran on Debian 13 with Mesa 25.0.7
+llvmpipe (LLVM 19.1.7, 256 bits). The focused offscreen Qt preview and
+relocated SDK consumer each ran nine times. Each process ran FullScan,
+SharedGroups and Compact in that order. Each row contains 81 frames with
+object inspection disabled. Across each nine-frame sequence all methods
+retained 9 of 12 receiver occurrences, with identical pixel checks and
+no overflow. The two passes hold at most one receiver each. SharedGroups
+resolved every group without a leaf test. The other methods each made
+12 leaf tests per sequence.
+
+| Host | Method | Snapshot µs | Traversal µs | CPU submission µs | GPU p50 / p95 ms | Peak logical / host bytes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Editor | FullScan | 12.90 | 4.45 | 154.31 | 16.87 / 95.15 | 50,808 / 2,977,528 |
+| Editor | SharedGroups | 10.36 | 4.10 | 139.97 | 11.14 / 103.94 | 50,808 / 2,977,528 |
+| Editor | Compact | 11.94 | 4.79 | 143.44 | 8.01 / 54.69 | 50,808 / 2,977,528 |
+| SDK | FullScan | 11.21 | 4.00 | 151.76 | 9.04 / 47.80 | 100,560 / 2,977,218 |
+| SDK | SharedGroups | 11.38 | 4.28 | 152.77 | 7.94 / 55.48 | 100,560 / 2,977,218 |
+| SDK | Compact | 10.39 | 4.61 | 148.21 | 12.46 / 67.78 | 100,560 / 2,977,218 |
+
+CPU columns are medians. GPU p95 uses nearest rank. Peak bytes include
+earlier work in the same process. The Editor inspection run deliberately
+rejects the mirrored pane once and verifies that its identity and pixels
+survive fallback. The timed replay uses the built-in selector.
+
+A separate focused replay of the clustered raster shadow fixture compared
+the three methods with a visible blocker, then an offscreen blocker, then
+the same offscreen blocker translated 0.4 m vertically. The images matched
+across methods at each pose and the shadow moved. The initial cold run
+with default Mesa settings exceeded the 180-second submission deadline.
+The standalone raster case passed all 121 assertions both on a warm cache
+and with an empty Mesa shader cache under `GALLIVM_PERF=nopt`. It
+misclassified none of the 5,456 visible-pose or 5,932 offscreen-pose
+interior pixels. The separate RT1 capture exceeded its deadline. Native
+reflection testing skipped because this adapter lacks inline ray queries.
+
+**Keep SharedGroups.** Compact increased median CPU traversal on both
+hosts. Its GPU median improved in the preview and regressed in the app.
+These software submissions shared CPU time with builds. The fixed order,
+cold starts and tiny scene limit what can be inferred about total cost.
+No physical speedup is established. See the
+[GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger) for
+hardware gaps.
+
 ## Combining transport results
 
 Declare the target measurement and who estimates each contribution. For a

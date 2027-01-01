@@ -3,6 +3,7 @@
 #include "internal/render_graph_scene_domains.h"
 
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/geometry.hpp>
 
 #include <QAbstractItemView>
 #include <QComboBox>
@@ -31,7 +32,8 @@ bool AreAlike(const renderer::SceneParticipationRecord& left, const renderer::Sc
 {
     return left.Role == right.Role && left.Class == right.Class && left.Status == right.Status &&
            left.Pass == right.Pass && left.IsApproximate == right.IsApproximate &&
-           left.IsOutsideView == right.IsOutsideView;
+           left.IsOutsideView == right.IsOutsideView && left.HasBounds == right.HasBounds &&
+           (left.HasBounds == false || left.SourceId == right.SourceId);
 }
 
 QString DescribeStatus(const RenderGraphParticipationRow& row)
@@ -145,6 +147,36 @@ QString DescribeSceneParticipation(const renderer::SceneParticipationRecord& rec
                                              "comes back into view.")
                             : QStringLiteral(" The object is outside the camera's view and still takes part.");
             }
+            if (record.HasBounds == true)
+            {
+                const math::Aabb3& bounds = record.BoundsWorld;
+                text += QStringLiteral(" Source %1 has World bounds (%2, %3, %4) to (%5, %6, %7) m.")
+                            .arg(record.SourceId)
+                            .arg(static_cast<float64>(bounds.Min.X))
+                            .arg(static_cast<float64>(bounds.Min.Y))
+                            .arg(static_cast<float64>(bounds.Min.Z))
+                            .arg(static_cast<float64>(bounds.Max.X))
+                            .arg(static_cast<float64>(bounds.Max.Y))
+                            .arg(static_cast<float64>(bounds.Max.Z));
+            }
+            const renderer::CameraPreparationReport& selection = record.Preparation;
+            if (selection.InputCount != 0)
+            {
+                text += QStringLiteral(" Camera candidates in this pass: %1 of %2.")
+                            .arg(selection.Retained)
+                            .arg(selection.InputCount);
+                if (selection.HasOverflow == true)
+                {
+                    text += QStringLiteral(" Capacity %1 was exceeded. A full scan replaced the list.")
+                                .arg(selection.Capacity);
+                }
+                if (selection.FirstFalseNegative.SourceId != 0)
+                {
+                    text += QStringLiteral(" The selector incorrectly rejected source %1. A full scan restored it. "
+                                           "Check its World bounds and camera margin.")
+                                .arg(selection.FirstFalseNegative.SourceId);
+                }
+            }
             return text;
         }
         case renderer::SceneParticipation::IntentionallyExcluded:
@@ -235,6 +267,14 @@ RenderGraphSceneParticipationView::RenderGraphSceneParticipationView(QWidget* pa
     mShowObject = new QPushButton(QStringLiteral("Show in World"), this);
     mShowObject->setObjectName(QStringLiteral("renderGraphParticipationShowObject"));
     objectRow->addWidget(mExtraction, 1);
+    mInspectCamera = new QPushButton(QStringLiteral("Inspect camera culling"), this);
+    mInspectCamera->setObjectName(QStringLiteral("renderGraphInspectCamera"));
+    mInspectCamera->setToolTip(QStringLiteral("Inspect a rejected receiver, or a retained one if none were culled."));
+    connect(mInspectCamera, &QPushButton::clicked, this, [this]() {
+        mExtraction->setCurrentIndex(0);
+        Q_EMIT CameraExampleRequested();
+    });
+    layout->addWidget(mInspectCamera);
     objectRow->addWidget(mShowObject);
     layout->addLayout(objectRow);
     mRows = new QTableWidget(0, COLUMN_COUNT, this);
@@ -317,6 +357,7 @@ void RenderGraphSceneParticipationView::SetSnapshot(const RenderGraphParticipati
                             .arg(snapshot.PendingMembers);
     }
     mObject->setText(object);
+    mInspectCamera->setVisible(snapshot.HasCameraCandidates);
     mShowObject->setVisible(hasObject);
     mOpenPass->setVisible(hasObject);
     mEditDomains->setVisible(snapshot.HasGraph);

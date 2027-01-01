@@ -556,6 +556,47 @@ TEST_CASE(
     delete legacyViewOrNull;
 }
 
+TEST_CASE("Reopen a single-output RT1 comparison saved before graph folders", "[editor][reference-capture]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    QImage sample(TEST_EXTENT, TEST_EXTENT, QImage::Format_RGB32);
+    sample.fill(Qt::darkGray);
+    for (const QString& suffix :
+         {QStringLiteral(".png"), QStringLiteral(".raster.png"), QStringLiteral(".difference.png")})
+    {
+        REQUIRE(sample.save(directory.filePath(QStringLiteral("trial.one") + suffix)) == true);
+    }
+    const QJsonObject report{
+        {QStringLiteral("reference"),
+         QJsonObject{{QStringLiteral("file"), QStringLiteral("trial.one.luhdr")}, {QStringLiteral("complete"), false}}},
+        {QStringLiteral("raster"),
+         QJsonObject{{QStringLiteral("frames"), 1},
+                     {QStringLiteral("package"), QStringLiteral("graphs/Edited/main.lurgrt")}}},
+        {QStringLiteral("metrics"),
+         QJsonObject{{QStringLiteral("width"), TEST_EXTENT},
+                     {QStringLiteral("height"), TEST_EXTENT},
+                     {QStringLiteral("space"), QStringLiteral("display")},
+                     {QStringLiteral("comparedPixels"), 1},
+                     {QStringLiteral("rootMeanSquareError"), 0.125}}},
+    };
+    const QString path = WriteTextFile(QDir(directory.path()),
+                                       QStringLiteral("trial.one.comparison.json"),
+                                       QJsonDocument(report).toJson());
+    QWidget parent;
+    QString error;
+    QWidget* viewOrNull = CreateSavedGraphComparisonView(path, &parent, error);
+    REQUIRE(viewOrNull != nullptr);
+    CHECK(viewOrNull->findChildren<QLabel*>(QStringLiteral("savedComparisonThumbnail")).size() == 3);
+    QStringList text;
+    for (const QLabel* label : viewOrNull->findChildren<QLabel*>())
+    {
+        text.append(label->text());
+    }
+    CHECK(text.join(QLatin1Char(' ')).contains(QStringLiteral("Edited/main.lurgrt · partial")) == true);
+    CHECK(text.contains(QStringLiteral("RMSE  0.125")) == true);
+}
+
 TEST_CASE("Graph traversal edit works from the canvas with Properties hidden, keyboard, local repair, undo and save",
           "[editor][rendering-experiment][canvas-editing]")
 {
