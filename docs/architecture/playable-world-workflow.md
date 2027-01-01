@@ -310,11 +310,14 @@ QT_QPA_PLATFORM=cocoa LUDUS_RELEASE_TEST_SDK=/absolute/path/to/release-sdk \
 ## Play on Device
 
 **Partly implemented.** The [preparation job](#prepare-a-device-demo-package),
-the [iPad player](#run-a-demo-on-an-ipad), the
+the players for [iPad](#run-a-demo-on-an-ipad) and
+[Android](#run-a-demo-on-an-android-device), the
 [deployment job](../development/mobile-support-plan.md#deploy-to-a-selected-device)
 and the Editor's **Play → Play on Device...** / **Deploy Current View to Device**
-actions ([#3613](https://github.com/The-Ludus-Project/Ludus/issues/3613)) are
-implemented. Physical iPad offline verification remains pending.
+actions ([#3613](https://github.com/The-Ludus-Project/Ludus/issues/3613),
+[#3615](https://github.com/The-Ludus-Project/Ludus/issues/3615)) are
+implemented. The offline journey is not yet verified on a physical iPad, and
+nothing has run on a physical Android device yet.
 
 A rendering developer has a World framed in the Mac Editor and
 wants to walk into a meeting with just an iPad. In the Play menu, choose
@@ -325,7 +328,8 @@ summary. After setup, **Play → Deploy Current View to Device** repeats the
 deployment in one action. Wait for **Ready to unplug**. The app opens at
 that view, accepts touch navigation and offers **Reset View**. Disconnect
 the cable, close the Editor and reopen the app from the Home Screen offline.
-The iPad renders each frame with its own GPU.
+The iPad renders each frame with its own GPU. For an Android device, choose
+the device and the built player APK. There is no profile to choose.
 
 This action takes the **current viewport** as its starting point. Ordinary
 [project Play](#set-up-play-for-a-project) uses the Starting World, a player
@@ -411,10 +415,12 @@ Report that uncertainty, recheck on reconnect and offer **Retry** or
 **Reinstall Previous Demo** with valid signing. Never uninstall automatically
 or promise rollback after the operating system has replaced the app.
 
-The Apple transport is implemented by the shared
+Both transports are implemented by the shared
 [deployment job](../development/mobile-support-plan.md#deploy-to-a-selected-device):
 explicit selection, development signing, install, launch and first-frame
 correlation, with **Reinstall Previous Demo** as `mobile-deploy reinstall`.
+The selected device decides the platform: its player, its package target and its
+signing. The window keeps the player chosen for each platform.
 The Editor's non-modal **Play on Device** window (`Play → Play on Device...`,
 and one-action repeat via `Play → Deploy Current View to Device`) runs these
 same jobs off the GUI thread, keeps device and signing settings in local
@@ -433,7 +439,7 @@ demo without a device. The Editor freezes its inputs into a request
 directory and builds the same command line as the CLI. The Editor action in
 [#3613](https://github.com/The-Ludus-Project/Ludus/issues/3613) runs it.
 From a checkout with prepared tools, on a Mac with Xcode and its iOS
-platform:
+platform (an [Android demo](#run-a-demo-on-an-android-device) needs neither):
 
 ```sh
 ./scripts/ludus device prepare /path/to/project /path/to/demo \
@@ -459,13 +465,15 @@ World, `ludus.start.json` and Release settings alone.
    SceneCook, as the cooked scene export does, with the captured camera as its
    start view. It needs no First Person Player and selects no renderer. A World
    of authored entities alone is accepted.
-2. The RG1 build compiles the saved graph sources for the `metal` profile.
+2. The RG1 build compiles the saved graph sources for the `metal` profile, or
+   for `spirv` with `--target android-vulkan`.
    The RG3 cook lowers the selected configuration. Graph settings are
    manifest values, so a changed setting rebuilds the affected stages.
 3. The job admits only operations the target can run. Each Metal stage is
    compiled with `xcrun -sdk iphoneos metal -std=ios-metal2.3
    -mios-version-min=17.0` and `metallib`. The flags match the language
-   version of the Metal RHI.
+   version of the Metal RHI. An Android stage is the SPIR-V that `spirv-val`
+   accepted for Vulkan 1.1.
 4. The job verifies the staged package, publishes it and updates the pointer.
 
 | Package file | Contents |
@@ -473,7 +481,8 @@ World, `ludus.start.json` and Release settings alone.
 | `demo.json` | Format `LudusDeviceDemo` version 1: target, World path and document digests (applied and saved), camera, graph manifest, root graph, configuration, generation, settings, passes, source digests, shader entries with MSL and library digests, tool identities and every payload with its size and SHA-256 |
 | `world/scene.luscn` | The cooked World seen from the captured camera |
 | `graph/runtime.lurgrt` | The RG3 runtime generation of the configuration |
-| `shaders/<key>.metallib` | iPadOS Metal library of each distinct stage |
+| `shaders/<key>.metallib` | iPadOS Metal library of each distinct stage (`ipados-metal`) |
+| `shaders/<key>.spv` | SPIR-V module of each distinct stage (`android-vulkan`) |
 
 The demo identity is the SHA-256 of `demo.json`. The output directory holds
 `generations/<identity>/` and `current.json`, which is written last. It names
@@ -485,10 +494,11 @@ digest without project files, caches or tools.
 
 The job rejects these inputs and keeps the published generation:
 
-- An unsupported operation is rejected with its node and repair. The first
-  target admits raster vertex and fragment stages only. Ray tracing, compute
+- An unsupported operation is rejected with its node and repair. Both
+  targets admit raster vertex and fragment stages only. Ray tracing, compute
   and Upscale passes need their own device evidence. A manifest without the
-  `metal` profile is also rejected. The job never substitutes Engine Raster or
+  target's profile (`metal` or `spirv`) is also rejected, and the message names
+  the profile to add. The job never substitutes Engine Raster or
   another graph.
 - A configuration must export a color texture, as the World viewport also
   requires. One that ends in a Present node is rejected.
@@ -505,8 +515,9 @@ features beyond the stage kinds. The [player](#run-a-demo-on-an-ipad) finds
 out from the adapter at launch. A demo's graph package may hold at most 256
 source files, the limit of the player's manifest reader. `scripts/python/test_render_graph_device_package.py`
 covers these rules. With `LUDUS_DEVICE_EDITOR`, `LUDUS_RG1_HELPER` and
-`LUDUS_RG1_SLANG` set on a Mac, it also prepares the First-Play fixture World
-with real tools.
+`LUDUS_RG1_SLANG` set, it also prepares the First-Play fixture World with real
+tools: for iPadOS on a Mac, and for Android on Linux, where it also needs
+`LUDUS_RG1_SPIRV_VAL`.
 
 ### Run a demo on an iPad
 
@@ -590,11 +601,99 @@ into the app as `demo/` and install it in the iOS Simulator. The Simulator
 cannot load iPadOS shader libraries, so that build compiles the package's
 shader source instead. It is no evidence of a physical iPad.
 
+### Run a demo on an Android device
+
+The same player runs on a 64-bit Arm device with Android 10 or later. It draws
+with the Vulkan RHI in a GameActivity app. The package checks, statuses,
+gestures, **Reset View**, **Try Again** and [limits](#run-a-demo-on-an-ipad) are
+those of the iPad player.
+
+**Prepare once.** Turn on **USB debugging** in the device's Developer options,
+connect it and allow this computer. On a Galaxy, turn off **Auto Blocker** first,
+which blocks USB debugging. Install the pinned Android tools with
+`./init.sh --cli --android-only` on macOS or Linux
+([details](../development/mobile-support-plan.md#prepare-the-android-tools)), then
+build the player with the pinned Gradle and JDK:
+
+```sh
+./scripts/bootstrap-luslc
+./scripts/bootstrap-vulkan-headers
+cmake --preset android-device-player-development
+cmake --build --preset android-device-player-development --target ludus_device_player
+gradle -p apps/device_player/android assembleDebug
+```
+
+**Prepare and deploy a demo.** The graph's build manifest must list `spirv` in
+its `profiles`. Keep `metal` beside it to use the same graph on both platforms.
+
+```sh
+./scripts/ludus device prepare /path/to/project /path/to/demo \
+    --world authoring/room.world.json --camera camera.json \
+    --graph renderer/main.lushader.json --target android-vulkan \
+    --editor /path/to/ludus_editor
+./scripts/mobile-deploy devices
+./scripts/mobile-deploy deploy \
+    apps/device_player/android/build/outputs/apk/debug/ludus-device-player-debug.apk \
+    --demo /path/to/demo --device android-3f9a01c7
+```
+
+Preparation validates every stage with `spirv-val`. On Linux, shader setup
+prepares it. On a Mac, the job uses the one in the Android NDK. Pass
+`--validator` for another copy.
+
+The deployment job adds the demo to a copy of the APK, aligns it for 16 KiB
+pages and signs it with your Android debug key. Gradle created that key in
+`~/.android/debug.keystore`. The built APK stays as it was. To use another key,
+pass `--keystore` and `--key-alias` and set `LUDUS_ANDROID_KEYSTORE_PASSWORD`.
+
+**What the device needs.** The job reads the device before it signs anything and
+names what is missing. Updating the system software is the usual repair, because
+it carries the graphics driver.
+
+| Requirement | Reason |
+| --- | --- |
+| Android 10, arm64-v8a | The player's minimum system and its only processor type |
+| Vulkan 1.1 | The Vulkan RHI's minimum |
+| `VK_EXT_swapchain_maintenance1` | The RHI uses it to release presentation resources safely |
+
+**Problems and repairs.** The job never uninstalls an app and never picks a
+device, even when only one is connected.
+
+| Problem | Report and repair |
+| --- | --- |
+| Device not authorized | It is listed as not ready. Unlock it and allow USB debugging. |
+| Several devices | The job names their handles. Pass one with `--device`. |
+| A pass the target cannot run | `device prepare` names the node. The last demo stays current. |
+| Cable removed during install | The installed app is reported as unknown. Reconnect, then deploy again or `reinstall`. |
+| The installed app has another signature | The device refuses the update and keeps that app. Sign with its key, or build the player with another ID: `gradle -p apps/device_player/android assembleDebug -PplayerApplicationId=org.example.player`. Both apps then stay installed. |
+
+**Rotation and Activity recreation.** The demo stays fitted and the view is kept
+when the device turns. Touches are mapped through the same fitted rectangle. If
+Android recreates the Activity while the process lives, the player continues at
+the same view with a new surface. After Android ends the process, the demo opens
+at the captured view. The player does not pre-rotate its frames, so the system
+compositor turns them on a rotated display. That costs some power and is no error.
+
+A report names the model, system build, GPU and Vulkan driver of the device.
+Use them for the [GPU coverage ledger](../development/gpu-coverage-ledger.md).
+
+**What is verified.** The `ludus_device_demo_package` test prepares the Android
+package of the First-Play World on Linux and draws it with lavapipe through the
+player's own code. CI builds the APK,
+checks its libraries and runs the real `aapt2`, `zipalign` and `apksigner` steps.
+Scripted devices cover selection, authorization, disconnects and signing
+mismatches (`scripts/python/test_play_device_deploy_android.py`). No
+physical Android device has run a demo yet. Frames, touch across rotation,
+Activity recreation and the offline restart await the
+[Galaxy run](../development/mobile-support-plan.md#take-the-demo-offline).
+
 ### Compare a demo's images
 
-Two checks show that the iPad runs the author's algorithm and no other. Both
-use images saved at the captured view, before any navigation. The Mac draws
-its reference with the player's own code and the package's shader source.
+Two checks show that the device runs the author's algorithm and no other. Both
+use images saved at the captured view, before any navigation. The computer draws
+its reference with the player's own code and the package's shaders. The
+commands show an iPad and a Mac. For Android, build
+`ludus_device_frame_capture` on Linux, where it draws with Vulkan.
 
 ```sh
 mkdir -p frames/ipad frames/mac
@@ -618,7 +717,7 @@ The `same` limits allow for the rounding, interpolation and filtering of two
 GPU generations. Larger differences are expected only along edges. The
 `different` limit is far above that noise, so it needs a visible change of the
 image. `ludus_device_frame_capture --check <package> <identity>` runs the
-iPad's package check on the Mac without a GPU.
+device's package check on the computer without a GPU.
 
 The [mobile delivery plan](../development/mobile-support-plan.md#play-on-device-backlog)
 tracks physical acceptance. Live viewport streaming, remote debugger control,

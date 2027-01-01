@@ -220,6 +220,9 @@ def _prepare_shader_tools(root: Path, sdk: Path, required: set[str], *, runner, 
             executable(Path(command[0]))
             runner(command, cwd=root, env=environment(root))
             cancel_check()
+            if "validator" in group:
+                # Shader setup cannot prepare it on a Mac, so name what does instead of asking for this repair again.
+                spirv_validator(root)
             _shader_inputs(root, sdk, group)
 
 
@@ -323,7 +326,17 @@ def _inputs(root: Path, source: Path, sdk: Path, profile: str, web_sdk: Path | N
 
 
 def spirv_validator(root: Path) -> Path:
+    """The pinned Linux validator, or the one in this checkout's Android NDK.
+
+    Shader setup prepares no validator on a Mac. Only an Android demo needs SPIR-V there, and its player's build already
+    needs the NDK, which ships spirv-val.
+    """
     candidates = sorted((root / "out/shader-tools/spirv-tools").glob("**/spirv-val"))
+    if not candidates:
+        candidates = sorted((root / "out/host-tools/android-sdk/ndk").glob("*/shader-tools/*/spirv-val"))
+    if not candidates and sys.platform == "darwin":
+        raise ToolingError("MissingTools", "Missing spirv-val, which the spirv profile needs. "
+                           "Run ./init.sh --cli --android-only, which installs it with the Android NDK.")
     if not candidates:
         raise ToolingError("MissingTools", "Missing pinned spirv-val; prepare shader tools")
     return executable(candidates[0])

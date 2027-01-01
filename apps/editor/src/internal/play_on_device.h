@@ -42,12 +42,24 @@ inline constexpr int PLAY_ON_DEVICE_EXIT_BLOCKED = 4;
 /// Exit status returned by mobile_deploy.py and device prepare when cancelled.
 inline constexpr int PLAY_ON_DEVICE_EXIT_CANCELLED = 130;
 
+/// Platform of a selected device. Its handle names it: mobile_deploy.py prefixes every Android handle.
+enum class PlayOnDevicePlatform : foundation::uint8
+{
+    Ios,
+    Android,
+};
+/// Return the platform of a `mobile_deploy.py` device handle; anything but an Android handle is an Apple device.
+[[nodiscard]] PlayOnDevicePlatform GetPlayOnDevicePlatform(const QString& deviceHandle);
+
 /// Developer-local setup and last verified demo summary stored in QSettings.
 struct PlayOnDeviceSettings final
 {
     QString DeviceHandle;
     QString ProfilePath;
+    /// Built iPad player (.app). Kept apart from the Android player, so changing the device keeps both choices.
     QString PlayerAppPath;
+    /// Built Android player (.apk).
+    QString AndroidPlayerPath;
     QString BundleId;
     QString OutputDirectory;
     QString LastDemoIdentity;
@@ -57,13 +69,18 @@ struct PlayOnDeviceSettings final
     QString LastDemoRevision;
     QString LastVerifiedAt;
 
+    [[nodiscard]] PlayOnDevicePlatform GetPlatform() const;
+    /// The player of the selected device's platform.
+    [[nodiscard]] QString GetPlayerPath() const;
     [[nodiscard]] friend bool operator==(const PlayOnDeviceSettings&, const PlayOnDeviceSettings&) = default;
 };
 
-/// One paired Apple device reported by `mobile_deploy.py --json devices`.
+/// One connected device reported by `mobile_deploy.py --json devices`.
 struct PlayOnDeviceDevice final
 {
     QString Handle;
+    /// `iOS` or `Android`.
+    QString Platform;
     QString MarketingName;
     QString Model;
     QString OsVersion;
@@ -192,12 +209,16 @@ void WritePlayOnDeviceSettings(QSettings& inoutSettings, const PlayOnDeviceSetti
 [[nodiscard]] QString GetDefaultPlayOnDeviceOutputDirectory(const QString& projectRoot);
 /// Locate a built `ludus_device_player.app` from standard checkout/bundle paths; empty when none exists.
 [[nodiscard]] QString FindDefaultDevicePlayerApp(const QString& toolingRoot, const QString& editorExecutable);
-/// True when device, profile and player app are configured so one-action repeat can start immediately.
+/// Locate a built Android device player APK from standard checkout/bundle paths; empty when none exists.
+[[nodiscard]] QString FindDefaultAndroidPlayer(const QString& toolingRoot, const QString& editorExecutable);
+/// True when the device, its player and, on an iPad, the profile are configured so one-action repeat can start
+/// immediately.
 [[nodiscard]] bool HasCompletePlayOnDeviceSetup(const PlayOnDeviceSettings& settings);
 
 /// Parse the JSON stream emitted by `mobile_deploy.py --json devices`.
+/// @param outMessage Why no device is listed, or which platform's devices could not be listed and how to fix that.
 [[nodiscard]] bool
-ParseMobileDeployDevicesOutput(const QByteArray& output, QList<PlayOnDeviceDevice>& outDevices, QString& outError);
+ParseMobileDeployDevicesOutput(const QByteArray& output, QList<PlayOnDeviceDevice>& outDevices, QString& outMessage);
 /// Parse one JSON event line emitted by `mobile_deploy.py --json`.
 [[nodiscard]] bool ParseMobileDeployEventLine(const QByteArray& line, PlayOnDeviceEvent& outEvent);
 /// Parse the JSON result emitted by `python -m ludus_tools --json device prepare`.
@@ -205,6 +226,7 @@ ParseMobileDeployDevicesOutput(const QByteArray& output, QList<PlayOnDeviceDevic
 ParseDevicePrepareOutput(const QByteArray& output, PlayOnDevicePreparedResult& outPrepared, QString& outError);
 /// Build the arguments of `python -m ludus_tools --json device prepare` from snapshot and frozen World.
 [[nodiscard]] bool BuildDevicePackagePrepareArguments(const PlayOnDeviceSnapshot& snapshot,
+                                                      PlayOnDevicePlatform platform,
                                                       const WorldDocument& appliedWorld,
                                                       const QString& requestDirectory,
                                                       QStringList& outArguments,

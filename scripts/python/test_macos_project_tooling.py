@@ -163,6 +163,16 @@ class MacosProjectSetupTests(fixtures.ProjectSetupTests):
         self.assertIn("LUDUS_SLANG_COMPILER", records[self.profile]["cacheVariables"])
         self.assertNotIn("LUDUS_SPIRV_VALIDATOR", records[self.profile]["cacheVariables"])
 
+    def test_android_ndk_provides_the_spirv_validator_on_a_mac(self):
+        with patch.object(setup.sys, "platform", "darwin"), \
+                self.assertRaisesRegex(ToolingError, "--android-only"):
+            setup.spirv_validator(self.tools)
+        validator = self.tools / "out/host-tools/android-sdk/ndk/29.0.1/shader-tools/darwin-x86_64/spirv-val"
+        validator.parent.mkdir(parents=True)
+        validator.write_text("#!/bin/sh\nexit 0\n")
+        validator.chmod(0o755)
+        self.assertEqual(setup.spirv_validator(self.tools), validator)
+
     def test_web_presets_do_not_inherit_mac_runtime_flags(self):
         self.test_web_profiles_use_the_sdk_target_and_real_selectable_presets()
         presets = setup.read_object(self.project / "CMakeUserPresets.json")

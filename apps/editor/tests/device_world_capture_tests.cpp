@@ -276,6 +276,7 @@ TEST_CASE("Device capture command reads the frozen request and reports each fail
         .PresentedGeneration = temporary.filePath("presented"_L1),
         .OutputDirectory = temporary.filePath("demo"_L1),
         .EditorExecutable = temporary.filePath("ludus_editor"_L1),
+        .Target = "android-vulkan"_L1,
     };
     QStringList arguments{"unchanged"_L1};
     QString error;
@@ -289,7 +290,7 @@ TEST_CASE("Device capture command reads the frozen request and reports each fail
     CHECK(arguments.at(arguments.indexOf("--camera"_L1) + 1) == cameraPath);
     CHECK(arguments.at(arguments.indexOf("--applied-world"_L1) + 1) == appliedPath);
     CHECK(arguments.at(arguments.indexOf("--graph"_L1) + 1) == request.GraphManifest);
-    CHECK(arguments.at(arguments.indexOf("--target"_L1) + 1) == "ipados-metal"_L1);
+    CHECK(arguments.at(arguments.indexOf("--target"_L1) + 1) == "android-vulkan"_L1);
     CHECK(arguments.at(arguments.indexOf("--presented-generation"_L1) + 1) == request.PresentedGeneration);
     QStringList unchanged{"unchanged"_L1};
     DevicePackageRequest relative = request;

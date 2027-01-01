@@ -49,6 +49,7 @@ bool IsDeviceMutationStage(const QString& stage)
 constexpr const char* SETTING_DEVICE_HANDLE = "deviceHandle";
 constexpr const char* SETTING_PROFILE_PATH = "profilePath";
 constexpr const char* SETTING_PLAYER_APP_PATH = "playerAppPath";
+constexpr const char* SETTING_ANDROID_PLAYER_PATH = "androidPlayerPath";
 constexpr const char* SETTING_BUNDLE_ID = "bundleId";
 constexpr const char* SETTING_OUTPUT_DIRECTORY = "outputDirectory";
 constexpr const char* SETTING_LAST_IDENTITY = "lastDemoIdentity";
@@ -57,6 +58,11 @@ constexpr const char* SETTING_LAST_GRAPH = "lastDemoGraph";
 constexpr const char* SETTING_LAST_CONFIGURATION = "lastDemoConfiguration";
 constexpr const char* SETTING_LAST_REVISION = "lastDemoRevision";
 constexpr const char* SETTING_LAST_VERIFIED_AT = "lastVerifiedAt";
+
+/// mobile_deploy_android.py, HANDLE_FAMILY.
+constexpr const char* ANDROID_HANDLE_PREFIX = "android-";
+constexpr const char* IOS_TARGET = "ipados-metal";
+constexpr const char* ANDROID_TARGET = "android-vulkan";
 
 QString ShortDigest(const QString& digest)
 {
@@ -169,6 +175,23 @@ QString ExtractTail(const QByteArray& bytes)
 #endif
 } // namespace
 
+PlayOnDevicePlatform GetPlayOnDevicePlatform(const QString& deviceHandle)
+{
+    return deviceHandle.trimmed().startsWith(QLatin1StringView(ANDROID_HANDLE_PREFIX)) == true
+               ? PlayOnDevicePlatform::Android
+               : PlayOnDevicePlatform::Ios;
+}
+
+PlayOnDevicePlatform PlayOnDeviceSettings::GetPlatform() const
+{
+    return GetPlayOnDevicePlatform(DeviceHandle);
+}
+
+QString PlayOnDeviceSettings::GetPlayerPath() const
+{
+    return (GetPlatform() == PlayOnDevicePlatform::Android ? AndroidPlayerPath : PlayerAppPath).trimmed();
+}
+
 QString PlayOnDeviceDevice::DescribeDisplay() const
 {
     QString label = Handle;
@@ -178,7 +201,7 @@ QString PlayOnDeviceDevice::DescribeDisplay() const
     }
     if (OsVersion.isEmpty() == false)
     {
-        label += QStringLiteral(" (iOS %1)").arg(OsVersion);
+        label += QStringLiteral(" (%1 %2)").arg(Platform, OsVersion);
     }
     if (IsReady == true)
     {
@@ -353,17 +376,27 @@ bool PlayOnDeviceSnapshot::CanStartDeploy(const PlayOnDeviceSettings& settings, 
     }
     if (settings.DeviceHandle.trimmed().isEmpty() == true)
     {
-        outProblem = QStringLiteral("Select a paired physical iPad from the device list. Play on Device never picks "
-                                    "a device automatically.");
+        outProblem = QStringLiteral("Select a connected iPad or Android device from the device list. Play on Device "
+                                    "never picks a device automatically.");
         return false;
     }
-    if (settings.PlayerAppPath.trimmed().isEmpty() == true || QFileInfo(settings.PlayerAppPath).isDir() == false)
+    const bool isAndroid = settings.GetPlatform() == PlayOnDevicePlatform::Android;
+    if (isAndroid == true && QFileInfo(settings.GetPlayerPath()).isFile() == false)
+    {
+        outProblem =
+            QStringLiteral("Select the built Android player, ludus-device-player-debug.apk. Build it with the "
+                           "android-device-player-development preset and Gradle in apps/device_player/android.");
+        return false;
+    }
+    if (isAndroid == false &&
+        (settings.GetPlayerPath().isEmpty() == true || QFileInfo(settings.GetPlayerPath()).isDir() == false))
     {
         outProblem = QStringLiteral("Select the built ludus_device_player.app bundle (build preset "
                                     "ios-device-player-development).");
         return false;
     }
-    if (settings.ProfilePath.trimmed().isEmpty() == true || QFileInfo(settings.ProfilePath).isFile() == false)
+    if (isAndroid == false &&
+        (settings.ProfilePath.trimmed().isEmpty() == true || QFileInfo(settings.ProfilePath).isFile() == false))
     {
         outProblem = QStringLiteral("Select a valid local iOS development .mobileprovision profile downloaded in "
                                     "Xcode.");
@@ -385,6 +418,7 @@ PlayOnDeviceSettings ReadPlayOnDeviceSettings(const QSettings& settings)
         .DeviceHandle = settings.value(prefix + QString::fromLatin1(SETTING_DEVICE_HANDLE)).toString(),
         .ProfilePath = settings.value(prefix + QString::fromLatin1(SETTING_PROFILE_PATH)).toString(),
         .PlayerAppPath = settings.value(prefix + QString::fromLatin1(SETTING_PLAYER_APP_PATH)).toString(),
+        .AndroidPlayerPath = settings.value(prefix + QString::fromLatin1(SETTING_ANDROID_PLAYER_PATH)).toString(),
         .BundleId = settings.value(prefix + QString::fromLatin1(SETTING_BUNDLE_ID)).toString(),
         .OutputDirectory = settings.value(prefix + QString::fromLatin1(SETTING_OUTPUT_DIRECTORY)).toString(),
         .LastDemoIdentity = settings.value(prefix + QString::fromLatin1(SETTING_LAST_IDENTITY)).toString(),
@@ -402,6 +436,8 @@ void WritePlayOnDeviceSettings(QSettings& inoutSettings, const PlayOnDeviceSetti
     inoutSettings.setValue(prefix + QString::fromLatin1(SETTING_DEVICE_HANDLE), settings.DeviceHandle.trimmed());
     inoutSettings.setValue(prefix + QString::fromLatin1(SETTING_PROFILE_PATH), settings.ProfilePath.trimmed());
     inoutSettings.setValue(prefix + QString::fromLatin1(SETTING_PLAYER_APP_PATH), settings.PlayerAppPath.trimmed());
+    inoutSettings.setValue(prefix + QString::fromLatin1(SETTING_ANDROID_PLAYER_PATH),
+                           settings.AndroidPlayerPath.trimmed());
     inoutSettings.setValue(prefix + QString::fromLatin1(SETTING_BUNDLE_ID), settings.BundleId.trimmed());
     inoutSettings.setValue(prefix + QString::fromLatin1(SETTING_OUTPUT_DIRECTORY), settings.OutputDirectory.trimmed());
     inoutSettings.setValue(prefix + QString::fromLatin1(SETTING_LAST_IDENTITY), settings.LastDemoIdentity);
@@ -448,14 +484,44 @@ QString FindDefaultDevicePlayerApp(const QString& toolingRoot, const QString& ed
     return {};
 }
 
+QString FindDefaultAndroidPlayer(const QString& toolingRoot, const QString& editorExecutable)
+{
+    const QString name = QStringLiteral("ludus-device-player-debug.apk");
+    QStringList candidates;
+    if (toolingRoot.isEmpty() == false)
+    {
+        candidates.append(
+            QDir(toolingRoot).filePath(QStringLiteral("apps/device_player/android/build/outputs/apk/debug/") + name));
+    }
+    if (editorExecutable.isEmpty() == false)
+    {
+        candidates.append(QFileInfo(editorExecutable).absoluteDir().filePath(name));
+    }
+    for (const QString& candidate : candidates)
+    {
+        const QFileInfo info(candidate);
+        if (info.isFile() == true)
+        {
+            return info.canonicalFilePath();
+        }
+    }
+    return {};
+}
+
 bool HasCompletePlayOnDeviceSetup(const PlayOnDeviceSettings& settings)
 {
+    if (settings.GetPlatform() == PlayOnDevicePlatform::Android)
+    {
+        return QFileInfo(settings.GetPlayerPath()).isFile() == true;
+    }
     return settings.DeviceHandle.trimmed().isEmpty() == false && settings.ProfilePath.trimmed().isEmpty() == false &&
            QFileInfo(settings.ProfilePath).isFile() == true && settings.PlayerAppPath.trimmed().isEmpty() == false &&
            QFileInfo(settings.PlayerAppPath).isDir() == true;
 }
 
-bool ParseMobileDeployDevicesOutput(const QByteArray& output, QList<PlayOnDeviceDevice>& outDevices, QString& outError)
+bool ParseMobileDeployDevicesOutput(const QByteArray& output,
+                                    QList<PlayOnDeviceDevice>& outDevices,
+                                    QString& outMessage)
 {
     QList<PlayOnDeviceDevice> parsed;
     bool hasResult = false;
@@ -495,6 +561,7 @@ bool ParseMobileDeployDevicesOutput(const QByteArray& output, QList<PlayOnDevice
             parsed.append(
             {
                 .Handle = handle,
+                .Platform = item.value("platform"_L1).toString(QStringLiteral("iOS")),
                 .MarketingName = item.value("marketingName"_L1).toString(),
                 .Model = item.value("model"_L1).toString(),
                 .OsVersion = item.value("osVersion"_L1).toString(),
@@ -506,12 +573,25 @@ bool ParseMobileDeployDevicesOutput(const QByteArray& output, QList<PlayOnDevice
         const QString repair = object.value("repair"_L1).toString();
         if (parsed.isEmpty() == true && reason.isEmpty() == false)
         {
-            outError = repair.isEmpty() == true ? reason : QStringLiteral("%1 %2").arg(reason, repair);
+            outMessage = repair.isEmpty() == true ? reason : QStringLiteral("%1 %2").arg(reason, repair);
+        }
+        else if (parsed.isEmpty() == false)
+        {
+            QStringList missing;
+            for (const QJsonValue entry : object.value("unavailable"_L1).toArray())
+            {
+                const QJsonObject item = entry.toObject();
+                missing.append(QStringLiteral("%1 devices are not listed: %2 %3")
+                                   .arg(item.value("platform"_L1).toString(),
+                                        item.value("reason"_L1).toString(),
+                                        item.value("repair"_L1).toString()));
+            }
+            outMessage = missing.join(QLatin1Char(' '));
         }
     }
     if (hasResult == false)
     {
-        outError = QStringLiteral("Could not parse the device list returned by mobile-deploy.");
+        outMessage = QStringLiteral("Could not parse the device list returned by mobile-deploy.");
         return false;
     }
     outDevices = foundation::Move(parsed);
@@ -597,6 +677,7 @@ bool ParseDevicePrepareOutput(const QByteArray& output, PlayOnDevicePreparedResu
 }
 
 bool BuildDevicePackagePrepareArguments(const PlayOnDeviceSnapshot& snapshot,
+                                        PlayOnDevicePlatform platform,
                                         const WorldDocument& appliedWorld,
                                         const QString& requestDirectory,
                                         QStringList& outArguments,
@@ -615,6 +696,7 @@ bool BuildDevicePackagePrepareArguments(const PlayOnDeviceSnapshot& snapshot,
         .PresentedGeneration = snapshot.Graph.PresentedBuildTreePath,
         .OutputDirectory = outputDirectory,
         .EditorExecutable = snapshot.EditorExecutable,
+        .Target = QString::fromLatin1(platform == PlayOnDevicePlatform::Android ? ANDROID_TARGET : IOS_TARGET),
     };
     QStringList arguments;
     if (WriteDevicePackageRequest(request, appliedWorld, requestDirectory, arguments, outError) == false)
@@ -664,9 +746,14 @@ QStringList BuildMobileDeployDeployArguments(const QString& scriptPath,
                                                : GetDefaultPlayOnDeviceOutputDirectory(snapshot.ProjectRoot));
     QStringList arguments{scriptPath, QStringLiteral("--json")};
     AppendOutputPointer(arguments, snapshot);
-    arguments << QStringLiteral("deploy") << settings.PlayerAppPath.trimmed() << QStringLiteral("--demo")
-              << outputDirectory << QStringLiteral("--device") << settings.DeviceHandle.trimmed()
-              << QStringLiteral("--profile") << settings.ProfilePath.trimmed();
+    arguments << QStringLiteral("deploy") << settings.GetPlayerPath() << QStringLiteral("--demo") << outputDirectory
+              << QStringLiteral("--device") << settings.DeviceHandle.trimmed();
+    if (settings.GetPlatform() == PlayOnDevicePlatform::Android)
+    {
+        // The APK names its own application ID, and this user's Android debug key signs the demo.
+        return arguments;
+    }
+    arguments << QStringLiteral("--profile") << settings.ProfilePath.trimmed();
     if (settings.BundleId.trimmed().isEmpty() == false)
     {
         arguments << QStringLiteral("--bundle-id") << settings.BundleId.trimmed();
@@ -681,6 +768,10 @@ QStringList BuildMobileDeployReinstallArguments(const QString& scriptPath,
     QStringList arguments{scriptPath, QStringLiteral("--json")};
     AppendOutputPointer(arguments, snapshot);
     arguments << QStringLiteral("reinstall") << QStringLiteral("--device") << settings.DeviceHandle.trimmed();
+    if (settings.GetPlatform() == PlayOnDevicePlatform::Android)
+    {
+        return arguments;
+    }
     if (settings.ProfilePath.trimmed().isEmpty() == false)
     {
         arguments << QStringLiteral("--profile") << settings.ProfilePath.trimmed();
@@ -814,7 +905,9 @@ bool PlayOnDeviceJob::StartListDevices(const QString& pythonPath,
         arguments << QStringLiteral("--state-dir") << stateDirectoryOverride;
     }
     arguments << QStringLiteral("devices");
-    Q_EMIT StageChanged(mStage, QStringLiteral("Refreshing devices"), QStringLiteral("Querying paired Apple devices…"));
+    Q_EMIT StageChanged(mStage,
+                        QStringLiteral("Refreshing devices"),
+                        QStringLiteral("Looking for connected iPads and Android devices…"));
     startProcess(resolvePythonPath(), toolingRoot, arguments);
     return true;
 #endif
@@ -835,7 +928,7 @@ bool PlayOnDeviceJob::StartDeploy(const PlayOnDeviceSnapshot& snapshot,
     emitFailure(PlayOnDeviceStatus::Failed,
                 QStringLiteral("prepare"),
                 QStringLiteral("Play on Device is not available in the browser editor."),
-                QStringLiteral("Open this project in the macOS desktop Editor."),
+                QStringLiteral("Open this project in the desktop Editor."),
                 false);
     return false;
 #else
@@ -890,8 +983,12 @@ bool PlayOnDeviceJob::StartDeploy(const PlayOnDeviceSnapshot& snapshot,
     mRequestDirectory = requestDir.path();
     QStringList prepareArguments;
     QString error;
-    if (BuildDevicePackagePrepareArguments(mSnapshot, appliedWorld, mRequestDirectory, prepareArguments, error) ==
-        false)
+    if (BuildDevicePackagePrepareArguments(mSnapshot,
+                                           settings.GetPlatform(),
+                                           appliedWorld,
+                                           mRequestDirectory,
+                                           prepareArguments,
+                                           error) == false)
     {
         cleanupRequestDirectory();
         emitFailure(PlayOnDeviceStatus::Failed,
@@ -902,11 +999,15 @@ bool PlayOnDeviceJob::StartDeploy(const PlayOnDeviceSnapshot& snapshot,
         return false;
     }
     mStage = PlayOnDeviceStage::PreparingPackage;
-    Q_EMIT StageChanged(
-        mStage,
-        QStringLiteral("Preparing demo package"),
-        QStringLiteral("Capturing %1 and cooking %2 (%3) for iPadOS Metal…")
-            .arg(mSnapshot.RelativeWorld, mSnapshot.Graph.GraphManifestPath, mSnapshot.Graph.Configuration));
+    Q_EMIT StageChanged(mStage,
+                        QStringLiteral("Preparing demo package"),
+                        QStringLiteral("Capturing %1 and cooking %2 (%3) for %4…")
+                            .arg(mSnapshot.RelativeWorld,
+                                 mSnapshot.Graph.GraphManifestPath,
+                                 mSnapshot.Graph.Configuration,
+                                 settings.GetPlatform() == PlayOnDevicePlatform::Android
+                                     ? QStringLiteral("Android Vulkan")
+                                     : QStringLiteral("iPadOS Metal")));
     startProcess(resolvePythonPath(), mSnapshot.ToolingRoot, prepareArguments);
     return true;
 #endif
@@ -924,7 +1025,7 @@ bool PlayOnDeviceJob::StartReinstall(const PlayOnDeviceSnapshot& snapshot, const
     emitFailure(PlayOnDeviceStatus::Failed,
                 QStringLiteral("reinstall"),
                 QStringLiteral("Play on Device is not available in the browser editor."),
-                QStringLiteral("Open this project in the macOS desktop Editor."),
+                QStringLiteral("Open this project in the desktop Editor."),
                 false);
     return false;
 #else
@@ -932,7 +1033,7 @@ bool PlayOnDeviceJob::StartReinstall(const PlayOnDeviceSnapshot& snapshot, const
     {
         emitFailure(PlayOnDeviceStatus::Blocked,
                     QStringLiteral("select"),
-                    QStringLiteral("Select a paired physical iPad before reinstalling the previous demo."),
+                    QStringLiteral("Select the connected device before reinstalling the previous demo."),
                     {},
                     true);
         return false;
@@ -1184,10 +1285,11 @@ void PlayOnDeviceJob::finishDevices(int exitCode, bool isCrashed)
                 ++readyCount;
             }
         }
-        Q_EMIT DevicesListed(
-            true,
-            devices,
-            QStringLiteral("%1 ready of %2 paired physical device(s).").arg(readyCount).arg(devices.size()));
+        const QString summary =
+            QStringLiteral("%1 ready of %2 connected device(s).").arg(readyCount).arg(devices.size());
+        Q_EMIT DevicesListed(true,
+                             devices,
+                             error.isEmpty() == true ? summary : QStringLiteral("%1 %2").arg(summary, error));
         return;
     }
     Q_EMIT DevicesListed(false, devices, error.isEmpty() == false ? error : ExtractTail(mStandardError));

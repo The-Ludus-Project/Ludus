@@ -15,6 +15,7 @@
 
 QT_BEGIN_NAMESPACE
 class QComboBox;
+class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -90,6 +91,8 @@ private:
     void handleStageChanged(PlayOnDeviceStage stage, const QString& title, const QString& detail);
     void handleJobFinished(const PlayOnDeviceOutcome& outcome);
     void browsePlayerApp();
+    [[nodiscard]] bool isAndroidSelected() const;
+    void showPlatformFields();
     void browseProfile();
     void browseOutputDirectory();
     void copyDiagnostics();
@@ -113,6 +116,10 @@ private:
     QComboBox* mDeviceCombo;
     QPushButton* mRefreshDevicesButton;
     QLineEdit* mPlayerAppEdit;
+    QFormLayout* mSetupLayout;
+    QLabel* mSigningNote;
+    int mProfileRow = 0;
+    int mBundleIdRow = 0;
     QPushButton* mBrowsePlayerButton;
     QLineEdit* mProfileEdit;
     QPushButton* mBrowseProfileButton;

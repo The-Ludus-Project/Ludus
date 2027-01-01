@@ -51,6 +51,9 @@ def check(apk: Path) -> dict:
     prebuilt = mobile_probe.ndk_prebuilt(ndk) if ndk is not None else None
     if prebuilt is None:
         raise SystemExit("Missing the pinned NDK. " + mobile_probe.ANDROID_REMEDY)
+    # A Mac has no other SPIR-V validator for the demo's shaders (ludus_tools.project_setup, spirv_validator).
+    if not list(ndk.glob("shader-tools/*/spirv-val")):
+        raise SystemExit("The pinned NDK no longer ships spirv-val, which Android demos prepared on a Mac need.")
     readelf = str(prebuilt / "bin/llvm-readelf")
     prefix = f"lib/{android.ABI}/"
     with zipfile.ZipFile(apk) as package:

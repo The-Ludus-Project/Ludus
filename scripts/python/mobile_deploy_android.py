@@ -27,8 +27,9 @@ from android_tools import read_android_pins, resolve_sdk
 from mobile_deploy_job import (
     COMMAND_CANCELLED, COMMAND_TIMED_OUT, HASH_CHUNK_BYTES, LAUNCH_NONCE_BYTES, MAX_RECORD_BYTES,
     SHORT_IDENTITY_CHARACTERS, SIGNING_TIMEOUT_SECONDS, STAGING_DIRECTORY, STATUS_BLOCKED, STATUS_CANCELLED,
-    STATUS_FAILED, STATUS_NOT_INSTALLED, STATUS_PASSED, STATUS_UNKNOWN, STATUS_USAGE, DeployHost, Job, Stop,
-    await_first_frame, copy_demo, last_line, make_handle, parse_fields, read_selector_key, read_verified, require_ready,
+    STATUS_FAILED, STATUS_NOT_INSTALLED, STATUS_PASSED, STATUS_UNKNOWN, STATUS_USAGE, VERIFIED_DIRECTORY, DeployHost,
+    Job, Stop, await_first_frame, copy_demo, last_line, make_handle, parse_fields, read_selector_key, read_verified,
+    require_ready,
     retain_verified, save_frame, select_device, verified_directory,
 )
 import mobile_probe
@@ -542,6 +543,16 @@ def retained_name(application: str) -> str:
     return f"{HANDLE_FAMILY}-{application}"
 
 
+def find_last_verified(state: Path) -> str:
+    """The application ID of the most recently verified Android app; the default one when none is kept."""
+    kept = []
+    for directory in (state / VERIFIED_DIRECTORY).glob(retained_name("*")):
+        record = read_verified(state, directory.name, VERIFIED_NAME)
+        if record is not None:
+            kept.append((str(record.get("verifiedOn", "")), directory.name.removeprefix(retained_name(""))))
+    return max(kept)[1] if kept else DEFAULT_APPLICATION
+
+
 def keep_application_private(job: Job, application: str) -> None:
     if application != DEFAULT_APPLICATION:
         job.private.append(application)
@@ -592,15 +603,14 @@ def deploy(job: Job, options: argparse.Namespace) -> None:
 
 def reinstall(job: Job, options: argparse.Namespace) -> None:
     """Install the last verified APK again. It keeps its signature, so it needs no key."""
-    application = options.bundle_id or DEFAULT_APPLICATION
+    application = options.bundle_id or find_last_verified(job.state)
     keep_application_private(job, application)
     tools = find_tools(job)
     device = choose_device(job, read_selector_key(job.state), options.device)
     record = read_verified(job.state, retained_name(application), VERIFIED_NAME)
     if record is None:
         raise Stop(STATUS_BLOCKED, "reinstall", "No verified Android app is kept for this application ID.",
-                   "Run mobile-deploy deploy; an app is kept once its first frame is verified. Pass --bundle-id if the "
-                   "player was built with another application ID.")
+                   "Run mobile-deploy deploy; an app is kept once its first frame is verified.")
     build = str(record["build"])
     job.report["build"] = build[:SHORT_IDENTITY_CHARACTERS]
     retained = verified_directory(job.state, retained_name(application)) / VERIFIED_NAME

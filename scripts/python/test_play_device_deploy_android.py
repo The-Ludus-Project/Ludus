@@ -464,6 +464,8 @@ class RecoveryTests(AndroidDeployTestCase):
         self.assertEqual(status, 0, output)
         self.assertNotIn("org.example.player", output + json.dumps(report))
         self.assertEqual(len(self.device.installed), 2)
+        # Reinstall finds the last verified app, so nobody has to repeat its ID.
+        self.assertEqual(self.run_job("reinstall", "--device", self.handle, "--frame-timeout", "0")[0], 0)
 
     def test_each_refusal_keeps_the_installed_app(self):
         for code, text in (("INSTALL_FAILED_INSUFFICIENT_STORAGE", "Free up storage"),

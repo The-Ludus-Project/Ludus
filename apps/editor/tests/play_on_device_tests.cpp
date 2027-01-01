@@ -6,12 +6,15 @@
 #include "internal/world_document.h"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QSettings>
 #include <QStandardPaths>
@@ -277,6 +280,7 @@ print(json.dumps({
         .DeviceHandle = QStringLiteral("ipad-11223344"),
         .ProfilePath = outFixture.ProfilePath,
         .PlayerAppPath = outFixture.PlayerAppPath,
+        .AndroidPlayerPath = {},
         .BundleId = QStringLiteral("com.example.ludus.demo"),
         .OutputDirectory = outFixture.OutputDirectory,
         .LastDemoIdentity = {},
@@ -331,6 +335,7 @@ TEST_CASE("Play on Device settings persist locally without touching project file
         .DeviceHandle = QStringLiteral("ipad-11223344"),
         .ProfilePath = QStringLiteral("/local/dev.mobileprovision"),
         .PlayerAppPath = QStringLiteral("/local/ludus_device_player.app"),
+        .AndroidPlayerPath = QStringLiteral("/local/ludus-device-player-debug.apk"),
         .BundleId = QStringLiteral("com.example.demo"),
         .OutputDirectory = QStringLiteral("/local/out"),
         .LastDemoIdentity = QStringLiteral("abcdef012345"),
@@ -359,6 +364,17 @@ TEST_CASE("Play on Device parsers handle devices, events and prepare output", "[
     CHECK(devices[0].IsReady == true);
     CHECK(devices[1].IsReady == false);
     CHECK(devices[1].DescribeDisplay().contains(QStringLiteral("not connected")) == true);
+    CHECK(error.isEmpty() == true);
+
+    // A computer with the tools of one platform lists its devices and says how to get the others.
+    const QByteArray androidJson =
+        R"({"event":"result","status":"passed","devices":[{"handle":"android-1","platform":"Android","marketingName":"Samsung SM-F731N","model":"SM-F731N","osVersion":"17","ready":false,"problems":["not authorized for USB debugging"]}],"unavailable":[{"platform":"iOS","reason":"Not installed: xcrun.","repair":"Install Xcode."}]})";
+    REQUIRE(ParseMobileDeployDevicesOutput(androidJson, devices, error) == true);
+    REQUIRE(devices.size() == 1);
+    CHECK(devices[0].DescribeDisplay() ==
+          QStringLiteral("android-1 — Samsung SM-F731N (Android 17) · Not ready: not authorized for USB debugging"));
+    CHECK(error == QStringLiteral("iOS devices are not listed: Not installed: xcrun. Install Xcode."));
+    error.clear();
 
     PlayOnDeviceEvent stageEvent;
     REQUIRE(
@@ -560,6 +576,92 @@ TEST_CASE("Play on Device dialog shows summary, mismatch repair and keyboard con
     });
     buildButton->click();
     CHECK(didRequestBuild == true);
+}
+
+TEST_CASE("Play on Device prepares and deploys to a selected Android device without Apple signing",
+          "[editor][play-on-device]")
+{
+    TestFixture fixture;
+    BuildValidFixture(fixture);
+    fixture.Settings.DeviceHandle = QStringLiteral("android-5566aabb");
+    fixture.Settings.ProfilePath.clear();
+
+    // The iPad player does not satisfy an Android device.
+    QString problem;
+    CHECK(HasCompletePlayOnDeviceSetup(fixture.Settings) == false);
+    CHECK(fixture.Snapshot.CanStartDeploy(fixture.Settings, problem) == false);
+    CHECK(problem.contains(QStringLiteral("android-device-player-development")) == true);
+
+    const QString player = fixture.Root.filePath(QStringLiteral("ludus-device-player-debug.apk"));
+    REQUIRE(WriteTextFile(player, "apk") == true);
+    fixture.Settings.AndroidPlayerPath = player;
+    CHECK(HasCompletePlayOnDeviceSetup(fixture.Settings) == true);
+    REQUIRE(fixture.Snapshot.CanStartDeploy(fixture.Settings, problem) == true);
+
+    qunsetenv("LUDUS_TEST_PREPARE_MODE");
+    qunsetenv("LUDUS_TEST_DEPLOY_MODE");
+    qputenv("LUDUS_TEST_ARGS_LOG", fixture.ArgumentsLogPath.toUtf8());
+    PlayOnDeviceJob job;
+    PlayOnDeviceOutcome outcome;
+    REQUIRE(job.StartDeploy(fixture.Snapshot, fixture.World, fixture.Settings) == true);
+    REQUIRE(WaitForOutcome(job, outcome) == true);
+    CHECK(outcome.Status == PlayOnDeviceStatus::ReadyToUnplug);
+    REQUIRE(job.StartReinstall(fixture.Snapshot, fixture.Settings) == true);
+    REQUIRE(WaitForOutcome(job, outcome) == true);
+    qunsetenv("LUDUS_TEST_ARGS_LOG");
+    const QByteArray log = ReadTextFile(fixture.ArgumentsLogPath);
+    CHECK(log.contains(R"("--target", "android-vulkan")") == true);
+    CHECK(log.contains(R"("--device", "android-5566aabb")") == true);
+    CHECK(log.contains("ludus-device-player-debug.apk") == true);
+    CHECK(log.contains("--profile") == false);
+    CHECK(log.contains("--bundle-id") == false);
+}
+
+TEST_CASE("Play on Device dialog keeps each platform's player while the device changes", "[editor][play-on-device]")
+{
+    TestFixture fixture;
+    BuildValidFixture(fixture);
+    PlayOnDeviceDialog dialog;
+    dialog.SetSettings(fixture.Settings);
+    dialog.SetSnapshot(fixture.Snapshot);
+    dialog.show();
+    QComboBox* device = dialog.findChild<QComboBox*>(QStringLiteral("playOnDevice.device"));
+    QLineEdit* player = dialog.findChild<QLineEdit*>(QStringLiteral("playOnDevice.playerApp"));
+    QLineEdit* profile = dialog.findChild<QLineEdit*>(QStringLiteral("playOnDevice.profile"));
+    QLineEdit* bundle = dialog.findChild<QLineEdit*>(QStringLiteral("playOnDevice.bundleId"));
+    QLabel* note = dialog.findChild<QLabel*>(QStringLiteral("playOnDevice.signingNote"));
+    REQUIRE(device != nullptr);
+    REQUIRE(player != nullptr);
+    REQUIRE(profile != nullptr);
+    REQUIRE(bundle != nullptr);
+    REQUIRE(note != nullptr);
+    CHECK(player->text() == fixture.PlayerAppPath);
+    CHECK(profile->isVisible() == true);
+
+    device->setEditText(QStringLiteral("android-5566aabb"));
+    CHECK(player->text().isEmpty() == true);
+    CHECK(profile->isVisible() == false);
+    CHECK(bundle->isVisible() == false);
+    CHECK(note->text().contains(QStringLiteral("debug key")) == true);
+    player->setText(QStringLiteral("/local/ludus-device-player-debug.apk"));
+    CHECK(dialog.GetSettings().AndroidPlayerPath == QStringLiteral("/local/ludus-device-player-debug.apk"));
+    CHECK(dialog.GetSettings().PlayerAppPath == fixture.PlayerAppPath);
+
+    device->setEditText(QStringLiteral("ipad-11223344"));
+    CHECK(player->text() == fixture.PlayerAppPath);
+    CHECK(profile->isVisible() == true);
+    CHECK(profile->text() == fixture.ProfilePath);
+}
+
+TEST_CASE("FindDefaultAndroidPlayer locates the built APK", "[editor][play-on-device]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    CHECK(FindDefaultAndroidPlayer(temporary.path(), {}).isEmpty() == true);
+    const QString package = temporary.filePath(
+        QStringLiteral("apps/device_player/android/build/outputs/apk/debug/ludus-device-player-debug.apk"));
+    REQUIRE(WriteTextFile(package, "apk") == true);
+    CHECK(FindDefaultAndroidPlayer(temporary.path(), {}) == QFileInfo(package).canonicalFilePath());
 }
 
 TEST_CASE("FindDefaultDevicePlayerApp locates built iPad player bundle", "[editor][play-on-device]")

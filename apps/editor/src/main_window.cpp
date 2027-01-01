@@ -871,13 +871,13 @@ void MainWindow::BuildMenus()
                                                         "unsaved edits) from the selected First Person Player. The "
                                                         "project's saved start does not change."));
     mPlayOnDeviceAction->setObjectName(QStringLiteral("play.device"));
-    mPlayOnDeviceAction->setToolTip(
-        QStringLiteral("Prepare the current World viewport and active render graph for a paired physical iPad, "
-                       "deploy it and wait for a matching first frame. Leaves Play, Release and authored files "
-                       "unchanged."));
+    mPlayOnDeviceAction->setToolTip(QStringLiteral(
+        "Prepare the current World viewport and active render graph for a connected iPad or "
+        "Android device, deploy it and wait for a matching first frame. Leaves Play, Release and authored files "
+        "unchanged."));
     mPlayOnDeviceRepeatAction->setObjectName(QStringLiteral("play.deviceRepeat"));
     mPlayOnDeviceRepeatAction->setToolTip(
-        QStringLiteral("Immediately deploy the current viewport view to the last configured iPad and profile."));
+        QStringLiteral("Immediately deploy the current viewport view to the last configured device."));
     connect(mPlaySettingsAction, &QAction::triggered, this, [this]() { runPlaySetup(false, {}); });
     // Enabled only where the built-in player runs; launchBuiltInWorld reports anything else that blocks it.
     connect(mPlaySelectedSpawnAction, &QAction::triggered, this, [this]() { playOpenWorld(World_->GetPlayMode()); });
@@ -3265,6 +3265,10 @@ void MainWindow::openPlayOnDevice(bool shouldStartImmediately)
     if (settings.PlayerAppPath.isEmpty() == true)
     {
         settings.PlayerAppPath = FindDefaultDevicePlayerApp(snapshot.ToolingRoot, snapshot.EditorExecutable);
+    }
+    if (settings.AndroidPlayerPath.isEmpty() == true)
+    {
+        settings.AndroidPlayerPath = FindDefaultAndroidPlayer(snapshot.ToolingRoot, snapshot.EditorExecutable);
     }
     if (mPlayOnDeviceDialogOrNull == nullptr)
     {

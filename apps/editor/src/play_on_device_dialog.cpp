@@ -46,6 +46,7 @@ PlayOnDeviceDialog::PlayOnDeviceDialog(QWidget* parentOrNull) : QDialog(parentOr
     connect(mJob, &PlayOnDeviceJob::StageChanged, this, &PlayOnDeviceDialog::handleStageChanged);
     connect(mJob, &PlayOnDeviceJob::Finished, this, &PlayOnDeviceDialog::handleJobFinished);
 
+    showPlatformFields();
     updateSummary();
     updateNoticeAndButtons();
 }
@@ -91,25 +92,26 @@ void PlayOnDeviceDialog::buildInterface()
     summaryLayout->addRow(QStringLiteral("Last verified:"), mLastVerifiedSummary);
     root->addWidget(summaryGroup);
 
-    QGroupBox* setupGroup = new QGroupBox(QStringLiteral("Local Device Setup (stored only on this Mac)"), this);
+    QGroupBox* setupGroup = new QGroupBox(QStringLiteral("Local Device Setup (stored only on this computer)"), this);
     QFormLayout* setupLayout = new QFormLayout(setupGroup);
+    mSetupLayout = setupLayout;
 
     QHBoxLayout* deviceRow = new QHBoxLayout();
     mDeviceCombo = new QComboBox(setupGroup);
     mDeviceCombo->setObjectName(QStringLiteral("playOnDevice.device"));
     mDeviceCombo->setAccessibleName(QStringLiteral("Target device"));
     mDeviceCombo->setEditable(true);
-    mDeviceCombo->lineEdit()->setPlaceholderText(QStringLiteral("Select a paired physical iPad…"));
+    mDeviceCombo->lineEdit()->setPlaceholderText(QStringLiteral("Select a connected iPad or Android device…"));
     mRefreshDevicesButton = new QPushButton(QStringLiteral("Refresh Devices"), setupGroup);
     mRefreshDevicesButton->setObjectName(QStringLiteral("playOnDevice.refreshDevices"));
     deviceRow->addWidget(mDeviceCombo, 1);
     deviceRow->addWidget(mRefreshDevicesButton);
-    setupLayout->addRow(QStringLiteral("iPad:"), deviceRow);
+    setupLayout->addRow(QStringLiteral("Target:"), deviceRow);
 
     QHBoxLayout* playerRow = new QHBoxLayout();
     mPlayerAppEdit = new QLineEdit(setupGroup);
     mPlayerAppEdit->setObjectName(QStringLiteral("playOnDevice.playerApp"));
-    mPlayerAppEdit->setAccessibleName(QStringLiteral("Device player app bundle"));
+    mPlayerAppEdit->setAccessibleName(QStringLiteral("Device player app"));
     mPlayerAppEdit->setPlaceholderText(QStringLiteral("ludus_device_player.app"));
     mBrowsePlayerButton = new QPushButton(QStringLiteral("Browse…"), setupGroup);
     mBrowsePlayerButton->setObjectName(QStringLiteral("playOnDevice.browsePlayer"));
@@ -126,12 +128,14 @@ void PlayOnDeviceDialog::buildInterface()
     mBrowseProfileButton->setObjectName(QStringLiteral("playOnDevice.browseProfile"));
     profileRow->addWidget(mProfileEdit, 1);
     profileRow->addWidget(mBrowseProfileButton);
+    mProfileRow = setupLayout->rowCount();
     setupLayout->addRow(QStringLiteral("Profile:"), profileRow);
 
     mBundleIdEdit = new QLineEdit(setupGroup);
     mBundleIdEdit->setObjectName(QStringLiteral("playOnDevice.bundleId"));
     mBundleIdEdit->setAccessibleName(QStringLiteral("Optional bundle identifier override"));
     mBundleIdEdit->setPlaceholderText(QStringLiteral("Optional (defaults to profile's exact bundle ID)"));
+    mBundleIdRow = setupLayout->rowCount();
     setupLayout->addRow(QStringLiteral("Bundle ID:"), mBundleIdEdit);
 
     QHBoxLayout* outputRow = new QHBoxLayout();
@@ -145,12 +149,10 @@ void PlayOnDeviceDialog::buildInterface()
     outputRow->addWidget(mBrowseOutputButton);
     setupLayout->addRow(QStringLiteral("Output folder:"), outputRow);
 
-    QLabel* signingNote = new QLabel(
-        QStringLiteral("Development signing expires on Apple's schedule; reconnect the iPad to re-sign and update. "
-                       "These choices never modify ludus.start.json, authored files or undo history."),
-        setupGroup);
-    signingNote->setWordWrap(true);
-    setupLayout->addRow(signingNote);
+    mSigningNote = new QLabel(setupGroup);
+    mSigningNote->setObjectName(QStringLiteral("playOnDevice.signingNote"));
+    mSigningNote->setWordWrap(true);
+    setupLayout->addRow(mSigningNote);
     root->addWidget(setupGroup);
 
     QHBoxLayout* noticeRow = new QHBoxLayout();
@@ -171,7 +173,7 @@ void PlayOnDeviceDialog::buildInterface()
     mStatusHeading->setObjectName(QStringLiteral("playOnDevice.statusHeading"));
     mStatusHeading->setWordWrap(true);
     mStatusDetail =
-        new QLabel(QStringLiteral("Choose a connected iPad and deploy the current viewport view."), statusGroup);
+        new QLabel(QStringLiteral("Choose a connected device and deploy the current viewport view."), statusGroup);
     mStatusDetail->setObjectName(QStringLiteral("playOnDevice.statusDetail"));
     mStatusDetail->setWordWrap(true);
     mStatusDetail->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -248,6 +250,7 @@ void PlayOnDeviceDialog::buildInterface()
         if (mIsUpdatingControls == false)
         {
             mSettings.DeviceHandle = selectedDeviceHandle();
+            showPlatformFields();
             emitSettingsChanged();
             updateSummary();
             updateNoticeAndButtons();
@@ -256,7 +259,7 @@ void PlayOnDeviceDialog::buildInterface()
     connect(mPlayerAppEdit, &QLineEdit::textChanged, this, [this](const QString& text) {
         if (mIsUpdatingControls == false)
         {
-            mSettings.PlayerAppPath = text.trimmed();
+            (isAndroidSelected() == true ? mSettings.AndroidPlayerPath : mSettings.PlayerAppPath) = text.trimmed();
             emitSettingsChanged();
             updateNoticeAndButtons();
         }
@@ -312,7 +315,7 @@ void PlayOnDeviceDialog::SetSettings(const PlayOnDeviceSettings& settings)
     mIsUpdatingControls = true;
     mSettings = settings;
     selectDeviceInCombo(mSettings.DeviceHandle);
-    mPlayerAppEdit->setText(mSettings.PlayerAppPath);
+    showPlatformFields();
     mProfileEdit->setText(mSettings.ProfilePath);
     mBundleIdEdit->setText(mSettings.BundleId);
     mOutputDirectoryEdit->setText(mSettings.OutputDirectory);
@@ -323,6 +326,32 @@ void PlayOnDeviceDialog::SetSettings(const PlayOnDeviceSettings& settings)
     }
     updateSummary();
     updateNoticeAndButtons();
+}
+
+bool PlayOnDeviceDialog::isAndroidSelected() const
+{
+    return mSettings.GetPlatform() == PlayOnDevicePlatform::Android;
+}
+
+/// Show the selected platform's player and signing inputs. Both platforms' choices stay stored.
+void PlayOnDeviceDialog::showPlatformFields()
+{
+    const bool isAndroid = isAndroidSelected();
+    const QSignalBlocker blocker(mPlayerAppEdit);
+    mPlayerAppEdit->setText(mSettings.GetPlayerPath());
+    mPlayerAppEdit->setPlaceholderText(isAndroid == true ? QStringLiteral("ludus-device-player-debug.apk")
+                                                         : QStringLiteral("ludus_device_player.app"));
+    mSetupLayout->setRowVisible(mProfileRow, isAndroid == false);
+    mSetupLayout->setRowVisible(mBundleIdRow, isAndroid == false);
+    const QString signing =
+        isAndroid == true
+            ? QStringLiteral(
+                  "Your Android debug key signs the demo. An app signed with another key is never replaced or "
+                  "removed.")
+            : QStringLiteral(
+                  "Development signing expires on Apple's schedule; reconnect the iPad to re-sign and update.");
+    mSigningNote->setText(
+        signing + QStringLiteral(" These choices never modify ludus.start.json, authored files or undo history."));
 }
 
 PlayOnDeviceSettings PlayOnDeviceDialog::GetSettings() const
@@ -447,7 +476,7 @@ void PlayOnDeviceDialog::updateSummary()
     const QString handle = mSettings.DeviceHandle.trimmed();
     if (handle.isEmpty() == true)
     {
-        deviceText = QStringLiteral("None selected (choose a paired physical iPad)");
+        deviceText = QStringLiteral("None selected (choose a connected iPad or Android device)");
     }
     else
     {
@@ -577,7 +606,7 @@ void PlayOnDeviceDialog::handleDevicesListed(bool isSuccessful,
     selectDeviceInCombo(previous);
     mIsUpdatingControls = false;
     mStatusHeading->setText(isSuccessful == true ? QStringLiteral("Device list updated")
-                                                 : QStringLiteral("Could not list paired devices"));
+                                                 : QStringLiteral("Could not list devices"));
     mStatusDetail->setText(message);
     updateSummary();
     updateNoticeAndButtons();
@@ -648,9 +677,15 @@ void PlayOnDeviceDialog::handleJobFinished(const PlayOnDeviceOutcome& outcome)
 
 void PlayOnDeviceDialog::browsePlayerApp()
 {
-    const QString selected = QFileDialog::getExistingDirectory(this,
-                                                               QStringLiteral("Select ludus_device_player.app"),
-                                                               mPlayerAppEdit->text());
+    const QString selected =
+        isAndroidSelected() == true
+            ? QFileDialog::getOpenFileName(this,
+                                           QStringLiteral("Select the Android Device Player"),
+                                           mPlayerAppEdit->text(),
+                                           QStringLiteral("Android Packages (*.apk);;All Files (*)"))
+            : QFileDialog::getExistingDirectory(this,
+                                                QStringLiteral("Select ludus_device_player.app"),
+                                                mPlayerAppEdit->text());
     if (selected.isEmpty() == false)
     {
         mPlayerAppEdit->setText(selected);

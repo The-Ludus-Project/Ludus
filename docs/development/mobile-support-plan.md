@@ -44,7 +44,7 @@ Development installation can proceed independently of M6 store distribution.
 | [#3612 Run the graph on iPad Metal](https://github.com/The-Ludus-Project/Ludus/issues/3612) | Load the cooked package, draw with the authored shader and navigate using touch. See [Run a demo on an iPad](../architecture/playable-world-workflow.md#run-a-demo-on-an-ipad). |
 | [#3613 Integrate the Editor action](https://github.com/The-Ludus-Project/Ludus/issues/3613) | Editor **Play → Play on Device...** and **Deploy Current View to Device** combine preparation, deployment and **Reinstall Previous Demo** with local `QSettings`; physical iPad offline journey pending. |
 | [#3614 Qualify iPhone](https://github.com/The-Ludus-Project/Ludus/issues/3614) | Select the phone with both Apple devices attached. Check safe areas and touch at phone size. |
-| [#3615 Add Android Vulkan](https://github.com/The-Ludus-Project/Ludus/issues/3615) | Cook for Vulkan, deploy a development APK to the chosen Galaxy and verify rotation and Activity recreation. |
+| [#3615 Add Android Vulkan](https://github.com/The-Ludus-Project/Ludus/issues/3615) | Cook for Vulkan, deploy a development APK to the chosen Galaxy and verify rotation and Activity recreation. Implemented; the physical Galaxy run is pending. See [Run a demo on an Android device](../architecture/playable-world-workflow.md#run-a-demo-on-an-android-device). |
 
 ### Take the demo offline
 
@@ -72,8 +72,9 @@ per backend and capability. Repeat on each target before claiming support.
 
 `./scripts/mobile-deploy` is the deployment job that the Editor's
 **Play on Device** action and the command line share
-(`scripts/python/mobile_deploy.py`). It deploys a built `.app` to one physical
-iPhone or iPad. With `--demo` it deploys the
+(`scripts/python/mobile_deploy.py`). It deploys to one physical device: a built
+`.app` to an iPhone or iPad, or the
+[Android player's APK](../architecture/playable-world-workflow.md#run-a-demo-on-an-android-device). With `--demo` it deploys the
 [device player with a prepared demo](../architecture/playable-world-workflow.md#run-a-demo-on-an-ipad).
 The steps below use the [M1/M2 fixture](#build-and-run-the-m1-smoke-host).
 
@@ -87,9 +88,12 @@ Then list the paired devices.
 ./scripts/mobile-deploy devices
 ```
 
-Each line shows a handle such as `ipad-80703dd4`, the model, its OS version and
-whether it is ready. A device that is unpaired, disconnected or has Developer
-Mode off is listed with the action to take on it. Simulators are never listed.
+Each line shows a handle such as `ipad-80703dd4` or `android-3f9a01c7`, the
+model, its OS version and whether it is ready. A device that is unpaired,
+unauthorized, disconnected or has Developer Mode off is listed with the action to
+take on it. Simulators and emulators are never listed. If the tools of one
+platform are missing, the job lists the other platform's devices and says what to
+install.
 A handle is a keyed digest of the device identifier. The key is created on
 first use in `out/mobile-deploy/` and stays on this Mac, so a pasted report
 does not identify the device.
@@ -150,6 +154,11 @@ at the first frame.
 | 4 | `blocked` | The device or signing needs an action: unlock, Trust, Developer Mode, a profile that includes the device, the keychain certificate, or approval of the macOS keychain prompt for `codesign`. |
 | 5 | `unknown` | The install was interrupted by a timeout, disconnect or transfer failure. The installed app is unknown. Reconnect, then retry or reinstall. |
 | 130 | `cancelled` | Ctrl-C or SIGTERM. Before install, the staged copy is discarded and the device is unchanged. During install, the device state is unknown. |
+
+For an Android device the stages are the same. `adb`, `aapt2`, `zipalign` and
+`apksigner` take the place of the Apple tools, and the device's refusal to replace
+an app signed with another key is `blocked`. Its profile, bundle ID and keychain
+steps do not apply.
 
 The job never uninstalls an app, never switches to another device and never
 uploads anything. Each run writes `out/mobile-deploy/last-report.json` and
@@ -785,7 +794,9 @@ Android SDK as the [playable build](#build-the-playable-fixture). Run
 `python3 scripts/ci/mobile_release.py` to build the playable Android Release
 app, install and consume the static SDK and check the signed test APK. The
 [Mobile Release workflow](https://github.com/The-Ludus-Project/Ludus/actions/workflows/mobile-release.yml) runs this plan.
-Its temporary development key is for device testing only. Keep the installed
+The workflow also builds the [Android device player](../architecture/playable-world-workflow.md#run-a-demo-on-an-android-device)
+(`python3 scripts/ci/android_player.py`) and keeps its APK as an artifact.
+The Release app's temporary development key is for device testing only. Keep the installed
 fixture and its save data separate from distribution builds.
 
 Download the complete `mobile-release` artifact from one run. Compare the same

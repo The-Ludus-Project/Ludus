@@ -77,6 +77,8 @@ struct DevicePackageRequest final
     QString OutputDirectory;
     /// Absolute Editor executable whose --capture-device-world captures the World.
     QString EditorExecutable;
+    /// Package target of `device prepare`, such as `ipados-metal` or `android-vulkan`.
+    QString Target;
 };
 
 /// Freeze request into requestDirectory: `camera.json` and `applied.world.json`, the applied World's encoding. Then

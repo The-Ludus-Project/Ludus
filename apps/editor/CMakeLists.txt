@@ -3363,6 +3363,17 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             TIMEOUT "${graph_configuration_timeout}" ENVIRONMENT "${editor_test_environment}")
     endif()
 
+    # Play on Device for Android: the Editor captures a World, and the player's own code checks and draws the prepared
+    # package with this computer's Vulkan device. macOS checks the iPad package in scripts/ci/macos_native.py. The
+    # shader compiler takes most of the time, so sanitizer builds leave this to ludus_device_package_tests.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET ludus_device_frame_capture AND TARGET luslc
+            AND NOT LUDUS_ENABLE_ASAN)
+        add_test(NAME ludus_device_demo_package
+            COMMAND "${Python3_EXECUTABLE}" -m unittest -v test_render_graph_device_package.DevicePackageToolTests
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/scripts/python")
+        set_tests_properties(ludus_device_demo_package PROPERTIES LABELS "editor;gpu;mobile" TIMEOUT 600
+            ENVIRONMENT "${editor_test_environment};LUDUS_DEVICE_EDITOR=$<TARGET_FILE:ludus_editor>;LUDUS_DEVICE_FRAME_CAPTURE=$<TARGET_FILE:ludus_device_frame_capture>;LUDUS_RG1_HELPER=${editor_test_render_graph_helper};LUDUS_RG1_SLANG=${LUDUS_SLANG_COMPILER};LUDUS_RG1_SPIRV_VAL=${LUDUS_SPIRV_VALIDATOR}")
+    endif()
 
     add_executable(ludus_render_graph_live_build_tests tests/render_graph_live_build_tests.cpp)
     set_target_properties(ludus_render_graph_live_build_tests PROPERTIES AUTOMOC ON)
