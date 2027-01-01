@@ -1,0 +1,15 @@
+Filters: [verify-shared-primary]
+Randomness seeded to: 4091448458
+Offscreen mirror source 49, lens mismatch reason 9, selected route 0
+Compared 6144, mismatches first 0 continuation 0 direct 0 radiance 0, max distance 1.43051147e-06 m
+Compared 6144, mismatches first 0 continuation 0 direct 0 radiance 0, max distance 1.43051147e-06 m
+CPU comparison first 0 continuation 0 radiance 0 max distance 9.58188491e-06 m
+Mean linear CPU 0.292266313 0.289532084 0.278507655 GPU 0.29226633 0.289532095 0.278507679
+Direct mismatches 0, maximum absolute channel error direct 7.21885895e-05 radiance 7.21885895e-05
+CPU comparison first 0 continuation 0 radiance 0 max distance 9.58188491e-06 m
+Mean linear CPU 0.292266313 0.289532084 0.278507655 GPU 0.29226633 0.289532095 0.278507679
+Direct mismatches 0, maximum absolute channel error direct 7.21885895e-05 radiance 7.21885895e-05
+0.469 s: Editor changes only the first-hit route for a matched sensor sample
+===============================================================================
+All tests passed (73896 assertions in 1 test case)
+
