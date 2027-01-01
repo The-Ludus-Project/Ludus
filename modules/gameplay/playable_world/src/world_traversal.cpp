@@ -35,23 +35,39 @@ bool Intersects(const Bounds& left, const Bounds& right) noexcept
            right.MinimumZ < left.MaximumZ;
 }
 
-// Full manager tables drain as requests finish and readers release leases. They do not invalidate a binding.
-Result MapResourceStatus(resources::Status status) noexcept
+// Full manager tables drain as the manager is serviced and readers release leases. They do not invalidate a binding.
+Result BeginRequest(resources::Manager& inoutManager,
+                    resources::ScopeHandle scope,
+                    resources::AssetHandle asset,
+                    resources::RequestHandle& outRequest) noexcept
 {
-    switch (status)
+    const resources::Status status = inoutManager.BeginAcquire(scope, asset, outRequest);
+    if (status == resources::Status::Ok)
     {
-        case resources::Status::Ok:
-            return Result::Success;
-        case resources::Status::Pending:
-            return Result::Pending;
-        case resources::Status::QueueFull:
-        case resources::Status::BudgetExceeded:
-            return Result::Budget;
-        case resources::Status::OutOfMemory:
-            return Result::Allocation;
-        default:
-            return Result::Resource;
+        return Result::Success;
     }
+    const bool isFull = status == resources::Status::QueueFull || status == resources::Status::BudgetExceeded;
+    return isFull == true ? Result::Budget : Result::Resource;
+}
+
+// A failed load keeps its adapter's status, which can also be QueueFull. Only a Ready request can wait for a lease.
+Result
+ClaimLease(resources::Manager& inoutManager, resources::RequestHandle request, resources::Lease& outLease) noexcept
+{
+    const resources::Status status = inoutManager.TakeLease(request, outLease);
+    if (status == resources::Status::Ok)
+    {
+        return Result::Success;
+    }
+    if (status == resources::Status::Pending)
+    {
+        return Result::Pending;
+    }
+    resources::RequestInfo info;
+    const bool isWaiting = status == resources::Status::QueueFull &&
+                           inoutManager.GetRequest(request, info) == resources::Status::Ok &&
+                           info.State == resources::RequestState::Ready;
+    return isWaiting == true ? Result::Budget : Result::Resource;
 }
 
 // Storage and budget failures are transient. Report Terrain only when the range or its collision needs repair.
@@ -292,7 +308,7 @@ struct TraversalReader::Cut final
             {
                 return Result::Resource;
             }
-            const Result acquired = MapResourceStatus(ManagerOrNull->BeginAcquire(source.Scope, asset, hold.Request));
+            const Result acquired = BeginRequest(*ManagerOrNull, source.Scope, asset, hold.Request);
             if (acquired != Result::Success)
             {
                 return acquired;
@@ -308,7 +324,7 @@ struct TraversalReader::Cut final
             ResourceHold& hold = Holds[i];
             if (hold.Request.Owner != 0)
             {
-                const Result leased = MapResourceStatus(ManagerOrNull->TakeLease(hold.Request, hold.Lease));
+                const Result leased = ClaimLease(*ManagerOrNull, hold.Request, hold.Lease);
                 if (leased != Result::Success)
                 {
                     return leased;

@@ -26,6 +26,7 @@ struct Products final
     TraversalSource Source;
     resources::Manager Manager;
     bool IsReady = false;
+    resources::Status LoadResult = resources::Status::Ok; ///< Outcome of the bridge load once ready.
 
     ~Products() noexcept;
     bool TryCook() noexcept;

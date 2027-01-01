@@ -19,9 +19,9 @@ enum class TraversalStatus : foundation::uint8
     Pending,    ///< Supply missing ranges or service the resource manager and poll again.
     Invalid,    ///< Invalid footprint, session, output or page.
     Stale,      ///< Superseded ticket, duplicate completion or inactive object.
-    Budget,     ///< A limit or a resource manager table is full. Reduce demand or release previous readers.
+    Budget,     ///< A limit or manager table is full. Service the manager, release readers or reduce demand.
     Allocation, ///< Storage unavailable. The current generation remains usable.
-    Resource,   ///< Resolve the required catalog binding or repair its adapter.
+    Resource,   ///< A required resource did not resolve or load. Check its binding and adapter, then begin again.
     Terrain,    ///< Repair the terrain range or collision cook.
     Foliage,    ///< Recook the tile against the requested terrain revision.
 };
@@ -145,9 +145,9 @@ public:
     [[nodiscard]] TraversalStatus TrySupplyFoliage(TraversalFoliageRequest request,
                                                    foundation::BorrowedView<const foundation::uint8> bytes) noexcept;
     /// Poll bound resources and publish only a fully pinned cut. Service the manager separately.
-    /// Every failure keeps the pending generation. After Allocation or Budget, free storage or release readers and
-    /// poll again. If the result repeats or names an input to repair, cancel and begin again. A held retiring
-    /// generation can apply backpressure.
+    /// Stale leaves any newer generation unchanged. Other failures keep this one pending. After Allocation or Budget,
+    /// free storage, service the manager or release readers, then poll again. After any other failure cancel and
+    /// begin again. A held retiring generation can apply backpressure.
     [[nodiscard]] TraversalStatus TryCommit(foundation::uint64 generation) noexcept;
     /// Discard only this pending generation.
     void Cancel(foundation::uint64 generation) noexcept;

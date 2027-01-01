@@ -254,6 +254,72 @@ TEST_CASE("A traversal reports full resource tables as Budget and recovers once 
     }
 }
 
+TEST_CASE("A traversal reports a failed resource load as Resource and recovers on a new ticket", "[world][resources]")
+{
+    Products assets;
+    REQUIRE(assets.TryCook() == true);
+    assets.IsReady = true;
+    WorldTraversal stream;
+    REQUIRE(stream.TryInitialize(assets.Source, LIMITS) == Result::Success);
+    constexpr usize SERVICE_STEPS = TABLES.Operations + TABLES.Versions + TABLES.Transactions;
+    for (const resources::Status failure :
+         {resources::Status::OutOfMemory, resources::Status::QueueFull, resources::Status::BudgetExceeded})
+    {
+        INFO("Load result " << static_cast<uint32>(failure));
+        assets.LoadResult = failure;
+        uint64 failed = 0;
+        REQUIRE(stream.TryBegin(WEST, {}, failed) == Result::Success);
+        assets.Manager.Service(SERVICE_STEPS);
+        CHECK(stream.TryCommit(failed) == Result::Resource);
+
+        // The failed load is final. Polling the same ticket cannot recover even when storage is free again.
+        assets.LoadResult = resources::Status::Ok;
+        assets.Manager.Service(SERVICE_STEPS);
+        CHECK(stream.TryCommit(failed) == Result::Resource);
+        stream.Cancel(failed);
+        assets.Manager.Service(SERVICE_STEPS);
+
+        uint64 retried = 0;
+        REQUIRE(stream.TryBegin(WEST, {}, retried) == Result::Success);
+        REQUIRE(SupplyTerrain(stream, assets) == Result::Success);
+        REQUIRE(stream.TrySupplyFoliage({ .Generation = retried, .Ordinal = 0 }, assets.Plants[WEST_PAGE].AsView()) ==
+                Result::Success);
+        assets.Manager.Service(SERVICE_STEPS);
+        CHECK(stream.TryCommit(retried) == Result::Success);
+        // Publish an unbound cut so the next failure starts from an unloaded bridge.
+        uint64 landing = 0;
+        REQUIRE(stream.TryBegin(LANDING, {}, landing) == Result::Success);
+        REQUIRE(SupplyTerrain(stream, assets) == Result::Success);
+        REQUIRE(stream.TrySupplyFoliage(
+                    {
+                        .Generation = landing,
+                        .Ordinal = 0,
+                    },
+                    assets.Plants[LANDING_PAGE].AsView()) == Result::Success);
+        REQUIRE(stream.TryCommit(landing) == Result::Success);
+        stream.Collect();
+        assets.Manager.Service(SERVICE_STEPS);
+    }
+}
+
+TEST_CASE("Cancelled acquires free their table slots when the manager is serviced", "[world][resources]")
+{
+    Products assets;
+    REQUIRE(assets.TryCook() == true);
+    WorldTraversal stream;
+    REQUIRE(stream.TryInitialize(assets.Source, LIMITS) == Result::Success);
+    uint64 generation = 0;
+    Result result = Result::Success;
+    for (usize attempt = 0; attempt <= TABLES.Operations && result == Result::Success; ++attempt)
+    {
+        result = stream.TryBegin(WEST, {}, generation);
+        stream.Cancel(generation);
+    }
+    CHECK(result == Result::Budget);
+    assets.Manager.Service(TABLES.Operations + TABLES.Versions + TABLES.Transactions);
+    CHECK(stream.TryBegin(WEST, {}, generation) == Result::Success);
+}
+
 TEST_CASE("A traversal still reports a damaged terrain range as Terrain", "[world][terrain]")
 {
     Products assets;

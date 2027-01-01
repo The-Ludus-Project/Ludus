@@ -225,9 +225,10 @@ lease. Optional refinements remain outside this required set.
 3. Service the resource manager and call `TryCommit` between simulation ticks.
    A project host can use `RunWorldMain` or `HostConfig::Commit` for this step.
    Keep the player at the last safe position on `Pending`. Keep presenting the
-   accepted generation on failure. After `Allocation` or `Budget`, free storage
-   or release readers and poll the same ticket again. If the result repeats or
-   names an input to repair, cancel the ticket and begin again. Publication requires the physical meshes, retained
+   accepted generation on failure. After `Allocation` or `Budget`, free storage,
+   service the manager or release readers, then poll the same ticket again.
+   After `Resource`, `Terrain` or `Foliage`, cancel the ticket, repair its
+   input and begin again. Publication requires the physical meshes, retained
    collision pins, placements and required leases together.
 4. Acquire a `TraversalReader` for each consumer before dispatch. On the World
    thread release it after the job, frame or GPU submission completes.

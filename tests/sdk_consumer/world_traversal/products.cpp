@@ -148,9 +148,14 @@ resources::Adapter MakeAdapter(Products& inoutProducts) noexcept
         return ResourceStatus::Pending;
     };
     adapter.Poll = [](void*, void* candidate, const void*& outPayload) noexcept {
-        if (static_cast<Products*>(candidate)->IsReady == false)
+        const Products& products = *static_cast<const Products*>(candidate);
+        if (products.IsReady == false)
         {
             return ResourceStatus::Pending;
+        }
+        if (products.LoadResult != ResourceStatus::Ok)
+        {
+            return products.LoadResult;
         }
         outPayload = &EDGE;
         return ResourceStatus::Ok;
