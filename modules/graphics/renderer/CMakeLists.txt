@@ -219,26 +219,30 @@ if(EMSCRIPTEN)
     # tens-of-KiB RenderGraphPrograms temporaries during compilation, as Resources does.
     set_source_files_properties(src/render_graph_activation.cpp PROPERTIES COMPILE_OPTIONS -Wframe-larger-than=16384)
 endif()
-# Evaluated screens as World Data elements, for hosts that extract diffraction boundaries (#4217). No RHI work.
-add_library(ludus_world_boundaries STATIC src/world_boundaries.cpp src/world_contours.cpp)
-add_library(Ludus::WorldBoundaries ALIAS ludus_world_boundaries)
-set_target_properties(ludus_world_boundaries PROPERTIES EXPORT_NAME WorldBoundaries)
-target_sources(ludus_world_boundaries PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
-    FILES include/ludus/graphics/renderer/world_boundaries.hpp)
-target_link_libraries(ludus_world_boundaries PUBLIC Ludus::FoundationGeometry Ludus::GraphicsRenderer Ludus::WorldData)
-ludus_apply_project_defaults(ludus_world_boundaries)
-install(TARGETS ludus_world_boundaries EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
-    FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
-# Keep the World session, extraction and publication dependencies local to hosts that prepare collections.
-add_library(ludus_world_preparation STATIC src/world_preparation.cpp)
-add_library(Ludus::WorldPreparation ALIAS ludus_world_preparation)
-set_target_properties(ludus_world_preparation PROPERTIES EXPORT_NAME WorldPreparation)
-target_sources(ludus_world_preparation PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
-    FILES include/ludus/graphics/renderer/world_preparation.hpp)
-target_link_libraries(ludus_world_preparation PUBLIC Ludus::GraphicsRenderer Ludus::WorldDataPublication)
-ludus_apply_project_defaults(ludus_world_preparation)
-install(TARGETS ludus_world_preparation EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
-    FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+# Hosts that own a World session link these. The mobile player draws a prepared package, so its closure has no World
+# Data modules (cmake/MobileDevicePlayer.cmake).
+if(NOT LUDUS_MOBILE_DEVICE_PLAYER)
+    # Evaluated screens as World Data elements, for hosts that extract diffraction boundaries (#4217). No RHI work.
+    add_library(ludus_world_boundaries STATIC src/world_boundaries.cpp src/world_contours.cpp)
+    add_library(Ludus::WorldBoundaries ALIAS ludus_world_boundaries)
+    set_target_properties(ludus_world_boundaries PROPERTIES EXPORT_NAME WorldBoundaries)
+    target_sources(ludus_world_boundaries PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
+        FILES include/ludus/graphics/renderer/world_boundaries.hpp)
+    target_link_libraries(ludus_world_boundaries PUBLIC Ludus::FoundationGeometry Ludus::GraphicsRenderer Ludus::WorldData)
+    ludus_apply_project_defaults(ludus_world_boundaries)
+    install(TARGETS ludus_world_boundaries EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    # Keep the World session, extraction and publication dependencies local to hosts that prepare collections.
+    add_library(ludus_world_preparation STATIC src/world_preparation.cpp)
+    add_library(Ludus::WorldPreparation ALIAS ludus_world_preparation)
+    set_target_properties(ludus_world_preparation PROPERTIES EXPORT_NAME WorldPreparation)
+    target_sources(ludus_world_preparation PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
+        FILES include/ludus/graphics/renderer/world_preparation.hpp)
+    target_link_libraries(ludus_world_preparation PUBLIC Ludus::GraphicsRenderer Ludus::WorldDataPublication)
+    ludus_apply_project_defaults(ludus_world_preparation)
+    install(TARGETS ludus_world_preparation EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+endif()
 
 install(TARGETS ludus_graphics_renderer EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")

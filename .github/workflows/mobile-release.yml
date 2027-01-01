@@ -8,6 +8,8 @@ on:
       - 'apps/device_player/**'
       - 'modules/graphics/rhi/src/mobile/**'
       - 'modules/graphics/rhi/src/window_surface_vulkan.cpp'
+      - 'modules/graphics/rhi/CMakeLists.txt'
+      - 'modules/graphics/renderer/CMakeLists.txt'
       - 'config/android_toolchain.json'
       - 'config/cmake/mobile-presets.json'
       - 'config/cmake/android.cmake'

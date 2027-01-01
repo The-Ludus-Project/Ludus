@@ -121,7 +121,8 @@ else()
         target_compile_definitions(ludus_graphics_rhi PRIVATE VK_USE_PLATFORM_ANDROID_KHR)
     endif()
 endif()
-if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+# The Vulkan and Direct3D 12 backends look for an attached RenderDoc. Without one, captures are unavailable.
+if(WIN32 OR ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(ludus_graphics_rhi PRIVATE src/graphics_capture_renderdoc.cpp)
     # Header-only application ABI, never a link dependency or installed SDK header.
     file(READ "${PROJECT_SOURCE_DIR}/config/renderdoc.json" renderdoc_pin)
