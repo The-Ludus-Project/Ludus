@@ -265,7 +265,9 @@ bool WorldWorkspace::checkProjectTagsEditable(QString& outError)
                        .arg(QDir(Root_).relativeFilePath(Path_));
         return false;
     }
-    if (mMaterialDocumentOrNull != nullptr && mMaterialDocumentOrNull->HasUnappliedEdits() == true)
+    // A hidden window is closing with its edits discarded, as in requestCloseDecision().
+    if (mMaterialDocumentOrNull != nullptr && mMaterialDocumentOrNull->isVisible() == true &&
+        mMaterialDocumentOrNull->HasUnappliedEdits() == true)
     {
         outError = QStringLiteral("The Material window has unapplied edits. Apply or reset them, then retry.");
         return false;

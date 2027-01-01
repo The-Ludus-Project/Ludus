@@ -4,6 +4,7 @@
 #include "internal/voxel_asset_usage.h"
 #include "internal/world_document.h"
 #include "internal/world_grid_save.h"
+#include "internal/world_tag_changes.h"
 #include "internal/world_voxel_panel.h"
 #include "internal/world_workspace.h"
 #include "voxel_edit_fixture.h"
@@ -958,5 +959,42 @@ TEST_CASE("Voxel asset usage names saved Worlds and other entities", "[editor][v
     CHECK(FindFreeSiblingPath(project.path(), GRID_NAME, suffix, extension) == QStringLiteral("grid-copy.luvox"));
     WriteBytes(project.filePath(QStringLiteral("grid-copy.luvox")), QByteArrayLiteral("taken"));
     CHECK(FindFreeSiblingPath(project.path(), GRID_NAME, suffix, extension) == QStringLiteral("grid-copy-2.luvox"));
+}
+
+TEST_CASE("A project tag change waits for unsaved voxels and closes the saved Voxel Editor",
+          "[editor][voxel][voxel-edit][world-grid-save][world-tag-changes]")
+{
+    const QString tag = QStringLiteral("Stage.Marker");
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QDir project(QFileInfo(directory.path()).canonicalFilePath());
+    const QString gridPath = project.filePath(GRID_NAME);
+    WriteSeamLuvox(gridPath);
+    QString key;
+    const QString worldPath = WriteVoxelWorld(project, GRID_NAME, key);
+    REQUIRE(project.mkpath(QStringLiteral("authoring")) == true);
+    WriteBytes(project.filePath(PROJECT_TAG_FILE), EncodeProjectTags({tag}));
+    WorldWorkspace workspace;
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.Open(worldPath) == true);
+    QString error;
+    REQUIRE(workspace.OpenVoxelEditor(key, error) == true);
+    WorldVoxelPanel& panel = *workspace.GetVoxelPanelOrNull();
+    EditSeam(panel);
+
+    WorldTagChange change;
+    CHECK(workspace.PlanProjectTagChange(tag, {}, change, error) == false);
+    CHECK(error.contains(QStringLiteral("has unsaved edits")) == true);
+    CHECK(panel.IsOpen() == true);
+
+    REQUIRE(workspace.Save() == true);
+    const QByteArray savedGrid = ReadAsset(gridPath);
+    REQUIRE(workspace.PlanProjectTagChange(tag, {}, change, error) == true);
+    REQUIRE(workspace.ApplyProjectTagChange(change, error) == true);
+    CHECK(panel.IsOpen() == false);
+    CHECK(ReadAsset(gridPath) == savedGrid);
+    CHECK(workspace.Document().GetProjectTags().isEmpty() == true);
+    // The entity still opens its grid in the reloaded World.
+    CHECK(workspace.OpenVoxelEditor(key, error) == true);
 }
 } // namespace ludus::editor::tests

@@ -12,6 +12,7 @@
 #include "internal/viewport_object_interaction.h"
 #include "internal/viewport_object_overlay.h"
 #include "internal/world_document.h"
+#include "internal/world_tag_changes.h"
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_analysis.h"
 #include "internal/world_terrain_materials.h"
@@ -1027,6 +1028,27 @@ TEST_CASE("Terrain dock adds and edits the exact ready recipe with Properties hi
 
     viewport.GetEditTerrainAction().trigger();
     REQUIRE(panelOrNull->isVisible() == true);
+    // A project tag change reloads the World under the draft, which keeps its settings behind Refresh Draft.
+    QString tagError;
+    REQUIRE(workspace.CreateProjectTag(QStringLiteral("Stage.Marker"), tagError) == true);
+    refreshOrNull->click();
+    seedOrNull->setText(QStringLiteral("45"));
+    REQUIRE(QTest::qWaitFor([commitOrNull]() { return commitOrNull->isEnabled(); }, TERRAIN_WAIT_MILLISECONDS));
+    WorldTagChange tagChange;
+    REQUIRE(
+        QTest::qWaitFor(
+            [&]() { return workspace.PlanProjectTagChange(QStringLiteral("Stage.Marker"), {}, tagChange, tagError); },
+            TERRAIN_WAIT_MILLISECONDS) == true);
+    REQUIRE(workspace.ApplyProjectTagChange(tagChange, tagError) == true);
+    CHECK(panelOrNull->isVisible() == true);
+    CHECK(commitOrNull->isEnabled() == false);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Refresh Draft")) == true);
+    REQUIRE(QTest::qWaitFor([&]() { return workspace.IsSceneBusy() == false; }, TERRAIN_WAIT_MILLISECONDS) == true);
+    refreshOrNull->click();
+    REQUIRE(QTest::qWaitFor([commitOrNull]() { return commitOrNull->isEnabled(); }, TERRAIN_WAIT_MILLISECONDS));
+    CHECK(seedOrNull->text() == QStringLiteral("45"));
+    CHECK(workspace.Document().Draft() == saved);
+
     seedOrNull->setText(QStringLiteral("44"));
     REQUIRE(workspace.Open(path) == true);
     CHECK(panelOrNull->isHidden() == true);

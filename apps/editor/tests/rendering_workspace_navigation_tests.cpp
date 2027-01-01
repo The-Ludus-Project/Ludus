@@ -23,6 +23,7 @@
 #include "internal/renderer_workspace.h"
 #include "internal/rendering_layouts.h"
 #include "internal/world_document.h"
+#include "internal/world_tag_changes.h"
 #include "internal/world_workspace.h"
 #include "scene_fixture.h"
 
@@ -958,11 +959,22 @@ Shape "trianglemesh" "point3 P" [0 0 0 1 0 0 0 1 0] "integer indices" [0 1 2]
     CHECK(Find<QLabel>(dialog, QStringLiteral("materialUsesSummary"))
               .text()
               .contains(QStringLiteral("2 inherit · 0 overrides")) == true);
-    REQUIRE(dialog.close() == true);
     REQUIRE(world.Save() == true);
     constexpr int32 SAVE_WAIT_MILLISECONDS = 15000;
     REQUIRE(QTest::qWaitFor([&world]() { return world.CanSave() == true && world.Dirty() == false; },
                             SAVE_WAIT_MILLISECONDS) == true);
+
+    // A project tag change reloads the World, so it waits for fields that are not applied yet.
+    alphaInput.setText(QStringLiteral("0.5"));
+    Q_EMIT alphaInput.textEdited(alphaInput.text());
+    WorldTagChange tagChange;
+    QString tagError;
+    CHECK(world.PlanProjectTagChange(QStringLiteral("Stage.Marker"), {}, tagChange, tagError) == false);
+    CHECK(tagError.contains(QStringLiteral("Material window has unapplied edits")) == true);
+    Find<QPushButton>(dialog, QStringLiteral("materialReset")).click();
+    CHECK(world.PlanProjectTagChange(QStringLiteral("Stage.Marker"), {}, tagChange, tagError) == false);
+    CHECK(tagError.contains(QStringLiteral("is not a project tag")) == true);
+    REQUIRE(dialog.close() == true);
     CHECK(jobs.isEmpty() == true);
     CHECK(renderer.isVisible() == false);
     CHECK(code.isVisible() == false);
