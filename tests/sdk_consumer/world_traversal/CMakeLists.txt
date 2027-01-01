@@ -5,15 +5,20 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     enable_testing()
 endif()
 
-add_executable(ludus_world_traversal replay.cpp products.cpp)
-target_link_libraries(ludus_world_traversal PRIVATE Ludus::GameplayPlayableWorld Ludus::FoundationTime
+# The engine's allocation-failure test reuses these cooked products.
+add_library(ludus_world_traversal_products OBJECT products.cpp)
+target_link_libraries(ludus_world_traversal_products PUBLIC Ludus::GameplayPlayableWorld)
+add_executable(ludus_world_traversal replay.cpp)
+target_link_libraries(ludus_world_traversal PRIVATE ludus_world_traversal_products Ludus::GameplayPlayableWorld Ludus::FoundationTime
     Ludus::FoundationLogging Ludus::FoundationMemory)
 if(COMMAND ludus_apply_project_defaults)
+    ludus_apply_project_defaults(ludus_world_traversal_products)
     ludus_apply_project_defaults(ludus_world_traversal)
 else()
+    ludus_apply_app_policy(ludus_world_traversal_products)
     ludus_apply_app_policy(ludus_world_traversal)
 endif()
-set_target_properties(ludus_world_traversal PROPERTIES CXX_EXTENSIONS OFF)
+set_target_properties(ludus_world_traversal_products ludus_world_traversal PROPERTIES CXX_EXTENSIONS OFF)
 add_test(NAME ludus_world_traversal COMMAND ludus_world_traversal)
 set_tests_properties(ludus_world_traversal PROPERTIES LABELS "unit;world;terrain" TIMEOUT 30)
 

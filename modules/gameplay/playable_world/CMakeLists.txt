@@ -27,4 +27,19 @@ install(TARGETS ludus_gameplay_playable_world EXPORT LudusTargets ARCHIVE DESTIN
 
 if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING AND NOT EMSCRIPTEN)
     add_subdirectory("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/world_traversal" world_traversal)
+    # This test replaces the global allocation functions. Sanitizer runtimes replace them too, and the MSVC CRT
+    # has no aligned_alloc, so those builds rely on the replay.
+    if(NOT MSVC AND NOT LUDUS_ENABLE_ASAN AND NOT LUDUS_ENABLE_UBSAN AND NOT LUDUS_ENABLE_TSAN)
+        add_executable(ludus_world_traversal_allocation_tests tests/world_traversal_allocation_tests.cpp
+            $<TARGET_OBJECTS:ludus_world_traversal_products>)
+        target_include_directories(ludus_world_traversal_allocation_tests PRIVATE
+            "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/world_traversal")
+        target_link_libraries(ludus_world_traversal_allocation_tests PRIVATE Ludus::GameplayPlayableWorld
+            Catch2::Catch2WithMain)
+        ludus_apply_project_defaults(ludus_world_traversal_allocation_tests)
+        ludus_enable_test_exceptions(ludus_world_traversal_allocation_tests)
+        add_test(NAME ludus_world_traversal_allocation_tests COMMAND ludus_world_traversal_allocation_tests)
+        set_tests_properties(ludus_world_traversal_allocation_tests PROPERTIES LABELS "unit;world;terrain;alloc"
+            TIMEOUT 60)
+    endif()
 endif()

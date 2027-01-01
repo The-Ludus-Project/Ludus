@@ -35,6 +35,28 @@ bool Intersects(const Bounds& left, const Bounds& right) noexcept
            right.MinimumZ < left.MaximumZ;
 }
 
+// Storage and budget failures are transient. Report Terrain only when the range or its collision needs repair.
+Result MapStreamStatus(StreamStatus status) noexcept
+{
+    switch (status)
+    {
+        case StreamStatus::Success:
+            return Result::Success;
+        case StreamStatus::AllocationFailed:
+            return Result::Allocation;
+        case StreamStatus::BudgetExceeded:
+            return Result::Budget;
+        case StreamStatus::Pending:
+        case StreamStatus::InvalidArgument:
+        case StreamStatus::Stale:
+        case StreamStatus::Malformed:
+        case StreamStatus::CollisionFailed:
+        case StreamStatus::NotResident:
+            break;
+    }
+    return Result::Terrain;
+}
+
 struct Demand final
 {
     Bounds Player;
@@ -295,16 +317,14 @@ struct TraversalReader::Cut final
                     return Result::Foliage;
                 }
             }
-            if (Stream.TryCommit(Generation) != StreamStatus::Success)
+            const Result committed = MapStreamStatus(Stream.TryCommit(Generation));
+            if (committed != Result::Success)
             {
-                return Result::Terrain;
+                return committed;
             }
         }
-        if (Pin.GetRevision() == 0 && Stream.TryPin(Physical.AsView(), Pin) != StreamStatus::Success)
-        {
-            return Result::Terrain;
-        }
-        return Result::Success;
+        // A failed pin leaves the stream committed, so the next poll retries only the pin.
+        return Pin.GetRevision() == 0 ? MapStreamStatus(Stream.TryPin(Physical.AsView(), Pin)) : Result::Success;
     }
 };
 
@@ -487,12 +507,16 @@ Result WorldTraversal::TryBegin(Bounds player, BorrowedView<const Bounds> views,
     {
         return result;
     }
-    if (next->Stream.TryInitialize(next->Pages.GetSize(), available.CellsPerPage) != StreamStatus::Success ||
-        next->Stream.TryBegin(state.Source.Terrain,
-                              {next->Pages.AsView(), next->Physical.AsView()},
-                              next->Generation) != StreamStatus::Success)
+    result = MapStreamStatus(next->Stream.TryInitialize(next->Pages.GetSize(), available.CellsPerPage));
+    if (result == Result::Success)
     {
-        return Result::Terrain;
+        result = MapStreamStatus(next->Stream.TryBegin(state.Source.Terrain,
+                                                       {next->Pages.AsView(), next->Physical.AsView()},
+                                                       next->Generation));
+    }
+    if (result != Result::Success)
+    {
+        return result;
     }
     if (state.Candidate.Get() != nullptr)
     {
@@ -522,11 +546,7 @@ Result WorldTraversal::TrySupply(terrain::TerrainPageRequest request, Bytes byte
         return Result::Stale;
     }
     const StreamStatus status = mState->Candidate->Stream.TrySupply(request, bytes);
-    if (status == StreamStatus::Stale)
-    {
-        return Result::Stale;
-    }
-    return status == StreamStatus::Success ? Result::Success : Result::Terrain;
+    return status == StreamStatus::Stale ? Result::Stale : MapStreamStatus(status);
 }
 
 BorrowedView<const usize> WorldTraversal::GetPages() const noexcept

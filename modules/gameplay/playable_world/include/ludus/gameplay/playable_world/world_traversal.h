@@ -145,7 +145,8 @@ public:
     [[nodiscard]] TraversalStatus TrySupplyFoliage(TraversalFoliageRequest request,
                                                    foundation::BorrowedView<const foundation::uint8> bytes) noexcept;
     /// Poll bound resources and publish only a fully pinned cut. Service the manager separately.
-    /// On permanent failure cancel and begin again. A held retiring generation can apply backpressure.
+    /// Allocation keeps the pending generation, so poll again once storage is free. On permanent failure cancel and
+    /// begin again. A held retiring generation can apply backpressure.
     [[nodiscard]] TraversalStatus TryCommit(foundation::uint64 generation) noexcept;
     /// Discard only this pending generation.
     void Cancel(foundation::uint64 generation) noexcept;
