@@ -19,6 +19,7 @@ class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QMessageBox;
+class QPushButton;
 
 namespace ludus::editor
 {
@@ -40,6 +41,8 @@ public:
     WorldHumanPanel(QWidget& inoutParent, const QString& projectRoot, const QString& person, const QJsonObject& human);
     /// The component the panel shows.
     [[nodiscard]] QJsonObject GetHuman() const;
+    /// Build the next request on this component again, after one was refused.
+    void RestoreHuman(const QJsonObject& human);
     /// Fill the human from a folder inside the project, or say why the folder cannot be used.
     void ChooseFolder(const QString& folderPath);
     /// Show why the last choice was not applied.
@@ -57,8 +60,9 @@ public:
     /// Show that a roster member is being resolved, with a way to cancel it; an empty name hides it.
     void ShowMemberPending(const QString& name);
 Q_SIGNALS:
-    /// A component to commit as one undo step. Emitted inside the input's own event, possibly while the panel loses
-    /// focus for good: receive it through a queued connection, which outlives the panel.
+    /// A component to commit as one undo step. It includes every earlier request. Emitted inside the input's own event,
+    /// possibly between the press and the release of a click elsewhere: commit it after that, because the commit
+    /// replaces the panel.
     void HumanRequested(const QJsonObject& human);
     /// A person to resolve from their roster.
     void MemberRequested(const HumanRosterMember& member);
@@ -95,6 +99,10 @@ private:
                                     const std::function<void(HumanRecipe&, bool)>& store);
     [[nodiscard]] QComboBox* makeDyeChoice(QWidget& inoutParent, content::procedural::HumanHairRegion region);
     void apply(const HumanProposal& proposal, QComboBox& inoutChoice, int previousIndex);
+    /// A button that applies a repair of the base recipe once the person agrees to what it replaces.
+    [[nodiscard]] QPushButton*
+    makeRepair(QWidget& inoutParent, const QString& name, const HumanRecipe& base, const HumanRepair& repair);
+    /// Show a recipe's choices as the panel's own, so that the next request builds on them, and ask to commit them.
     void request(const HumanRecipe& recipe);
 
     QString mProjectRoot;

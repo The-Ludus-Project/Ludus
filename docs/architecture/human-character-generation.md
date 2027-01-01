@@ -1353,7 +1353,7 @@ can check a change before it applies.
 
 | Change | What happens |
 | --- | --- |
-| A control within its range | It applies as one undo step. A slider applies when it is released. |
+| A control within its range | It applies as one undo step. A slider applies when it is released. A typed value that ends with a click on another choice applies together with that choice. |
 | A control back at the recipe's value | The change is removed. |
 | A control that a measurement of the recipe decides, such as `height` for `stature` | The change replaces the measurement. |
 | A value outside the range, or a pair that the body excludes | A dialog gives the limit and offers a value that passes, for either control of a pair. **Cancel** is the default. |
@@ -1381,8 +1381,10 @@ shows at most three:
    that cooks, in steps of 0.01. The search halves the way back to the recipe's
    value.
 
-A repair of a locked part says that it unlocks it. Each is one undo step. If
-there is none, the message says what to choose instead.
+A repair replaces values that a person chose. Its button therefore opens a dialog
+that lists each replaced value, lock and style with its old and new value.
+**Cancel** is the default. A repair of a locked part says that it unlocks it. Each
+is one undo step. If there is none, the message says what to choose instead.
 
 The `neutral-human` folder has these limits, measured over its controls with
 both cooks:

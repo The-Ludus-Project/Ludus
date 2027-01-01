@@ -1907,7 +1907,8 @@ or everything is locked, nothing changes and the message says what to unlock.
 If the human cannot be cooked, the view keeps the last one and Properties names
 the cause, such as a missing file. If the skin or hair does not fit the body and
 face, the Editor looks for changes that work and shows a button for each below the
-message, such as **Change Hair to Cropped**. Play leaves generated humans out. See
+message, such as **Change Hair to Cropped**. Select one to see which of your choices
+it replaces, then confirm it. Play leaves generated humans out. See
 [Choose hair in World](../architecture/human-character-generation.md#choose-hair-in-world)
 and [Repair a shape that does not cook](../architecture/human-character-generation.md#repair-a-shape-that-does-not-cook)
 for what is stored and which rules decide a conflict.

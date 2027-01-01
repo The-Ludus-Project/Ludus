@@ -316,8 +316,8 @@ TEST_CASE("Properties asks before a hair conflict changes anything", "[editor][w
         REQUIRE(panelOrNull != nullptr);
         return *panelOrNull;
     };
-    const auto getStored = [&getPanel](HumanHairRegion region) {
-        HumanRecipe recipe = ReadHumanRecipe(getPanel().GetHuman());
+    const auto getStored = [&workspace, &id](HumanHairRegion region) {
+        HumanRecipe recipe = ReadStored(workspace.Document(), id);
         return GetPick(recipe, region);
     };
     // Choose a list entry as a click or the Return key does.
@@ -914,12 +914,19 @@ TEST_CASE("A generated human draws in the World viewport and follows its dye", "
     REQUIRE(wait([&]() { return findRepairOrNull() != nullptr; }) == true);
     CHECK(renderOrNull->Preview().Scene().Identity == dyedIdentity);
     CHECK(findRepairOrNull()->text() == u"Unlock and change Hair to Cropped"_s);
+    // The repair replaces a locked style, so it asks first.
+    QString question;
+    OnNextModal<QMessageBox>(workspace, [&question](QMessageBox& inoutBox) {
+        question = inoutBox.text();
+        inoutBox.findChild<QPushButton*>(u"humanRepair0"_s)->click();
+    });
     findRepairOrNull()->click();
     REQUIRE(wait([&]() { return renderOrNull->Preview().Scene().Identity != dyedIdentity; }) == true);
     const QImage person = readFrame();
     REQUIRE(person.size() == standing.size());
     CHECK(person != standing);
     HumanRecipe chosen = ReadStored(workspace.Document(), id);
+    CHECK(question.contains(u"• Hair: Bob to Cropped\n• Hair lock: on to off"_s) == true);
     CHECK(chosen.RosterPerson == u"22"_s);
     CHECK(GetPick(chosen, HumanHairRegion::Scalp).Style == u"cropped"_s);
     CHECK(GetPick(chosen, HumanHairRegion::Scalp).Dye == u"auburn"_s);

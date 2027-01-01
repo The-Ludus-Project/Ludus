@@ -10,19 +10,16 @@
 #include "internal/world_workspace.h"
 
 #include <QApplication>
+#include <QTimer>
 
 namespace ludus::editor
 {
 void WorldWorkspace::bindHumanPanel(WorldHumanPanel& inoutPanel)
 {
     mHumanPanelOrNull = &inoutPanel;
-    // Queued: the edit rebuilds the inspector, and a field that loses focus to another selection is already gone.
-    connect(
-        &inoutPanel,
-        &WorldHumanPanel::HumanRequested,
-        this,
-        [this, key = Selected_](const QJsonObject& human) { commitHuman(key, human); },
-        Qt::QueuedConnection);
+    connect(&inoutPanel, &WorldHumanPanel::HumanRequested, this, [this, key = Selected_](const QJsonObject& human) {
+        queueHuman(key, human);
+    });
     connect(&inoutPanel,
             &WorldHumanPanel::MemberRequested,
             this,
@@ -217,6 +214,39 @@ void WorldWorkspace::finishHumanMember(const HumanRosterResult& result)
     showHumanError(tr("%1 is no longer in %2. Choose another person.").arg(request.Member.Name, request.Member.Roster));
 }
 
+void WorldWorkspace::queueHuman(const QString& id, const QJsonObject& human)
+{
+    if (mQueuedHumanEntity.isEmpty() == false && mQueuedHumanEntity != id)
+    {
+        commitHuman(mQueuedHumanEntity, mQueuedHuman);
+    }
+    mQueuedHumanEntity = id;
+    mQueuedHuman = human;
+    if (mHumanCommitOrNull == nullptr)
+    {
+        mHumanCommitOrNull = new QTimer(this);
+        mHumanCommitOrNull->setSingleShot(true);
+        connect(mHumanCommitOrNull, &QTimer::timeout, this, &WorldWorkspace::commitQueuedHuman);
+    }
+    mHumanCommitOrNull->start(0);
+}
+
+void WorldWorkspace::commitQueuedHuman()
+{
+    // The commit rebuilds the inspector. A value is often entered by pressing another of its buttons or lists, which
+    // must still be there for the release or the choice. A question that the choice asks belongs to the panel as well.
+    constexpr foundation::int32 INTERACTION_POLL_MILLISECONDS = 15;
+    if (QApplication::mouseButtons() != Qt::NoButton || QApplication::activePopupWidget() != nullptr ||
+        QApplication::activeModalWidget() != nullptr)
+    {
+        mHumanCommitOrNull->start(INTERACTION_POLL_MILLISECONDS);
+        return;
+    }
+    const QString id = mQueuedHumanEntity;
+    mQueuedHumanEntity.clear();
+    commitHuman(id, mQueuedHuman);
+}
+
 void WorldWorkspace::commitHuman(const QString& id, const QJsonObject& human)
 {
     const QString component = GetGeneratedHumanComponentId();
@@ -228,13 +258,18 @@ void WorldWorkspace::commitHuman(const QString& id, const QJsonObject& human)
     }
     if (Pending_ == true || SceneBusy() == true || IsPlayingInViewport() == true)
     {
+        if (mHumanPanelOrNull != nullptr && Selected_ == id)
+        {
+            mHumanPanelOrNull->RestoreHuman(components.value(component).toObject());
+        }
         const QString error = tr("Apply or reset pending Properties, stop Play and wait for scene preparation, then "
                                  "choose again.");
         showHumanError(error);
         Changed(error);
         return;
     }
-    if (mHumanRosterOrNull != nullptr && mHumanMemberRequestOrNull->Entity == id)
+    if (mHumanRosterOrNull != nullptr && mHumanMemberRequestOrNull->Entity == id &&
+        mHumanMemberRequestOrNull->Human != human)
     {
         cancelHumanMember(tr("The human changed, so %1 was not applied.").arg(mHumanMemberRequestOrNull->Member.Name));
     }
@@ -247,6 +282,11 @@ void WorldWorkspace::commitHuman(const QString& id, const QJsonObject& human)
                        nullptr,
                        "Edit Generated Human") == false)
     {
+        if (mHumanPanelOrNull != nullptr && Selected_ == id)
+        {
+            mHumanPanelOrNull->RestoreHuman(
+                entity.value(QStringLiteral("components")).toObject().value(component).toObject());
+        }
         showHumanError(error);
         Changed(error);
         return;

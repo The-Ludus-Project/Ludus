@@ -29,7 +29,9 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPixmap>
+#include <QPointer>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSlider>
 #include <QTest>
 #include <QToolButton>
@@ -664,6 +666,61 @@ TEST_CASE("Body and face are edited in Properties", "[editor][world][human][shap
     CHECK(MakeHumanComponent(ReadStored(Reopen(bytes), use.Journey.Id)) == edited);
 }
 
+TEST_CASE("A click that ends a typed value still does what was clicked", "[editor][world][human][shape]")
+{
+    const HumanProject project;
+    ShapeJourney use(project, MakeRecipe(project));
+    const HumanRecipe first = use.Journey.GetStored();
+    QLineEdit& field = use.GetField("height");
+    field.setFocus();
+    field.selectAll();
+    QTest::keyClicks(&field, u"0.5"_s);
+
+    const QPointer<QToolButton> lock = &Find<QToolButton>(use.GetPanel(), "humanLockFace");
+    for (QWidget* parentOrNull = lock->parentWidget(); parentOrNull != nullptr;
+         parentOrNull = parentOrNull->parentWidget())
+    {
+        if (QScrollArea* areaOrNull = qobject_cast<QScrollArea*>(parentOrNull); areaOrNull != nullptr)
+        {
+            areaOrNull->ensureWidgetVisible(lock);
+        }
+    }
+    QApplication::processEvents();
+    // The window receives the press as it does from the mouse, which also moves the focus.
+    const QWidget& native = lock->internalWinId() != 0 ? *lock : *lock->nativeParentWidget();
+    const QPoint position = lock->mapTo(&native, lock->rect().center());
+    QTest::mousePress(native.windowHandle(), Qt::LeftButton, Qt::NoModifier, position);
+    REQUIRE(QApplication::mouseButtons() == Qt::LeftButton);
+    CHECK(field.hasFocus() == false);
+    constexpr int32 HELD_MILLISECONDS = 100;
+    QTest::qWait(HELD_MILLISECONDS);
+    REQUIRE(lock.isNull() == false);
+    QTest::mouseRelease(native.windowHandle(), Qt::LeftButton, Qt::NoModifier, position);
+    use.WaitFor([&]() { return use.Journey.GetStored().IsFaceLocked; });
+    CHECK(use.Journey.GetStored().BuildChanges.value(u"height"_s) == 0.5);
+    use.Journey.Workspace.Undo();
+    use.Journey.WaitIdle();
+    CHECK(MakeHumanComponent(use.Journey.GetStored()) == MakeHumanComponent(first));
+}
+
+TEST_CASE("A question outlives the typed value that was entered with it", "[editor][world][human][shape]")
+{
+    const HumanProject project;
+    ShapeJourney use(project, MakeRecipe(project));
+    QLineEdit& field = use.GetField("muscularity");
+    field.setFocus();
+    REQUIRE(field.hasFocus() == true);
+    field.selectAll();
+    QTest::keyClicks(&field, u"1"_s);
+    field.clearFocus();
+    use.Type("soft-tissue", u"1"_s);
+    QString question;
+    use.Answer({}, question);
+    CHECK(question.contains(u"Muscularity and soft tissue"_s) == true);
+    use.WaitFor([&]() { return use.Journey.GetStored().BuildChanges.value(u"muscularity"_s) == 1; });
+    CHECK(use.Journey.GetStored().BuildChanges.contains(u"soft-tissue"_s) == false);
+}
+
 TEST_CASE("A face that fails to cook keeps the last view and repairs from Properties", "[editor][world][human][shape]")
 {
     const HumanProject project;
@@ -686,7 +743,17 @@ TEST_CASE("A face that fails to cook keeps the last view and repairs from Proper
     REQUIRE(QTest::qWaitFor(hasRepair, COOK_WAIT_MILLISECONDS) == true);
     CHECK(Find<QLabel>(use.GetPanel(), "humanCookMessage").text().contains(u"Looking for a repair"_s) == false);
     use.Capture(u"shape-failed.png"_s);
+    // The repair replaces a value the person chose, so it says which and asks.
+    const QString repair = Find<QPushButton>(use.GetPanel(), "humanCookRepair0").text();
+    const HumanRecipe failed = use.Journey.GetStored();
+    QString question;
     Find<QPushButton>(use.GetPanel(), "humanCookRepair0").click();
+    use.Answer({}, question);
+    CHECK(question.contains(u"• Eye opening: -1 to -0."_s) == true);
+    CHECK(question.contains(u"Left lid droop"_s) == false);
+    CHECK(MakeHumanComponent(use.Journey.GetStored()) == MakeHumanComponent(failed));
+    Find<QPushButton>(use.GetPanel(), "humanCookRepair0").click();
+    use.Answer(repair, question);
     REQUIRE(QTest::qWaitFor([&]() { return isFailed() == false && getIdentity() != shown; }, COOK_WAIT_MILLISECONDS) ==
             true);
     CHECK(use.Journey.GetStored().FaceChanges.value(u"eye-opening"_s) > -1);

@@ -748,6 +748,15 @@ private:
     void commitStrip(const QString& id, const QJsonObject& screen, foundation::int32 selected);
     QPointer<WorldStripPanel> mStripPanelOrNull;
     void bindHumanPanel(WorldHumanPanel& inoutPanel);
+    /// Commit a choice of the Generated Human panel once no click, open list or question still needs the panel's
+    /// widgets. A later choice of the same human includes this one and replaces it, as one undo step.
+    void queueHuman(const QString& id, const QJsonObject& human);
+    void commitQueuedHuman();
+    /// Created with the first choice. Runs while one is queued.
+    QTimer* mHumanCommitOrNull = nullptr;
+    /// Entity key of the queued choice; empty for none.
+    QString mQueuedHumanEntity;
+    QJsonObject mQueuedHuman;
     /// Apply a choice of the Generated Human panel as one undo step.
     void commitHuman(const QString& id, const QJsonObject& human);
     /// Show why the viewport could not cook the selected human beside its choices; empty clears it.

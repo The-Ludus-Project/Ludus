@@ -15,4 +15,6 @@ namespace ludus::editor
 /// @return An empty Problem when the human cooks.
 [[nodiscard]] HumanProposal
 FindHumanRepairs(const QString& projectRoot, const HumanRecipe& recipe, const HumanWorker::IsWanted& isWanted);
+/// List what a repair replaces, a line per choice with its old and new value.
+[[nodiscard]] QString DescribeHumanChanges(const HumanRecipe& before, const HumanRecipe& after);
 } // namespace ludus::editor

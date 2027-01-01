@@ -200,7 +200,89 @@ private:
     HumanShapeLibrary mShape;
     HumanProposal mProposal;
 };
+
+QString DescribeControl(const HumanControlValues& changes, const QString& control)
+{
+    constexpr int32 SIGNIFICANT_DIGITS = 4;
+    return changes.contains(control) == true ? QString::number(changes.value(control), 'g', SIGNIFICANT_DIGITS)
+                                             : QStringLiteral("the recipe's value");
+}
+
+QString DescribeChoice(const QString& id)
+{
+    return id.isEmpty() == true ? QStringLiteral("None") : GetHumanChoiceName(id);
+}
+
+/// The lines of one DescribeHumanChanges.
+class ChangeList final
+{
+public:
+    void AddControls(const HumanControlValues& before, const HumanControlValues& after)
+    {
+        HumanControlValues controls = before;
+        controls.insert(after);
+        for (const QString& control : controls.keys())
+        {
+            add(GetHumanChoiceName(control), DescribeControl(before, control), DescribeControl(after, control));
+        }
+    }
+
+    void AddChoice(const QString& name, const QString& before, const QString& after)
+    {
+        add(name, DescribeChoice(before), DescribeChoice(after));
+    }
+
+    void AddLock(const QString& name, bool wasLocked, bool isLocked)
+    {
+        const auto describe = [](bool isOn) { return isOn == true ? QStringLiteral("on") : QStringLiteral("off"); };
+        add(QStringLiteral("%1 lock").arg(name), describe(wasLocked), describe(isLocked));
+    }
+
+    void AddRevision(const QString& name, int32 before, int32 after)
+    {
+        add(QStringLiteral("%1 revision").arg(name), QString::number(before), QString::number(after));
+    }
+
+    [[nodiscard]] QString GetText() const
+    {
+        return mLines.join(u'\n');
+    }
+
+private:
+    void add(const QString& name, const QString& before, const QString& after)
+    {
+        if (before != after)
+        {
+            mLines.append(QStringLiteral("• %1: %2 to %3").arg(name, before, after));
+        }
+    }
+
+    QStringList mLines;
+};
 } // namespace
+
+QString DescribeHumanChanges(const HumanRecipe& before, const HumanRecipe& after)
+{
+    ChangeList changes;
+    changes.AddControls(before.BuildChanges, after.BuildChanges);
+    changes.AddControls(before.FaceChanges, after.FaceChanges);
+    changes.AddLock(QStringLiteral("Face"), before.IsFaceLocked, after.IsFaceLocked);
+    changes.AddChoice(QStringLiteral("Hairline"), before.Hairline, after.Hairline);
+    for (usize i = 0; i < before.Hair.GetSize(); ++i)
+    {
+        const QString name = GetHumanRegionName(static_cast<HumanHairRegion>(i));
+        const HumanHairPick& old = before.Hair[i];
+        const HumanHairPick& repaired = after.Hair[i];
+        changes.AddChoice(name, old.Style, repaired.Style);
+        changes.AddChoice(QStringLiteral("%1 dye").arg(name), old.Dye, repaired.Dye);
+        changes.AddLock(name, old.IsLocked, repaired.IsLocked);
+        if (old.Style == repaired.Style)
+        {
+            changes.AddRevision(name, old.FitRevision, repaired.FitRevision);
+        }
+    }
+    return changes.GetText();
+}
 
 HumanProposal
 FindHumanRepairs(const QString& projectRoot, const HumanRecipe& recipe, const HumanWorker::IsWanted& isWanted)

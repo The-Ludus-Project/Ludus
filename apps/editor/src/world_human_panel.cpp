@@ -4,6 +4,7 @@
 #include "internal/inspector_fields.h"
 #include "internal/inspector_section.h"
 #include "internal/world_human_files.h"
+#include "internal/world_human_repair.h"
 
 #include <ludus/foundation/containers/static_array.hpp>
 
@@ -199,6 +200,11 @@ void WorldHumanPanel::ChooseFolder(const QString& folderPath)
     request(recipe);
 }
 
+void WorldHumanPanel::RestoreHuman(const QJsonObject& human)
+{
+    mRecipe = ReadHumanRecipe(human);
+}
+
 void WorldHumanPanel::ShowError(const QString& message)
 {
     ShowMessage(*mMessage, message);
@@ -221,10 +227,8 @@ void WorldHumanPanel::ShowCookRepairs(const HumanProposal& failed)
     }
     for (qsizetype i = 0; i < failed.Repairs.size(); ++i)
     {
-        QPushButton* repair = new QPushButton(failed.Repairs[i].Action, mCookRepairs);
-        repair->setObjectName(QStringLiteral("humanCookRepair%1").arg(i));
-        connect(repair, &QPushButton::clicked, this, [this, recipe = failed.Repairs[i].Recipe]() { request(recipe); });
-        mCookRepairs->layout()->addWidget(repair);
+        mCookRepairs->layout()->addWidget(
+            makeRepair(*mCookRepairs, QStringLiteral("humanCookRepair%1").arg(i), failed.Recipe, failed.Repairs[i]));
     }
 }
 
@@ -636,12 +640,32 @@ void WorldHumanPanel::addStoredRepairs(QFormLayout& inoutRows, const HumanPropos
 {
     for (const HumanRepair& entry : stored.Repairs)
     {
-        QPushButton* repair = new QPushButton(entry.Action, this);
-        repair->setObjectName(QStringLiteral("humanStoredRepair%1").arg(mStoredRepairCount));
+        inoutRows.addRow(
+            makeRepair(*this, QStringLiteral("humanStoredRepair%1").arg(mStoredRepairCount), mRecipe, entry));
         ++mStoredRepairCount;
-        connect(repair, &QPushButton::clicked, this, [this, recipe = entry.Recipe]() { request(recipe); });
-        inoutRows.addRow(repair);
     }
+}
+
+QPushButton* WorldHumanPanel::makeRepair(QWidget& inoutParent,
+                                         const QString& name,
+                                         const HumanRecipe& base,
+                                         const HumanRepair& repair)
+{
+    QPushButton* button = new QPushButton(repair.Action, &inoutParent);
+    button->setObjectName(name);
+    connect(button, &QPushButton::clicked, this, [this, base, repair]() {
+        if (MakeHumanComponent(base) != MakeHumanComponent(mRecipe))
+        {
+            // The same click ended another edit. The panel that shows it looks for new repairs.
+            return;
+        }
+        HumanProposal question;
+        question.Problem = tr("%1?\n\nThis replaces:\n%2\n\nUndo brings the earlier values back.")
+                               .arg(repair.Action, DescribeHumanChanges(base, repair.Recipe));
+        question.Repairs.append(repair);
+        static_cast<void>(AskHumanConflict(*this, question, [this](const HumanRecipe& recipe) { request(recipe); }));
+    });
+    return button;
 }
 
 void WorldHumanPanel::apply(const HumanProposal& proposal, QComboBox& inoutChoice, int previousIndex)
@@ -658,6 +682,7 @@ void WorldHumanPanel::apply(const HumanProposal& proposal, QComboBox& inoutChoic
 
 void WorldHumanPanel::request(const HumanRecipe& recipe)
 {
+    mRecipe = recipe;
     Q_EMIT HumanRequested(MakeHumanComponent(recipe));
 }
 } // namespace ludus::editor
