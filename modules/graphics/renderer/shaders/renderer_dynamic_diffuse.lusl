@@ -1,6 +1,7 @@
 // Thanks to Majercik et al., Dynamic Diffuse Global Illumination with Ray-Traced
 // Irradiance Fields, JCGT 2019, sections 3-5, https://jcgt.org/published/0008/02/01/.
-// One workgroup per cell. Each accepted World revision replaces the entire field.
+// ComputeMain refreshes the entire field with one workgroup per cell. RefreshBudgetMain spreads the same rays over
+// several frames with one workgroup per block of cells.
 #include "foundation_math.luslh"
 #include "probe_volume_layout.luslh"
 extern slang "probe_volume_layout.h"
@@ -14,6 +15,7 @@ extern slang "probe_ray_query.slang"
 {
     StructuredBuffer<float32x4> probeInputs;
     RWStructuredBuffer<float32x4> probeField;
+    StructuredBuffer<uint32x2> probeSchedule;
     bool TraceProbeHit(float32x3 originWorld, float32x3 directionWorld, float32 rangeWorld,
                        out float32 outDistanceWorld, out uint32 outPrimitive, out float32x2 outBarycentric);
     bool IsProbeLightVisible(float32x3 originWorld, float32x3 directionWorld, float32 rangeWorld);
@@ -106,47 +108,125 @@ float32x3 ComputeBinDirection(uint32 index)
     return sum * albedo * (DIFFUSE_FRACTION / PI);
 }
 
-[stage(compute), threads(LUDUS_DDGI_RAYS, 1, 1)]
-void ComputeMain(uint32x3 group : GroupId, uint32 lane : GroupIndex)
+/// Frame of a budgeted refresh: how it divides one block's rays.
+enum class ProbeRefreshMode : uint32
 {
-    uint32 probe = group.x;
-    float32x4 lower = probeInputs[0];
-    float32x4 spacing = probeInputs[1];
-    uint32x3 counts = uint32x3(probeInputs[2].xyz);
-    if (probe == 0 && lane < LUDUS_DDGI_GRID_WORDS)
+    /// All probes trace a few rays and average them with the earlier frames of this refresh.
+    FewRays = 0,
+    /// One probe traces all its rays. The others keep their previous values.
+    RotatingSubset = 1,
+};
+
+void CopyGrid(uint32 probeGroup, uint32 lane)
+{
+    if (probeGroup == 0 && lane < LUDUS_DDGI_GRID_WORDS)
     {
         probeField[lane] = probeInputs[lane];
     }
+}
+
+uint32x3 ReadProbeCounts()
+{
+    return uint32x3(probeInputs[2].xyz);
+}
+
+/// Trace one of the LUDUS_DDGI_RAYS directions of a probe into this lane's shared sample.
+void TraceSample(uint32 lane, uint32 probe, uint32 rayIndex)
+{
+    float32x4 lower = probeInputs[0];
+    float32x4 spacing = probeInputs[1];
+    uint32x3 counts = ReadProbeCounts();
     uint32x3 cell = uint32x3(probe % counts.x, probe / counts.x % counts.y, probe / (counts.x * counts.y));
     float32x3 originWorld = lower.xyz + (float32x3(cell) + 0.5) * spacing.xyz;
-    float32 z = 1 - 2 * (float32(lane) + 0.5) / LUDUS_DDGI_RAYS;
-    float32 azimuth = 2 * PI * frac((float32(lane) + float32(probe) * 0.5) * GOLDEN_TURN);
+    float32 z = 1 - 2 * (float32(rayIndex) + 0.5) / LUDUS_DDGI_RAYS;
+    float32 azimuth = 2 * PI * frac((float32(rayIndex) + float32(probe) * 0.5) * GOLDEN_TURN);
     float32 radius = sqrt(max(1 - z * z, 0));
     float32x3 directionWorld = float32x3(radius * cos(azimuth), z, radius * sin(azimuth));
     float32 distanceWorld;
     incomingRadiance[lane] = TraceProbe(originWorld = originWorld, directionWorld = directionWorld, rangeWorld = spacing.w, lights = uint32(lower.w), distanceWorld => distanceWorld);
     directionsAndDistances[lane] = float32x4(directionWorld, min(distanceWorld, 2 * length(spacing.xyz)));
-    barrier groupshared;
-    if (lane >= LUDUS_DDGI_BINS)
-    {
-        return;
-    }
-    float32x3 axisWorld = ComputeBinDirection(lane);
+}
+
+/// Filter shared samples into one octahedral bin. The unused channels keep the filter weights, so a later frame of the
+/// same refresh can add its samples to the average.
+void WriteBin(uint32 probe, uint32 bin, uint32 firstSample, uint32 sampleCount, bool shouldAverage)
+{
+    float32x3 axisWorld = ComputeBinDirection(bin);
+    uint32 address = LUDUS_DDGI_GRID_WORDS + (probe * LUDUS_DDGI_BINS + bin) * LUDUS_DDGI_BIN_WORDS;
     float32x3 sum = float32x3(0);
     float32x2 moments = float32x2(0);
     float32 weight = 0;
     float32 depthWeight = 0;
-    for (uint32 i = 0; i < LUDUS_DDGI_RAYS; ++i)
+    if (shouldAverage == true)
     {
-        float32x4 sampleValue = directionsAndDistances[i];
+        float32x4 radiance = probeField[address];
+        float32x4 depth = probeField[address + 1];
+        weight = radiance.w;
+        depthWeight = depth.z;
+        sum = radiance.rgb * weight;
+        moments = depth.xy * depthWeight;
+    }
+    for (uint32 i = 0; i < sampleCount; ++i)
+    {
+        float32x4 sampleValue = directionsAndDistances[firstSample + i];
         float32 cosine = saturate(dot(axisWorld, sampleValue.xyz));
-        sum += incomingRadiance[i] * cosine;
+        sum += incomingRadiance[firstSample + i] * cosine;
         weight += cosine;
         float32 visibility = pow(cosine, MOMENT_EXPONENT);
         moments += visibility * float32x2(sampleValue.w, sampleValue.w * sampleValue.w);
         depthWeight += visibility;
     }
-    uint32 address = LUDUS_DDGI_GRID_WORDS + (probe * LUDUS_DDGI_BINS + lane) * LUDUS_DDGI_BIN_WORDS;
-    probeField[address] = float32x4(sum / max(weight, MIN_WEIGHT), 1);
-    probeField[address + 1] = float32x4(moments / max(depthWeight, MIN_WEIGHT), 0, 0);
+    probeField[address] = float32x4(sum / max(weight, MIN_WEIGHT), weight);
+    probeField[address + 1] = float32x4(moments / max(depthWeight, MIN_WEIGHT), depthWeight, 0);
+}
+
+[stage(compute), threads(LUDUS_DDGI_RAYS, 1, 1)]
+void ComputeMain(uint32x3 group : GroupId, uint32 lane : GroupIndex)
+{
+    CopyGrid(group.x, lane);
+    TraceSample(lane, group.x, lane);
+    barrier groupshared;
+    if (lane < LUDUS_DDGI_BINS)
+    {
+        WriteBin(probe = group.x, bin = lane, firstSample = 0, sampleCount = LUDUS_DDGI_RAYS, shouldAverage = false);
+    }
+}
+
+uint32 GetBlockProbe(uint32 block, uint32 corner)
+{
+    uint32x3 counts = ReadProbeCounts();
+    uint32x3 blocks = counts / LUDUS_DDGI_BLOCK_EDGE;
+    uint32x3 blockCell = uint32x3(block % blocks.x, block / blocks.x % blocks.y, block / (blocks.x * blocks.y));
+    uint32x3 cell = blockCell * LUDUS_DDGI_BLOCK_EDGE + uint32x3(corner & 1, corner >> 1 & 1, corner >> 2);
+    return cell.x + counts.x * (cell.y + counts.y * cell.z);
+}
+
+// Majercik et al. rotate each frame's ray directions randomly and blend with a fixed hysteresis. Each frame here takes
+// one ray from every stratum of LUDUS_DDGI_CYCLE_FRAMES directions, so a full cycle traces exactly ComputeMain's rays.
+[stage(compute), threads(LUDUS_DDGI_RAYS, 1, 1)]
+void RefreshBudgetMain(uint32x3 group : GroupId, uint32 lane : GroupIndex)
+{
+    uint32 frame = probeSchedule[0].x;
+    bool isRotating = ProbeRefreshMode(probeSchedule[0].y) == ProbeRefreshMode::RotatingSubset;
+    CopyGrid(group.x, lane);
+    uint32 stratum = lane % LUDUS_DDGI_FRAME_RAYS;
+    // Advancing the choice by one per stratum keeps the golden-angle turn between most neighboring rays.
+    uint32 frameRay = stratum * LUDUS_DDGI_CYCLE_FRAMES + (frame + stratum) % LUDUS_DDGI_CYCLE_FRAMES;
+    TraceSample(lane,
+                GetBlockProbe(group.x, isRotating == true ? frame : lane / LUDUS_DDGI_FRAME_RAYS),
+                isRotating == true ? lane : frameRay);
+    barrier groupshared;
+    if (isRotating == true)
+    {
+        if (lane < LUDUS_DDGI_BINS)
+        {
+            WriteBin(probe = GetBlockProbe(group.x, frame), bin = lane, firstSample = 0, sampleCount = LUDUS_DDGI_RAYS, shouldAverage = false);
+        }
+        return;
+    }
+    for (uint32 item = lane; item < LUDUS_DDGI_CYCLE_FRAMES * LUDUS_DDGI_BINS; item += LUDUS_DDGI_RAYS)
+    {
+        uint32 corner = item / LUDUS_DDGI_BINS;
+        WriteBin(probe = GetBlockProbe(group.x, corner), bin = item % LUDUS_DDGI_BINS, firstSample = corner * LUDUS_DDGI_FRAME_RAYS, sampleCount = LUDUS_DDGI_FRAME_RAYS, shouldAverage = frame != 0);
+    }
 }

@@ -87,7 +87,7 @@ if(LUDUS_SLANG_COMPILER)
     if(NOT EMSCRIPTEN AND NOT WIN32)
         ludus_compile_renderer_shaders(TARGET ludus_graphics_renderer SHADERS
             renderer_screen_space_gi_resolve renderer_screen_space_gi_trace renderer_screen_space_gi_composite
-            renderer_dynamic_diffuse renderer_dynamic_diffuse_composite)
+            renderer_dynamic_diffuse renderer_dynamic_diffuse_budget renderer_dynamic_diffuse_composite)
         target_compile_definitions(ludus_graphics_renderer PRIVATE LUDUS_RENDERER_SCREEN_SPACE_GI=1)
     endif()
     # The compiled LUSL skin diffusion and atmosphere recipes bring their slot tables.

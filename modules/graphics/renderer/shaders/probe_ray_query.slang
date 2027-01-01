@@ -1,6 +1,7 @@
 LUDUS_SHADER_BINDING(LUDUS_DDGI_QUERY_SLOT) RaytracingAccelerationStructure rayScene;
 LUDUS_SHADER_BINDING(LUDUS_DDGI_INPUT_SLOT) StructuredBuffer<float4> probeInputs;
 LUDUS_SHADER_BINDING(LUDUS_DDGI_OUTPUT_SLOT) RWStructuredBuffer<float4> probeField;
+LUDUS_SHADER_BINDING(LUDUS_DDGI_SCHEDULE_SLOT) StructuredBuffer<uint2> probeSchedule;
 
 bool TraceProbeHit(float3 originWorld,
                    float3 directionWorld,

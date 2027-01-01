@@ -933,6 +933,11 @@
     "compute": "ComputeMain",
     "native_ray_queries": true
   },
+  "renderer_dynamic_diffuse_budget": {
+    "source": "renderer_dynamic_diffuse.slang",
+    "compute": "RefreshBudgetMain",
+    "native_ray_queries": true
+  },
   "renderer_dynamic_diffuse_composite": {
     "source": "renderer_screen_space_gi.lusl",
     "fragment_storage": true,

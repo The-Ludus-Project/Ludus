@@ -10,14 +10,19 @@
 #include <ludus/foundation/base/config.h>
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/sort.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/time/time.hpp>
+#include <ludus/graphics/rhi/gpu_scope.h>
+#include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/ray.h>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstring>
 #include <string>
+#include <string_view>
 
 namespace
 {
@@ -30,6 +35,7 @@ using rt::DoorPose;
 using Status = rhi::RasterStatus;
 using Receivers = StaticArray<rt::RoomReceiver, rt::RECEIVER_COUNT>;
 using Field = core::UniquePtr<rr::internal::DynamicDiffuse>;
+using rr::internal::ProbeRefresh;
 
 constexpr uint64 ROOM_SOURCE_ID = 2;
 
@@ -40,13 +46,14 @@ struct ProbeDevice final
 };
 
 /// Start a headless device. Returns false where the host has no adapter.
-bool StartDevice(bool shouldPreferRayQueries, ProbeDevice& outDevice)
+bool StartDevice(bool shouldPreferRayQueries, ProbeDevice& outDevice, bool shouldEnableGpuTiming = false)
 {
     rhi::Shutdown();
     rhi::DeviceDescription description;
     description.Required.PortableRaster = true;
     description.Required.Compute = true;
     description.Preferred.RayQueries = shouldPreferRayQueries;
+    description.EnableGpuTiming = shouldEnableGpuTiming;
     const rhi::DeviceStatus started =
         rhi::CreateDevice({},
                           { .Width = rt::HEADLESS_EXTENT_PIXELS, .Height = rt::HEADLESS_EXTENT_PIXELS },
@@ -69,10 +76,22 @@ bool HasInlineRayQueries(rhi::DeviceHandle device)
     return rhi::GetRayCapabilities(device, capabilities) == Status::Ready && capabilities.InlineQueries == true;
 }
 
-Status PrepareField(rhi::DeviceHandle device, DoorPose pose, rr::internal::DynamicDiffuse& outField)
+/// One scene revision: the rooms at a door pose, and how its field refreshes.
+struct Revision final
+{
+    DoorPose Pose = DoorPose::Open;
+    ProbeRefresh Refresh = ProbeRefresh::WholeField;
+    /// Offset of both rooms. It moves the probe grid, but not the light.
+    math::Vector3 RoomOffsetWorld{};
+};
+
+Status PrepareField(rhi::DeviceHandle device,
+                    const Revision& revision,
+                    const rr::internal::DynamicDiffuse* previousOrNull,
+                    rr::internal::DynamicDiffuse& outField)
 {
     rt::TwoRoomGeometry geometry;
-    rt::BuildTwoRooms(pose, geometry);
+    rt::BuildTwoRooms(revision.Pose, geometry);
     rr::RenderGraphMesh mesh;
     mesh.Geometry = {geometry.PositionsWorld.GetData(),
                      geometry.PositionsWorld.GetSize(),
@@ -82,6 +101,7 @@ Status PrepareField(rhi::DeviceHandle device, DoorPose pose, rr::internal::Dynam
     mesh.MaterialBindings = {&materialBinding, 1};
     rr::RenderGraphItem item;
     item.SourceId = ROOM_SOURCE_ID;
+    item.MeshToWorld.Translation = revision.RoomOffsetWorld;
     rr::SceneShaderMaterial material;
     material.BaseColor = {rt::SURFACE_ALBEDO, rt::SURFACE_ALBEDO, rt::SURFACE_ALBEDO};
     const rr::DirectLight light = rt::MakeTwoRoomLight();
@@ -89,15 +109,17 @@ Status PrepareField(rhi::DeviceHandle device, DoorPose pose, rr::internal::Dynam
     scene.Inputs.Materials = {&material, 1};
     scene.Inputs.Lights = {&light, 1};
     scene.HasMaterialInterface = true;
-    return outField.Prepare(device, scene);
+    return outField.Prepare(device, scene, revision.Refresh, previousOrNull);
 }
 
-/// Prepare the field of a pose and wait until only its refresh remains. The caller decides whether to commit it.
-Field MakeCandidate(const ProbeDevice& device, DoorPose pose)
+/// Prepare a revision's field and wait until only its refresh remains. The caller decides whether to commit it.
+Field MakeCandidate(const ProbeDevice& device,
+                    const Revision& revision,
+                    const rr::internal::DynamicDiffuse* previousOrNull = nullptr)
 {
     rr::internal::DynamicDiffuse* allocation = new rr::internal::DynamicDiffuse;
     Field candidate{allocation};
-    REQUIRE(rt::IsAccepted(PrepareField(device.Device, pose, *candidate)) == true);
+    REQUIRE(rt::IsAccepted(PrepareField(device.Device, revision, previousOrNull, *candidate)) == true);
     REQUIRE(rt::WaitForGpu(
                 [&] {
                     REQUIRE(rhi::PollLifetime(device.Device) == Status::Ready);
@@ -107,9 +129,18 @@ Field MakeCandidate(const ProbeDevice& device, DoorPose pose)
     return candidate;
 }
 
+/// Replace the committed field with a ready revision, as the render graph does between frames.
+void CommitRevision(const ProbeDevice& device, const Revision& revision, Field& inoutCommitted)
+{
+    Field candidate = MakeCandidate(device, revision, inoutCommitted.Get());
+    REQUIRE(candidate->TakeField(*inoutCommitted) == Status::Ready);
+    inoutCommitted = core::Move(candidate);
+}
+
 /// Encode one frame of the committed field, as the render graph does before it composites the field.
 void DrawField(const ProbeDevice& device, rr::internal::DynamicDiffuse& inoutField)
 {
+    REQUIRE(inoutField.PrepareFrame() == Status::Ready);
     const rhi::FrameTarget target{rt::HEADLESS_EXTENT_PIXELS, rt::HEADLESS_EXTENT_PIXELS, 0, 0, 0, 1};
     REQUIRE(rhi::SetFrameTarget(device.Device, device.Surface, target) == rhi::DeviceStatus::Ready);
     REQUIRE(rhi::BeginFrame(device.Device, device.Surface) == rhi::DeviceStatus::Ready);
@@ -291,6 +322,101 @@ RoomSummary SummarizeRoom(const Receivers& receivers, const rt::ReceiverRadiance
     return summary;
 }
 
+/// One displayed frame after the door moved, against RT1 of the new pose. Radiances are in nits.
+struct TransitionStep final
+{
+    RoomSummary Lit;
+    RoomSummary Dark;
+    /// Mean absolute difference from RT1 over the receivers of each room.
+    float64 LitError = 0;
+    float64 DarkError = 0;
+};
+using TransitionSteps = Array<TransitionStep>;
+
+/// Settle the field at `start`, commit `target` and read the receivers after every frame of its refresh.
+TransitionSteps MeasureTransition(const ProbeDevice& device,
+                                  const FieldReader& reader,
+                                  const Receivers& receivers,
+                                  const rt::RoomReference& reference,
+                                  DoorPose start,
+                                  DoorPose target,
+                                  ProbeRefresh refresh)
+{
+    Field field = MakeCandidate(device, { .Pose = start });
+    DrawField(device, *field);
+    CommitRevision(device, { .Pose = target, .Refresh = refresh }, field);
+    TransitionSteps steps;
+    while (field->IsRefreshing() == true)
+    {
+        DrawField(device, *field);
+        const FieldLookup live = reader.Read(*field, receivers);
+        rt::ReceiverRadiances errors{};
+        for (usize i = 0; i < receivers.GetSize(); ++i)
+        {
+            errors[i] = math::Abs(live.Weighted[i] - reference.Gpu[i]);
+        }
+        TransitionStep step;
+        step.Lit = SummarizeRoom(receivers, live.Weighted, false);
+        step.Dark = SummarizeRoom(receivers, live.Weighted, true);
+        step.LitError = SummarizeRoom(receivers, errors, false).Mean;
+        step.DarkError = SummarizeRoom(receivers, errors, true).Mean;
+        REQUIRE(steps.TryAdd(step) == true);
+    }
+    return steps;
+}
+
+std::string FormatSteps(const TransitionSteps& steps)
+{
+    std::string table = "\nframe | lit mean | lit error | dark mean | dark error | dark max\n";
+    for (usize i = 0; i < steps.GetSize(); ++i)
+    {
+        const TransitionStep& step = steps[i];
+        table += std::to_string(i + 1) + " | " + std::to_string(step.Lit.Mean) + " | " + std::to_string(step.LitError) +
+                 " | " + std::to_string(step.Dark.Mean) + " | " + std::to_string(step.DarkError) + " | " +
+                 std::to_string(step.Dark.Maximum) + "\n";
+    }
+    return table;
+}
+
+/// Logical buffer bytes that the device holds, without resources still waiting for the GPU.
+uint64 ReadResourceBytes(rhi::DeviceHandle device)
+{
+    rhi::StorageUsage usage;
+    REQUIRE(rt::WaitForGpu(
+                [&] {
+                    REQUIRE(rhi::PollLifetime(device) == Status::Ready);
+                    REQUIRE(rhi::GetStorageUsage(device, usage) == Status::Ready);
+                    return usage.DetachedRecords == 0 ? Status::Ready : Status::Pending;
+                },
+                Status::Pending) == Status::Ready);
+    return usage.ResourceBytes;
+}
+
+/// Bytes that preparing `revision` adds while `committed` stays drawable.
+uint64 MeasureCandidateBytes(const ProbeDevice& device, const Revision& revision, const Field& committed)
+{
+    const uint64 before = ReadResourceBytes(device.Device);
+    const Field candidate = MakeCandidate(device, revision, committed.Get());
+    return ReadResourceBytes(device.Device) - before;
+}
+
+constexpr usize TIMING_SAMPLE_COUNT = 80;
+using TimingSamples = StaticArray<float64, TIMING_SAMPLE_COUNT>;
+
+void ReportTimings(std::string_view phase, TimingSamples& inoutSamples)
+{
+    constexpr usize TAIL_PERCENT = 95;
+    constexpr usize WHOLE_PERCENT = 100;
+    constexpr usize TAIL_INDEX = (TAIL_PERCENT * TIMING_SAMPLE_COUNT + WHOLE_PERCENT - 1) / WHOLE_PERCENT - 1;
+    Sort(inoutSamples.GetData(), inoutSamples.GetSize(), [](float64 left, float64 right) noexcept {
+        return left < right;
+    });
+    constexpr float64 NANOSECONDS = static_cast<float64>(time::NANOSECONDS_PER_MILLISECOND);
+    WARN(phase << ": " << TIMING_SAMPLE_COUNT << " refresh frames, p50 "
+               << inoutSamples[TIMING_SAMPLE_COUNT / 2] / NANOSECONDS << " ms, p95 "
+               << inoutSamples[TAIL_INDEX] / NANOSECONDS << " ms");
+}
+
 std::string FormatReceivers(const Receivers& receivers,
                             const rt::RoomReference& reference,
                             const FieldLookup& live,
@@ -351,7 +477,7 @@ TEST_CASE("Live DDGI follows a moving door that a static bake cannot", "[rendere
         rt::BuildTwoRooms(pose, rooms);
         rt::RoomReference reference;
         tracer.Capture(rooms, receivers, reference);
-        const Field field = MakeCandidate(device, pose);
+        const Field field = MakeCandidate(device, { .Pose = pose });
         DrawField(device, *field);
         const FieldLookup live = reader.Read(*field, receivers);
         INFO(FormatReceivers(receivers, reference, live, baked));
@@ -404,12 +530,12 @@ TEST_CASE("A superseded DDGI refresh leaves the committed field and one refresh 
     {
         SKIP("[capability-unavailable:inline-ray-queries] The live probe field needs inline ray queries");
     }
-    Field committed = MakeCandidate(device, DoorPose::Open);
+    Field committed = MakeCandidate(device, { .Pose = DoorPose::Open });
     DrawField(device, *committed);
     const Array<uint8> openField = ReadFieldBytes(device.Device, *committed);
 
     // The door closes while the open field is on screen. The candidate is ready but not committed.
-    Field candidate = MakeCandidate(device, DoorPose::Closed);
+    Field candidate = MakeCandidate(device, { .Pose = DoorPose::Closed });
     DrawField(device, *committed);
     CHECK(AreBytesEqual(ReadFieldBytes(device.Device, *committed), openField) == true);
     Array<uint8> untraced;
@@ -420,21 +546,152 @@ TEST_CASE("A superseded DDGI refresh leaves the committed field and one refresh 
     candidate.Reset();
     rr::internal::DynamicDiffuse* allocation = new rr::internal::DynamicDiffuse;
     Field pending{allocation};
-    REQUIRE(rt::IsAccepted(PrepareField(device.Device, DoorPose::HalfClosed, *pending)) == true);
+    REQUIRE(rt::IsAccepted(PrepareField(device.Device, { .Pose = DoorPose::HalfClosed }, nullptr, *pending)) == true);
     pending.Reset();
     DrawField(device, *committed);
     CHECK(AreBytesEqual(ReadFieldBytes(device.Device, *committed), openField) == true);
 
     // Committing the newest revision replaces the whole field on its first frame. Later frames trace nothing.
-    committed = MakeCandidate(device, DoorPose::Closed);
+    committed = MakeCandidate(device, { .Pose = DoorPose::Closed });
     DrawField(device, *committed);
     const Array<uint8> closedField = ReadFieldBytes(device.Device, *committed);
     CHECK(AreBytesEqual(closedField, openField) == false);
     DrawField(device, *committed);
     CHECK(AreBytesEqual(ReadFieldBytes(device.Device, *committed), closedField) == true);
-    const Field fresh = MakeCandidate(device, DoorPose::Closed);
+    const Field fresh = MakeCandidate(device, { .Pose = DoorPose::Closed });
     DrawField(device, *fresh);
     CHECK(AreBytesEqual(ReadFieldBytes(device.Device, *fresh), closedField) == true);
+}
+
+TEST_CASE("Equal ray budgets clear a moved door's old light at different speeds",
+          "[renderer][gpu][reference-compute][ddgi]")
+{
+    const rt::RhiSession session;
+    ProbeDevice device;
+    if (StartDevice(true, device) == false)
+    {
+        SKIP("[capability-unavailable:compute-storage] No GPU adapter on this host");
+    }
+    if (HasInlineRayQueries(device.Device) == false)
+    {
+        SKIP("[capability-unavailable:inline-ray-queries] The live probe field needs inline ray queries");
+    }
+    const Receivers receivers = rt::MakeRoomReceivers();
+    rt::RoomReferenceTracer tracer;
+    tracer.Initialize(device.Device, device.Surface);
+    const FieldReader reader(device);
+    // The bounds leave room around llvmpipe's results, which the documentation tabulates. All are relative to the lit
+    // room's RT1 mean.
+    constexpr float64 CLEARED_LIGHT = .01;
+    constexpr float64 MAXIMUM_SETTLED_ERROR = .1;
+    constexpr float64 MINIMUM_FEW_RAYS_NOISE = .2;
+    constexpr float64 MAXIMUM_ROTATING_NOISE = .12;
+    constexpr float64 MAXIMUM_FINAL_DIFFERENCE = 1e-4;
+    for (const DoorPose target : {DoorPose::Closed, DoorPose::Open})
+    {
+        rt::TwoRoomGeometry rooms;
+        rt::BuildTwoRooms(target, rooms);
+        rt::RoomReference reference;
+        tracer.Capture(rooms, receivers, reference);
+        const DoorPose start = target == DoorPose::Open ? DoorPose::Closed : DoorPose::Open;
+        const float64 litMean = SummarizeRoom(receivers, reference.Gpu, false).Mean;
+        const TransitionSteps whole =
+            MeasureTransition(device, reader, receivers, reference, start, target, ProbeRefresh::WholeField);
+        const TransitionSteps fewRays =
+            MeasureTransition(device, reader, receivers, reference, start, target, ProbeRefresh::FewRays);
+        const TransitionSteps rotating =
+            MeasureTransition(device, reader, receivers, reference, start, target, ProbeRefresh::RotatingSubset);
+        INFO("Whole field" << FormatSteps(whole) << "Few rays" << FormatSteps(fewRays) << "Rotating subset"
+                           << FormatSteps(rotating));
+        REQUIRE(whole.GetSize() == 1);
+        REQUIRE(fewRays.GetSize() == rr::internal::DynamicDiffuse::CYCLE_FRAMES);
+        REQUIRE(rotating.GetSize() == fewRays.GetSize());
+
+        // Both budgets trace the whole field's rays once, so they end where it does.
+        for (const TransitionSteps* steps : {&fewRays, &rotating})
+        {
+            const TransitionStep& last = (*steps)[steps->GetSize() - 1];
+            CHECK(last.LitError <= MAXIMUM_SETTLED_ERROR * litMean);
+            CHECK(math::Abs(last.Dark.Mean - whole[0].Dark.Mean) <= MAXIMUM_FINAL_DIFFERENCE * litMean);
+            CHECK(math::Abs(last.Lit.Mean - whole[0].Lit.Mean) <= MAXIMUM_FINAL_DIFFERENCE * litMean);
+        }
+        // A few rays per probe are noisy where nothing changed. Rotation keeps the settled probes there.
+        CHECK(fewRays[0].LitError >= MINIMUM_FEW_RAYS_NOISE * litMean);
+        for (const TransitionStep& step : rotating)
+        {
+            CHECK(step.LitError <= MAXIMUM_ROTATING_NOISE * litMean);
+        }
+        if (target == DoorPose::Closed)
+        {
+            // Replacing every probe removes the old light at once. Rotation still shows it after the first frame.
+            CHECK(fewRays[0].Dark.Mean <= CLEARED_LIGHT * litMean);
+            CHECK(rotating[0].Dark.Mean > CLEARED_LIGHT * litMean);
+            CHECK(rotating[rotating.GetSize() - 1].Dark.Maximum <= CLEARED_LIGHT * litMean);
+        }
+    }
+}
+
+TEST_CASE("A budgeted DDGI refresh ends at the whole-field result and survives supersession",
+          "[renderer][gpu][reference-compute][ddgi]")
+{
+    const rt::RhiSession session;
+    ProbeDevice device;
+    if (StartDevice(true, device) == false)
+    {
+        SKIP("[capability-unavailable:compute-storage] No GPU adapter on this host");
+    }
+    if (HasInlineRayQueries(device.Device) == false)
+    {
+        SKIP("[capability-unavailable:inline-ray-queries] The live probe field needs inline ray queries");
+    }
+    const Field whole = MakeCandidate(device, { .Pose = DoorPose::Closed });
+    DrawField(device, *whole);
+    const Array<uint8> expected = ReadFieldBytes(device.Device, *whole);
+    Field field = MakeCandidate(device, { .Pose = DoorPose::Open });
+    DrawField(device, *field);
+
+    // A revision arrives while the previous one is part of the way through its refresh.
+    constexpr uint32 INTERRUPTED_FRAMES = 3;
+    CommitRevision(device, { .Pose = DoorPose::HalfClosed, .Refresh = ProbeRefresh::RotatingSubset }, field);
+    for (uint32 frame = 0; frame < INTERRUPTED_FRAMES; ++frame)
+    {
+        DrawField(device, *field);
+    }
+    REQUIRE(field->IsRefreshing() == true);
+    const Array<uint8> interrupted = ReadFieldBytes(device.Device, *field);
+    {
+        // This revision is superseded before it is committed. It may not write the field it would continue in.
+        const Revision superseded{ .Pose = DoorPose::Closed, .Refresh = ProbeRefresh::FewRays };
+        const Field candidate = MakeCandidate(device, superseded, field.Get());
+        CHECK(candidate->PrepareFrame() == Status::InvalidState);
+    }
+    CHECK(AreBytesEqual(ReadFieldBytes(device.Device, *field), interrupted) == true);
+
+    CommitRevision(device, { .Pose = DoorPose::Closed, .Refresh = ProbeRefresh::RotatingSubset }, field);
+    for (uint32 frame = 0; frame < rr::internal::DynamicDiffuse::CYCLE_FRAMES; ++frame)
+    {
+        REQUIRE(field->IsRefreshing() == true);
+        CHECK(AreBytesEqual(ReadFieldBytes(device.Device, *field), expected) == false);
+        DrawField(device, *field);
+    }
+    CHECK(field->IsRefreshing() == false);
+    CHECK(AreBytesEqual(ReadFieldBytes(device.Device, *field), expected) == true);
+
+    // A budgeted candidate needs no second field while the committed one stays drawable.
+    const uint64 wholeBytes = MeasureCandidateBytes(device, { .Pose = DoorPose::Open }, field);
+    const uint64 budgetBytes =
+        MeasureCandidateBytes(device, { .Pose = DoorPose::Open, .Refresh = ProbeRefresh::RotatingSubset }, field);
+    constexpr uint64 MAXIMUM_SCHEDULE_BYTES = 4096;
+    CAPTURE(wholeBytes, budgetBytes, expected.GetSize());
+    CHECK(budgetBytes + expected.GetSize() <= wholeBytes + MAXIMUM_SCHEDULE_BYTES);
+
+    // Rooms somewhere else need another grid, so their field starts on its own and leaves this one alone.
+    const Revision moved{ .Refresh = ProbeRefresh::RotatingSubset, .RoomOffsetWorld = {1, 0, 0} };
+    Field elsewhere = MakeCandidate(device, moved, field.Get());
+    REQUIRE(elsewhere->TakeField(*field) == Status::Ready);
+    CHECK(elsewhere->GetField().Buffer != field->GetField().Buffer);
+    DrawField(device, *elsewhere);
+    CHECK(AreBytesEqual(ReadFieldBytes(device.Device, *field), expected) == true);
 }
 
 TEST_CASE("DDGI without ray queries reports an empty field and stays drawable", "[renderer][gpu][ddgi]")
@@ -446,8 +703,60 @@ TEST_CASE("DDGI without ray queries reports an empty field and stays drawable", 
         SKIP("[capability-unavailable:compute-storage] No GPU adapter on this host");
     }
     REQUIRE(HasInlineRayQueries(device.Device) == false);
-    const Field field = MakeCandidate(device, DoorPose::Open);
+    const Field field = MakeCandidate(device, { .Pose = DoorPose::Open });
     CHECK(field->GetField().Size == 0);
     DrawField(device, *field);
     CHECK(field->GetField().Size == 0);
+}
+
+TEST_CASE("Measure DDGI refresh frames under each schedule", "[.benchmark][ddgi]")
+{
+    const rt::RhiSession session;
+    ProbeDevice device;
+    if (StartDevice(true, device, true) == false)
+    {
+        SKIP("[capability-unavailable:compute-storage] No GPU adapter on this host");
+    }
+    if (HasInlineRayQueries(device.Device) == false)
+    {
+        SKIP("[capability-unavailable:inline-ray-queries] The live probe field needs inline ray queries");
+    }
+    Field field = MakeCandidate(device, {});
+    DrawField(device, *field);
+    const StaticArray<std::string_view, 3> names{{"Whole field", "Few rays", "Rotating subset"}};
+    for (const ProbeRefresh refresh : {ProbeRefresh::WholeField, ProbeRefresh::FewRays, ProbeRefresh::RotatingSubset})
+    {
+        const std::string_view name = names[static_cast<usize>(refresh)];
+        TimingSamples samples{};
+        DoorPose pose = DoorPose::Open;
+        for (float64& sample : samples)
+        {
+            if (field->IsRefreshing() == false)
+            {
+                pose = pose == DoorPose::Open ? DoorPose::Closed : DoorPose::Open;
+                CommitRevision(device, { .Pose = pose, .Refresh = refresh }, field);
+            }
+            const Status armed = rhi::ArmGpuPassTimings(device.Device);
+            if (armed == Status::Unsupported)
+            {
+                SKIP("[capability-unavailable:timestamp-queries] Per-pass GPU timing is unavailable");
+            }
+            REQUIRE(armed == Status::Ready);
+            DrawField(device, *field);
+            rhi::GpuPassTimings timings;
+            REQUIRE(rt::WaitForGpu(
+                        [&] {
+                            REQUIRE(rhi::GetGpuPassTimings(device.Device, timings) == Status::Ready);
+                            return timings.State == rhi::GpuTimingState::Pending ? Status::Pending : Status::Ready;
+                        },
+                        Status::Pending) == Status::Ready);
+            REQUIRE(timings.State == rhi::GpuTimingState::Available);
+            REQUIRE(timings.Count == 1);
+            REQUIRE(timings.Passes[0].Timing.State == rhi::GpuTimingState::Available);
+            sample = timings.Passes[0].Timing.DurationNanoseconds;
+        }
+        ReportTimings(name, samples);
+        WARN(name << ": a candidate adds " << MeasureCandidateBytes(device, { .Pose = pose, .Refresh = refresh }, field)
+                  << " logical bytes beside the committed field");
+    }
 }

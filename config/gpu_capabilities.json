@@ -178,7 +178,7 @@
       ]
     },
     {
-      "pattern": "^ludus_dynamic_diffuse: (Live DDGI follows|A superseded DDGI refresh leaves) .*$",
+      "pattern": "^ludus_dynamic_diffuse: (Live DDGI follows|A superseded DDGI refresh leaves|Equal ray budgets clear|A budgeted DDGI refresh ends) .*$",
       "capabilities": [
         "inline-ray-queries"
       ]
