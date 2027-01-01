@@ -123,6 +123,19 @@ inline core::UniquePtr<RenderGraphPackage> LoadPackage(const PackageLocation& lo
     REQUIRE(package->Decode({bytes.GetData(), bytes.GetSize()}) == RenderGraphPackageStatus::Ready);
     return package;
 }
+/// The colour resource a package's first colour-and-depth pass draws, or ABSENT.
+inline uint32 FindColorResource(const RenderGraphPackage& package) noexcept
+{
+    namespace format = ludus::content::render_graph_format;
+    for (const format::Pass& pass : package.GetPlan().Passes)
+    {
+        if (pass.Program == format::Technique::ColorAndDepth)
+        {
+            return pass.Color;
+        }
+    }
+    return format::ABSENT;
+}
 /// Draw a sampled depth aspect into the surface with the depth display recipe and read it back. The
 /// rg2_depth_bits recipe writes each texel's IEEE bits instead; decode them with ReadDepthBits.
 struct DepthDisplay final

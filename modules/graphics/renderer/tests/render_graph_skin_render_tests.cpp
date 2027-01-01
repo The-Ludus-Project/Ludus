@@ -27,6 +27,7 @@
 #include <ludus/graphics/renderer/views.hpp>
 #include <ludus/graphics/rhi/device.h>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
@@ -109,6 +110,8 @@ struct SkinExtent final
 /// Slang originals.
 constexpr PackageLocation DEFAULT_SKIN_PACKAGE{LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"};
 constexpr PackageLocation SLANG_SKIN_PACKAGE{LUDUS_RG3_CLUSTERED_SLANG_DIRECTORY, "rg2_clustered_slang.lurgrt"};
+/// The default graph with an edited project lighting callback (fixtures/edited_lighting.lusl).
+constexpr PackageLocation EDITED_SKIN_PACKAGE{LUDUS_RG3_EDITED_LIGHTING_DIRECTORY, "rg2_edited_lighting.lurgrt"};
 struct SkinGraph final
 {
     SkinGraph(rhi::DeviceHandle device,
@@ -544,4 +547,85 @@ TEST_CASE("The LUSL skin diffusion recipes render their Slang originals' pixels"
         graphs[variant]->Draw(surface);
         REQUIRE(rhi::backend::ReadHeadlessPixels({pixels.GetData(), pixels.GetSize()}) == true);
     });
+}
+
+TEST_CASE("Skin diffusion reports that it bypasses a project lighting edit until its distance is zero",
+          "[render-graph][clustered-deferred][skin][atmosphere][project-lighting][gpu]")
+{
+    // Issue 4766: the skin resolve writes separate diffuse and remaining radiance, which the project's single-colour
+    // LightingMain cannot supply, so the renderer draws its own resolve and must say so. The Editor's advice, setting
+    // the scattering distance to zero, must bring the edit back.
+    using renderer::DeferredLightingSource;
+    using Frame = StaticArray<uint8, PIXEL_BYTES>;
+    constexpr usize LIGHTING_COUNT = 2;
+    struct Frames final
+    {
+        // Indexed by whether Atmosphere lights the scene.
+        StaticArray<Frame, LIGHTING_COUNT> Diffused{};
+        StaticArray<Frame, LIGHTING_COUNT> Undiffused{};
+    };
+    // `shouldDisableDiffusion` adds the zero-distance frames, which compile the package's own lighting pipelines.
+    const auto draw = [](const PackageLocation& location, bool shouldDisableDiffusion) {
+        GraphGpuFixture fixture;
+        SkinGraph skin(fixture.Device, LeftQuad::DarkSkin, 1, {}, location);
+        const uint32 color = FindColorResource(*skin.Package);
+        REQUIRE(color != ludus::content::render_graph_format::ABSENT);
+        const StaticArray<renderer::SceneShaderMaterial, QUAD_COUNT> diffusing = skin.Materials;
+        Frames frames;
+        for (usize lighting = 0; lighting < LIGHTING_COUNT; ++lighting)
+        {
+            const bool isAtmosphereLit = lighting == 1;
+            CAPTURE(isAtmosphereLit);
+            renderer::AtmosphereDescription& atmosphere = skin.Cameras[0].Atmosphere;
+            atmosphere.IsEnabled = isAtmosphereLit;
+            atmosphere.ShouldLightScene = isAtmosphereLit;
+            atmosphere.SolarIlluminance = {LIGHT_INTENSITY, LIGHT_INTENSITY, LIGHT_INTENSITY};
+            const auto capture = [&](DeferredLightingSource expected, Frame& outFrame) {
+                REQUIRE(skin.Update() == rhi::RasterStatus::Ready);
+                CHECK(skin.Graph.GetDrawableLightingSource(color) == expected);
+                skin.Draw(fixture.Surface);
+                REQUIRE(rhi::backend::ReadHeadlessPixels(MakeSpan(outFrame)) == true);
+            };
+            skin.Materials = diffusing;
+            capture(DeferredLightingSource::Skin, frames.Diffused[lighting]);
+            if (shouldDisableDiffusion == false)
+            {
+                continue;
+            }
+            for (renderer::SceneShaderMaterial& material : skin.Materials)
+            {
+                material.Scattering.K = {};
+            }
+            capture(DeferredLightingSource::Package, frames.Undiffused[lighting]);
+        }
+        return frames;
+    };
+    const Frames original = draw(DEFAULT_SKIN_PACKAGE, false);
+    const Frames edited = draw(EDITED_SKIN_PACKAGE, true);
+    // The edited callback compresses blue into [191, 223].
+    constexpr float32 MIN_EDITED_BLUE_CODE = 190;
+    constexpr float32 MAX_EDITED_BLUE_CODE = 225;
+    const auto hasEditedBlue = [](const Frame& frame, usize column) {
+        const float32 blue = GetChannel(frame, column, BLUE);
+        return blue >= MIN_EDITED_BLUE_CODE && blue <= MAX_EDITED_BLUE_CODE;
+    };
+    for (usize lighting = 0; lighting < LIGHTING_COUNT; ++lighting)
+    {
+        CAPTURE(lighting);
+        // Both packages draw the engine's skin resolve, so the edit changes no byte.
+        usize differing = 0;
+        for (usize i = 0; i < PIXEL_BYTES; ++i)
+        {
+            differing += original.Diffused[lighting][i] != edited.Diffused[lighting][i] ? 1 : 0;
+        }
+        CHECK(differing == 0);
+        for (const usize column : {LEFT_INTERIOR_COLUMN, RIGHT_INTERIOR_COLUMN})
+        {
+            CAPTURE(column,
+                    GetChannel(edited.Diffused[lighting], column, BLUE),
+                    GetChannel(edited.Undiffused[lighting], column, BLUE));
+            CHECK(hasEditedBlue(edited.Diffused[lighting], column) == false);
+            CHECK(hasEditedBlue(edited.Undiffused[lighting], column) == true);
+        }
+    }
 }
