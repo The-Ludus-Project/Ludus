@@ -726,6 +726,24 @@ def android_toolchain(host: Host, options: argparse.Namespace) -> dict:
     return record
 
 
+def find_android_debug_keystore(host: Host) -> Path | None:
+    """Return the debug key store that Gradle creates and uses, or None.
+
+    Thanks to the Android Gradle plugin authors: the order follows AbstractAndroidLocations of
+    com.android.tools:common 31.12.3. Only ANDROID_USER_HOME names the .android directory itself.
+    """
+    environment = host.environment
+    directories = []
+    if environment.get("ANDROID_USER_HOME"):
+        directories.append(Path(environment["ANDROID_USER_HOME"]))
+    for name in ("ANDROID_PREFS_ROOT", "ANDROID_SDK_HOME", "XDG_CONFIG_HOME"):
+        if environment.get(name):
+            directories.append(Path(environment[name]) / ".android")
+    directories.append(host.home / ".android")
+    return next((directory / "debug.keystore" for directory in directories
+                 if (directory / "debug.keystore").is_file()), None)
+
+
 def android_signing(host: Host, options: argparse.Namespace) -> dict:
     record = new_record("android-signing", host)
     sdk = android_sdk_root(host)
@@ -737,11 +755,9 @@ def android_signing(host: Host, options: argparse.Namespace) -> dict:
         missing.append("keytool (JDK)")
     if missing:
         return not_installed(record, missing, ANDROID_REMEDY)
-    user_directory = host.environment.get("ANDROID_USER_HOME")
-    android_home = Path(user_directory) if user_directory else host.home / ".android"
-    keystore = android_home / "debug.keystore"
+    keystore = find_android_debug_keystore(host)
     record["hasDebugKeystore"] = False
-    if keystore.is_file():
+    if keystore is not None:
         listing = host.run([keytool, "-list", "-keystore", str(keystore), "-storepass", "android"])
         record["hasDebugKeystore"] = listing.returncode == 0
     if record["hasDebugKeystore"] is False:

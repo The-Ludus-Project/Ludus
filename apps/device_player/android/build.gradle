@@ -13,6 +13,8 @@ android {
     namespace 'org.ludus.player'
     compileSdk gradle.mobilePins.platform.split('-').last().toInteger()
     buildToolsVersion gradle.mobilePins.buildTools
+    // Gradle strips debug information with this NDK, so a deployment does not transfer it.
+    ndkVersion gradle.mobilePins.ndk
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

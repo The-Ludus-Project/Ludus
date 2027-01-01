@@ -281,9 +281,8 @@ def find_signing_key(job: Job, options: argparse.Namespace) -> SigningKey:
     if options.keystore is None:
         if options.key_alias is not None:
             raise Stop(STATUS_USAGE, "sign", "--key-alias needs --keystore.", "Pass the key store that holds the key.")
-        directory = environment.get("ANDROID_USER_HOME")
-        keystore = (Path(directory) if directory else job.host.home / ".android") / "debug.keystore"
-        if not keystore.is_file():
+        keystore = mobile_probe.find_android_debug_keystore(job.host)
+        if keystore is None:
             raise Stop(STATUS_BLOCKED, "sign", "This user has no Android debug key.",
                        "Run `gradle assembleDebug` once in apps/device_player/android, which creates it, or pass a key "
                        "store with --keystore.")

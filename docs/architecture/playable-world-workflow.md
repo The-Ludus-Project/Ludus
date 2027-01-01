@@ -643,8 +643,9 @@ prepares it. On a Mac, the job uses the one in the Android NDK. Pass
 
 The deployment job adds the demo to a copy of the APK, aligns it for 16 KiB
 pages and signs it with your Android debug key. Gradle created that key in
-`~/.android/debug.keystore`. The built APK stays as it was. To use another key,
-pass `--keystore` and `--key-alias` and set `LUDUS_ANDROID_KEYSTORE_PASSWORD`.
+`~/.android/debug.keystore`, or under `$XDG_CONFIG_HOME/.android` when that is
+set. The built APK stays as it was. To use another key, pass `--keystore` and
+`--key-alias` and set `LUDUS_ANDROID_KEYSTORE_PASSWORD`.
 
 **What the device needs.** The job reads the device before it signs anything and
 names what is missing. Updating the system software is the usual repair, because

@@ -70,7 +70,13 @@ def check(apk: Path) -> dict:
     unknown = [name for name in needed if name not in EXPECTED_LIBRARIES and not (system / name).is_file()]
     if unknown:
         raise SystemExit(f"Android 10 does not provide {unknown}")
-    return {"libraries": sorted(libraries), "needed": needed, **alignment}
+    with zipfile.ZipFile(apk) as package:
+        packaged = package.getinfo(prefix + library.name).file_size
+    if packaged >= library.stat().st_size:
+        raise SystemExit("Gradle packaged the player's debug information. Check ndkVersion in "
+                         "apps/device_player/android/build.gradle.")
+    return {"libraries": sorted(libraries), "needed": needed, "apkBytes": apk.stat().st_size,
+            "libraryBytes": packaged, **alignment}
 
 
 def main() -> int:

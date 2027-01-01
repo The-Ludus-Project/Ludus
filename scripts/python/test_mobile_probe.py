@@ -229,6 +229,24 @@ class MissingToolTests(unittest.TestCase):
         self.assertEqual(record["status"], mobile_probe.STATUS_PASSED)
         self.assertNotIn("androiddebugkey", json.dumps(record))
 
+    def test_android_debug_keystore_follows_gradle_search_order(self):
+        keystores = {}
+        for name in ("user", "preferences/.android", "sdk/.android", "config/.android", ".android"):
+            directory = self.home / name
+            directory.mkdir(parents=True)
+            keystores[name] = directory / "debug.keystore"
+            keystores[name].write_text("x")
+        host = FakeHost(self.home)
+        host.environment = {"ANDROID_USER_HOME": str(self.home / "user"),
+                            "ANDROID_PREFS_ROOT": str(self.home / "preferences"),
+                            "ANDROID_SDK_HOME": str(self.home / "sdk"),
+                            "XDG_CONFIG_HOME": str(self.home / "config")}
+        for name, keystore in keystores.items():
+            with self.subTest(directory=name):
+                self.assertEqual(mobile_probe.find_android_debug_keystore(host), keystore)
+                keystore.unlink()
+        self.assertIsNone(mobile_probe.find_android_debug_keystore(host))
+
     def test_apple_signing_records_yes_or_no_only(self):
         def answers(command):
             if command[0] == "xcodebuild":

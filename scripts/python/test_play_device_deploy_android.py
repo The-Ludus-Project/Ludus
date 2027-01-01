@@ -482,6 +482,13 @@ class RecoveryTests(AndroidDeployTestCase):
         self.keystore.unlink()
         self.assert_stopped(self.deploy(), "blocked", "sign", "gradle assembleDebug")
 
+    def test_debug_key_under_the_configuration_directory_signs(self):
+        directory = self.root / "config/.android"
+        directory.mkdir(parents=True)
+        self.keystore.rename(directory / "debug.keystore")
+        self.host.environment["XDG_CONFIG_HOME"] = str(self.root / "config")
+        self.assertEqual(self.deploy()[0], 0)
+
     def test_disconnect_during_transfer_reports_unknown_state_then_recovers(self):
         self.device.install_failure = "disconnect"
         result = self.deploy()
