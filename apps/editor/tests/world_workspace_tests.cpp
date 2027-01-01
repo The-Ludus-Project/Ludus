@@ -74,8 +74,10 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QElapsedTimer>
+#include <cstdio>
 #include <QEvent>
 #include <QFile>
+#include <QResizeEvent>
 #include <QFileInfo>
 #include <QFocusEvent>
 #include <QGroupBox>
@@ -4374,6 +4376,65 @@ FindTransformPlane(const PreviewViewport& viewport, ViewportObjectInteraction& i
 }
 } // namespace
 
+// DIAGNOSTIC PROBE ONLY.
+class FrameProbe : public QObject
+{
+public:
+    QElapsedTimer Clock;
+    PreviewViewport* ViewportOrNull = nullptr;
+    QRectF Last;
+    void Say(const QString& text)
+    {
+        std::fprintf(stderr, "PROBE %5lld %s\n", static_cast<long long>(Clock.elapsed()), qPrintable(text));
+        std::fflush(stderr);
+    }
+    static QString Rect(const QRectF& r)
+    {
+        return QStringLiteral("%1,%2 %3x%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
+    }
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        QWidget* widget = qobject_cast<QWidget*>(watched);
+        if (widget != nullptr && widget->isVisible() == true)
+        {
+            const QString name = QString::fromLatin1(widget->metaObject()->className()) + QLatin1Char('/') +
+                                 widget->objectName();
+            if (event->type() == QEvent::Resize)
+            {
+                const QResizeEvent* resize = static_cast<QResizeEvent*>(event);
+                if (widget->isWindow() == true || widget->height() != resize->oldSize().height())
+                {
+                    Say(QStringLiteral("resize %1 %2x%3 -> %4x%5")
+                            .arg(name)
+                            .arg(resize->oldSize().width())
+                            .arg(resize->oldSize().height())
+                            .arg(resize->size().width())
+                            .arg(resize->size().height()));
+                }
+            }
+            else if (event->type() == QEvent::Show || event->type() == QEvent::WindowActivate ||
+                     event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange ||
+                     event->type() == QEvent::ApplicationFontChange || event->type() == QEvent::ScreenChangeInternal)
+            {
+                if (widget->isWindow() == true || event->type() == QEvent::Show)
+                {
+                    Say(QStringLiteral("event %1 %2").arg(int(event->type())).arg(name));
+                }
+            }
+        }
+        if (ViewportOrNull != nullptr)
+        {
+            const QRectF now = ViewportOrNull->GetInteractionFrame();
+            if (now != Last)
+            {
+                Say(QStringLiteral("FRAME %1 -> %2").arg(Rect(Last), Rect(now)));
+                Last = now;
+            }
+        }
+        return false;
+    }
+};
+
 TEST_CASE("World transform pointer ownership survives leaving the drawable and ends in event order",
           "[editor][world][object-interaction][transform-ownership]")
 {
@@ -4403,11 +4464,17 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
     REQUIRE(propertiesOrNull != nullptr);
     REQUIRE(levelOrNull != nullptr);
     propertiesOrNull->hide();
+    FrameProbe probe;
+    probe.Clock.start();
+    qApp->installEventFilter(&probe);
     window.show();
+    probe.Say(QStringLiteral("shown"));
     REQUIRE(QTest::qWaitFor([&workspace]() { return workspace.CanSave(); }, WORLD_ROTATE_TIMEOUT_MILLISECONDS) == true);
     REQUIRE(propertiesOrNull->isHidden() == true);
 
     PreviewViewport& viewport = levelOrNull->GetViewport();
+    probe.ViewportOrNull = &viewport;
+    probe.Say(QStringLiteral("can save"));
     RenderPreview& preview = levelOrNull->GetRenderPreview();
     ViewportObjectInteraction& interaction = viewport.GetObjectInteraction();
     REQUIRE(workspace.SelectEntity(child) == true);
@@ -4430,6 +4497,7 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
     const math::Affine3 childBefore = FindRotateFixtureTransform(originalScene, child);
     const math::Affine3 descendantBefore = FindRotateFixtureTransform(originalScene, TRANSFORM_FIXTURE_DESCENDANT);
     const QRectF frame = viewport.GetInteractionFrame();
+    probe.Say(QStringLiteral("test records frame %1, window %2x%3").arg(FrameProbe::Rect(frame)).arg(window.width()).arg(window.height()));
     REQUIRE(frame.isEmpty() == false);
     const auto setView = [&](float32 yawDegrees) {
         RenderScene scene = originalScene;
@@ -4562,10 +4630,20 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
 
     if (shouldCommit == true)
     {
+        probe.Say(QStringLiteral("before the message"));
+        if (qEnvironmentVariableIsSet("LUDUS_PROBE_NO_MESSAGE") == false)
         Q_EMIT workspace.StatusMessage(
             QStringLiteral("A long World status message at the existing workspace width. ").repeated(6),
             false);
         QApplication::processEvents();
+        probe.Say(QStringLiteral("after the message, dragging %1").arg(interaction.IsDragging()));
+        for (QWidget* visibleChild : viewport.findChildren<QWidget*>(Qt::FindDirectChildrenOnly))
+        {
+            if (visibleChild->isVisible() == true)
+            {
+                probe.Say(QStringLiteral("child %1/%2 %3").arg(QString::fromLatin1(visibleChild->metaObject()->className()), visibleChild->objectName(), FrameProbe::Rect(QRectF(visibleChild->geometry()))));
+            }
+        }
         CHECK(viewport.GetInteractionFrame() == frame);
         REQUIRE(interaction.IsDragging() == true);
         release(outside, Qt::LeftButton, Qt::RightButton);

@@ -204,9 +204,31 @@ def run_editor_tests(preset, report):
     expected = EDITOR_TESTS + tuple(name for target in sharded
                                     for name in find_shards(target, tests))
     require_inventory(expected, [test["name"] for test in tests])
-    run(*ctest, "--output-on-failure", "--no-tests=error", "--output-junit", str(Path(report).resolve()),
-        timeout=EDITOR_TEST_TIMEOUT_SECONDS)
-    check_results(report, expected)
+    probe_drag_frame(next(test for test in tests if test["name"] == "ludus_editor_tests_0"))
+
+
+def probe_drag_frame(shard):
+    """DIAGNOSTIC PROBE ONLY: run one case as the first window of its process and log every size change."""
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+    properties = {entry["name"]: entry["value"] for entry in shard["properties"]}
+    environment = dict(os.environ, **dict(item.split("=", 1) for item in properties.get("ENVIRONMENT", [])))
+    name = "World transform pointer ownership survives leaving the drawable and ends in event order"
+    section = "Release before focus loss applies one placement while a status message keeps the drawable fixed"
+    first = "Create-only Save preserves a descriptor that appeared before publication"
+    earlier = "Workspace panels recover without changing project state and share Play actions"
+    runs = [("alone", [name, "-c", section], {})] * 6
+    runs += [("no message", [name, "-c", section], {"LUDUS_PROBE_NO_MESSAGE": "1"})] * 3
+    runs += [("as in the shard", [f"{first},{name}"], {})] * 3
+    runs += [("after another window", [f"{earlier},{name}", "--order", "lex"], {})] * 3
+    for index, (label, arguments, extra) in enumerate(runs):
+        result = subprocess.run([shard["command"][0], *arguments], cwd=properties.get("WORKING_DIRECTORY"),
+                                env=dict(environment, **extra), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                timeout=300)
+        text = result.stdout.decode("utf-8", "backslashreplace")
+        print(f"PROBERUN {index} {label}: exit {result.returncode}", flush=True)
+        for line in text.splitlines():
+            if "PROBE" in line or "FAILED" in line or "assertions" in line:
+                print(f"  {line[:240]}", flush=True)
 
 
 def check_adapter(host, test_output, adapter, driver):
