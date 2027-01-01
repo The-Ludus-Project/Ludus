@@ -190,7 +190,8 @@ QHash<QString, QByteArray> CodeDocumentRegistry::GetDirtyDrafts() const
             continue;
         }
         const CodeDocumentSnapshot snapshot = host->GetSnapshot();
-        drafts.insert(host->GetCanonicalPath(),
+        // The key is the resolved path; the host keeps the path it was opened with.
+        drafts.insert(iterator.key(),
                       QByteArray(snapshot.Text.GetDataOrNull(), static_cast<qsizetype>(snapshot.Text.GetSize())));
     }
     return drafts;
@@ -477,8 +478,9 @@ CodeWorkspaceEditStatus CodeDocumentRegistry::ApplyWorkspaceEdit(const QList<Cod
         PreparedWorkspaceFile& current = prepared.last();
         const CodeDocumentSnapshot snapshot = current.HostOrNull->GetSnapshot();
         QString currentText;
+        const bool hasExpectedText = originOrNull != nullptr || fileEdit.ExpectedText.isNull() == false;
         if (current.HostOrNull->IsReadOnly() == true ||
-            (originOrNull != nullptr &&
+            (hasExpectedText == true &&
              (current.HostOrNull->HasExternalChange() == true ||
               DecodeCodeText(QByteArray::fromRawData(snapshot.Text.GetDataOrNull(),
                                                      static_cast<qsizetype>(snapshot.Text.GetSize())),
@@ -527,6 +529,7 @@ CodeWorkspaceEditStatus CodeDocumentRegistry::ApplyWorkspaceEdit(const QList<Cod
     const CodeTransactionId transaction{++mNextTransaction};
     bool didSaveFail = false;
     QStringList changed;
+    QStringList replaced;
     for (int32 index = 0; index < prepared.size(); ++index)
     {
         PreparedWorkspaceFile& file = prepared[index];
@@ -548,9 +551,10 @@ CodeWorkspaceEditStatus CodeDocumentRegistry::ApplyWorkspaceEdit(const QList<Cod
             }
         }
         QString saveError;
-        if (originOrNull == nullptr && file.HostOrNull->Save(saveError) == false)
+        if (originOrNull == nullptr)
         {
-            didSaveFail = true;
+            didSaveFail = file.HostOrNull->Save(saveError) == false || didSaveFail;
+            replaced.append(file.HostOrNull->GetCanonicalPath());
         }
     }
 
@@ -567,6 +571,10 @@ CodeWorkspaceEditStatus CodeDocumentRegistry::ApplyWorkspaceEdit(const QList<Cod
     // took. A host a view already held keeps that view's reference and stays
     // open; a host opened only for this edit is now clean (saved) and is dropped.
     Q_EMIT DirtyStateChanged();
+    if (replaced.isEmpty() == false)
+    {
+        Q_EMIT FilesReplaced(replaced);
+    }
     ScheduleRecoveryCheckpoint();
     releaseAll();
     return didSaveFail == true ? CodeWorkspaceEditStatus::AppliedButSaveFailed : CodeWorkspaceEditStatus::Ok;

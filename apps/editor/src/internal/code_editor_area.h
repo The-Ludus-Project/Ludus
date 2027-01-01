@@ -208,6 +208,8 @@ private:
     /// Retitle every tab whose file has the name of path, after one of them opened or closed.
     void updateSameNamedTabs(const QString& path);
     void updateTabDecoration(CodeDocumentTab* tab);
+    /// Show the new text of files a saved workspace edit rewrote, in every open view.
+    void showReplacedFiles(const QStringList& canonicalPaths);
     void onCurrentChanged();
     [[nodiscard]] CodeDocumentTab*
     openIn(foundation::int32 group, const QString& absolutePath, bool isPreview, bool shouldStageOpening = false);

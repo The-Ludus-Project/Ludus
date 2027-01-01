@@ -564,6 +564,28 @@ TEST_CASE("Focus Viewport hides chrome around the World viewport and restores th
     CHECK(world->IsChromeVisible() == true);
 }
 
+TEST_CASE("Find in Files has its own name and shortcut and opens the Search window", "[editor][layout][find-in-files]")
+{
+    QTemporaryDir directory;
+    EditorController controller(ToolingPaths{}, nullptr, directory.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
+    window.resize(1470, 920);
+    window.show();
+    QApplication::processEvents();
+    Reset(window);
+    QAction* findOrNull = window.findChild<QAction*>(QStringLiteral("viewSearchToolWindow"));
+    REQUIRE(findOrNull != nullptr);
+    // The command palette lists a command by this name.
+    CHECK(findOrNull->text().remove(QLatin1Char('&')) == QStringLiteral("Find in Files"));
+    CHECK(findOrNull->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+    for (const QAction* action : window.findChildren<QAction*>())
+    {
+        CHECK((action == findOrNull || action->shortcuts().contains(findOrNull->shortcut()) == false));
+    }
+    findOrNull->trigger();
+    CHECK(Dock(window, QStringLiteral("searchDock"))->isHidden() == false);
+}
+
 TEST_CASE("A Find References result opens the References tool window", "[editor][layout][code-navigation]")
 {
     QTemporaryDir directory;

@@ -7,9 +7,14 @@
 
 #include "internal/code_document.h"
 #include "internal/code_document_registry.h"
+#include "internal/code_document_tab.h"
+#include "internal/code_editor.h"
+#include "internal/code_editor_area.h"
 #include "internal/code_file_document.h"
 #include "internal/code_file_limits.h"
 #include "internal/code_search_service.h"
+#include "internal/code_workspace_edit_preview.h"
+#include "internal/search_tool_window.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -20,12 +25,16 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QLabel>
+#include <QLineEdit>
 #include <QList>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QString>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTreeWidget>
 
 using namespace ludus::editor;
 using namespace ludus::foundation;
@@ -359,4 +368,254 @@ TEST_CASE("A large multi-file Replace in Files stays linear", "[code-editor][sea
         expected.append("double value = 1;\n");
     }
     CHECK(ReadFile(QDir(root).filePath(QStringLiteral("f0.txt"))) == expected);
+}
+
+namespace
+{
+// The Search tool window over a real project folder and code area.
+struct SearchPanel final
+{
+    QTemporaryDir Project;
+    CodeEditorArea Area;
+    CodeAreaSearchScope Scope{Area.GetRegistry()};
+    SearchToolWindow Window{Area.GetRegistry(), Scope};
+
+    SearchPanel()
+    {
+        REQUIRE(Project.isValid() == true);
+        Area.SetProjectEpoch(1);
+        Scope.SetProjectRoot(Project.path());
+    }
+
+    template <typename WidgetType>
+    [[nodiscard]] WidgetType& Get(const char* objectName) const
+    {
+        WidgetType* widgetOrNull = Window.findChild<WidgetType*>(QString::fromLatin1(objectName));
+        REQUIRE(widgetOrNull != nullptr);
+        return *widgetOrNull;
+    }
+
+    [[nodiscard]] QString GetStatus() const
+    {
+        return Get<QLabel>("searchStatus").text();
+    }
+
+    void Search(const QString& pattern, int32 expectedFileCount)
+    {
+        Get<QLineEdit>("searchQuery").setText(pattern);
+        Get<QPushButton>("searchRun").click();
+        REQUIRE(QTest::qWaitFor([&]() {
+                    return Get<QTreeWidget>("searchResults").topLevelItemCount() == expectedFileCount &&
+                           Get<QPushButton>("searchReplaceInFiles").isEnabled() == true;
+                }) == true);
+    }
+
+    // Ask for the replacement and return its preview, or null when none was shown.
+    [[nodiscard]] CodeWorkspaceEditPreview* RequestReplace(const QString& replacement) const
+    {
+        Get<QLineEdit>("searchReplacement").setText(replacement);
+        Get<QPushButton>("searchReplaceInFiles").click();
+        for (CodeWorkspaceEditPreview* preview : Window.findChildren<CodeWorkspaceEditPreview*>())
+        {
+            if (preview->isVisible() == true)
+            {
+                return preview;
+            }
+        }
+        return nullptr;
+    }
+};
+
+// Rewrite a file as another program would, with a later modification time.
+void RewriteLater(const QString& path, const QByteArray& bytes)
+{
+    constexpr int64 LATER_SECONDS = 2;
+    const QDateTime later = QFileInfo(path).lastModified().addSecs(LATER_SECONDS);
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
+    REQUIRE(file.write(bytes) == bytes.size());
+    REQUIRE(file.setFileTime(later, QFileDevice::FileModificationTime) == true);
+}
+} // namespace
+
+TEST_CASE("Replace in Files writes nothing until its preview is confirmed", "[code-editor][search][replace-preview]")
+{
+    SearchPanel panel;
+    const QString pathA = WriteFile(panel.Project.path(), QStringLiteral("a.txt"), QByteArray("foo and foo\n"));
+    const QString pathB = WriteFile(panel.Project.path(), QStringLiteral("b.txt"), QByteArray("foo only\n"));
+    panel.Search(QStringLiteral("foo"), 2);
+
+    // A result names its file within the project, so a narrow panel does not cut the name off.
+    CHECK(panel.Get<QTreeWidget>("searchResults").topLevelItem(0)->text(0).startsWith(QLatin1Char('/')) == false);
+
+    CodeWorkspaceEditPreview* cancelledOrNull = panel.RequestReplace(QStringLiteral("bar"));
+    CHECK(ReadFile(pathA) == QByteArray("foo and foo\n"));
+    REQUIRE(cancelledOrNull != nullptr);
+    CHECK(cancelledOrNull->GetEditCount() == 3);
+    cancelledOrNull->reject();
+    CHECK(ReadFile(pathA) == QByteArray("foo and foo\n"));
+    CHECK(ReadFile(pathB) == QByteArray("foo only\n"));
+    CHECK(panel.GetStatus().contains(QStringLiteral("cancelled")) == true);
+
+    CodeWorkspaceEditPreview* previewOrNull = panel.RequestReplace(QStringLiteral("bar"));
+    REQUIRE(previewOrNull != nullptr);
+    QLabel* summaryOrNull = previewOrNull->findChild<QLabel*>(QStringLiteral("codeWorkspaceEditSummary"));
+    REQUIRE(summaryOrNull != nullptr);
+    CHECK(summaryOrNull->text().contains(QStringLiteral("Nothing is saved")) == false);
+    CHECK(summaryOrNull->text().contains(QStringLiteral("3 changes in 2 files")) == true);
+    // Neither file is open, so no Undo can bring the old text back. The preview says so and Enter cancels.
+    QLabel* warningOrNull = previewOrNull->findChild<QLabel*>(QStringLiteral("codeWorkspaceEditWarning"));
+    REQUIRE(warningOrNull != nullptr);
+    CHECK(warningOrNull->text().contains(QStringLiteral("cannot be undone")) == true);
+    QPushButton* applyOrNull = previewOrNull->findChild<QPushButton*>(QStringLiteral("codeWorkspaceEditApply"));
+    REQUIRE(applyOrNull != nullptr);
+    CHECK(applyOrNull->text() == QStringLiteral("Replace and Save"));
+    CHECK(applyOrNull->isDefault() == false);
+    applyOrNull->click();
+    CHECK(ReadFile(pathA) == QByteArray("bar and bar\n"));
+    CHECK(ReadFile(pathB) == QByteArray("bar only\n"));
+    // The search runs again, and the outcome stays readable once it ends.
+    CHECK(QTest::qWaitFor([&]() { return panel.GetStatus().contains(QStringLiteral("No results")) == true; }) == true);
+    CHECK(panel.GetStatus().contains(QStringLiteral("Replaced 3 matches in 2 files.")) == true);
+}
+
+TEST_CASE("Replace in Files refuses a file that changed after the search", "[code-editor][search][replace-preview]")
+{
+    SearchPanel panel;
+    const QByteArray changed("new line\nfoo and foo\n");
+    const QString path = WriteFile(panel.Project.path(), QStringLiteral("a.txt"), QByteArray("foo and foo\n"));
+    SECTION("Before the preview")
+    {
+        panel.Search(QStringLiteral("foo"), 1);
+        RewriteLater(path, changed);
+        CodeWorkspaceEditPreview* previewOrNull = panel.RequestReplace(QStringLiteral("bar"));
+        CHECK(previewOrNull == nullptr);
+    }
+    SECTION("While the preview is open")
+    {
+        panel.Search(QStringLiteral("foo"), 1);
+        CodeWorkspaceEditPreview* previewOrNull = panel.RequestReplace(QStringLiteral("bar"));
+        REQUIRE(previewOrNull != nullptr);
+        RewriteLater(path, changed);
+        previewOrNull->accept();
+    }
+    SECTION("When the file is open and has not been reloaded")
+    {
+        REQUIRE(panel.Area.OpenFile(path, false) == true);
+        panel.Search(QStringLiteral("foo"), 1);
+        // The matches stay where they were, so only the file's state shows the change.
+        RewriteLater(path, QByteArray("foo and foo\nadded elsewhere\n"));
+        static_cast<void>(panel.RequestReplace(QStringLiteral("bar")));
+        CHECK(ReadFile(path) == QByteArray("foo and foo\nadded elsewhere\n"));
+        CHECK(panel.GetStatus().contains(QStringLiteral("a.txt")) == true);
+        return;
+    }
+    CHECK(ReadFile(path) == changed);
+    CHECK(panel.GetStatus().contains(QStringLiteral("Nothing was replaced")) == true);
+}
+
+TEST_CASE("Replace in Files updates an open tab and keeps its Undo", "[code-editor][search][replace-preview]")
+{
+    SearchPanel panel;
+    const QString path = WriteFile(panel.Project.path(), QStringLiteral("a.txt"), QByteArray("foo and foo\n"));
+    REQUIRE(panel.Area.OpenFile(path, false) == true);
+    CodeDocumentTab* tabOrNull = panel.Area.GetActiveTabOrNull();
+    REQUIRE(tabOrNull != nullptr);
+
+    SECTION("A saved tab shows the new text")
+    {
+        panel.Search(QStringLiteral("foo"), 1);
+        CodeWorkspaceEditPreview* previewOrNull = panel.RequestReplace(QStringLiteral("bar"));
+        if (previewOrNull != nullptr)
+        {
+            // Undo covers the only file, so there is nothing to warn about.
+            CHECK(previewOrNull->findChild<QLabel*>(QStringLiteral("codeWorkspaceEditWarning")) == nullptr);
+            previewOrNull->accept();
+        }
+        CHECK(ReadFile(path) == QByteArray("bar and bar\n"));
+        CHECK(tabOrNull->GetEditor().toPlainText() == QStringLiteral("bar and bar\n"));
+        CHECK(tabOrNull->IsDirty() == false);
+        tabOrNull->GetEditor().Undo();
+        CHECK(tabOrNull->GetEditor().toPlainText() == QStringLiteral("foo and foo\n"));
+        CHECK(tabOrNull->IsDirty() == true);
+    }
+    SECTION("Unsaved edits are searched, and the preview says they will be saved")
+    {
+        QTest::keyClicks(&tabOrNull->GetEditor(), QStringLiteral("foo "));
+        REQUIRE(tabOrNull->IsDirty() == true);
+        panel.Search(QStringLiteral("foo"), 1);
+        CodeWorkspaceEditPreview* previewOrNull = panel.RequestReplace(QStringLiteral("bar"));
+        REQUIRE(previewOrNull != nullptr);
+        CHECK(previewOrNull->GetEditCount() == 3);
+        QLabel* warningOrNull = previewOrNull->findChild<QLabel*>(QStringLiteral("codeWorkspaceEditWarning"));
+        REQUIRE(warningOrNull != nullptr);
+        CHECK(warningOrNull->text().contains(QStringLiteral("unsaved edits")) == true);
+        previewOrNull->accept();
+        CHECK(ReadFile(path) == QByteArray("bar bar and bar\n"));
+    }
+}
+
+#if !defined(Q_OS_WIN)
+TEST_CASE("A project opened through a linked folder searches its unsaved edits",
+          "[code-editor][search][replace-preview]")
+{
+    SearchPanel panel;
+    static_cast<void>(WriteFile(panel.Project.path(), QStringLiteral("real/a.txt"), QByteArray("foo\n")));
+    const QString link = panel.Project.filePath(QStringLiteral("link"));
+    REQUIRE(QFile::link(panel.Project.filePath(QStringLiteral("real")), link) == true);
+    panel.Scope.SetProjectRoot(link);
+    REQUIRE(panel.Area.OpenFile(QDir(link).filePath(QStringLiteral("a.txt")), false) == true);
+    CodeDocumentTab* tabOrNull = panel.Area.GetActiveTabOrNull();
+    REQUIRE(tabOrNull != nullptr);
+    QTest::keyClicks(&tabOrNull->GetEditor(), QStringLiteral("foo "));
+    panel.Search(QStringLiteral("foo"), 1);
+    CHECK(panel.Get<QTreeWidget>("searchResults").topLevelItem(0)->childCount() == 2);
+}
+#endif
+
+TEST_CASE("A search without a project says to open one", "[code-editor][search][replace-preview]")
+{
+    SearchPanel panel;
+    panel.Scope.SetProjectRoot(QString());
+    panel.Get<QLineEdit>("searchQuery").setText(QStringLiteral("foo"));
+    panel.Get<QPushButton>("searchRun").click();
+    CHECK(QTest::qWaitFor(
+              [&]() { return panel.GetStatus() == QStringLiteral("Open a project to search its files."); }) == true);
+}
+
+TEST_CASE("A search that was replaced delivers nothing to the next one", "[code-editor][search]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).absoluteFilePath();
+    static_cast<void>(WriteFile(root, QStringLiteral("a.txt"), QByteArray("first\n")));
+    static_cast<void>(WriteFile(root, QStringLiteral("b.txt"), QByteArray("second\n")));
+
+    CodeSearchService service;
+    CodeSearchQuery query;
+    query.Pattern = QStringLiteral("first");
+    service.Start({root}, {}, query, {});
+    // Let the first worker finish while its queued results still wait for this thread.
+    while (service.IsRunning() == true)
+    {
+        QTest::qSleep(1);
+    }
+    query.Pattern = QStringLiteral("second");
+    const SearchOutcome outcome = RunSearch(service, {root}, {}, query, {});
+    REQUIRE(outcome.Files.size() == 1);
+    CHECK(QFileInfo(outcome.Files.first().AbsolutePath).fileName() == QStringLiteral("b.txt"));
+}
+
+TEST_CASE("A match across lines keeps its whole range for a replacement", "[code-editor][search]")
+{
+    CodeSearchQuery query;
+    query.Pattern = QStringLiteral("one\\ntwo");
+    query.IsRegex = true;
+    QList<CodeSearchMatch> matches;
+    QString error;
+    REQUIRE(FindMatchesInText(QStringLiteral("one\ntwo\n"), query, CODE_SEARCH_MAX_MATCHES, matches, error) == 1);
+    CHECK(matches.first().StartOffset == 0);
+    CHECK(matches.first().EndOffset == 7);
+    // The result row still shows the first line only.
+    CHECK(matches.first().EndColumn == 3);
 }

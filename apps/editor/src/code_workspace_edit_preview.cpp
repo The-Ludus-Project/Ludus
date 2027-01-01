@@ -31,16 +31,16 @@ CodeWorkspaceEditPreview::CodeWorkspaceEditPreview(const QString& summary,
                                                    const QList<CodeWorkspaceFileChange>& changes,
                                                    QWidget* parentOrNull,
                                                    const QString& warning)
-    : QDialog(parentOrNull), mFiles(new QTreeWidget(this))
+    : QDialog(parentOrNull), mFiles(new QTreeWidget(this)), mHeading(new QLabel(this)),
+      mApply(new QPushButton(QStringLiteral("Apply"), this))
 {
     setObjectName(QStringLiteral("codeWorkspaceEditPreview"));
     setWindowTitle(QStringLiteral("Preview Changes"));
     QVBoxLayout* layout = new QVBoxLayout(this);
-    QLabel* heading = new QLabel(this);
-    heading->setObjectName(QStringLiteral("codeWorkspaceEditSummary"));
-    heading->setWordWrap(true);
-    heading->setTextFormat(Qt::PlainText);
-    layout->addWidget(heading);
+    mHeading->setObjectName(QStringLiteral("codeWorkspaceEditSummary"));
+    mHeading->setWordWrap(true);
+    mHeading->setTextFormat(Qt::PlainText);
+    layout->addWidget(mHeading);
     mFiles->setObjectName(QStringLiteral("codeWorkspaceEditFiles"));
     mFiles->setHeaderHidden(true);
     mFiles->setAccessibleName(QStringLiteral("Changes by file"));
@@ -78,13 +78,11 @@ CodeWorkspaceEditPreview::CodeWorkspaceEditPreview(const QString& summary,
                 new QTreeWidgetItem(file, {QStringLiteral("… and %1 more").arg(rows - MAX_ROWS_PER_FILE)}));
         }
     }
-    heading->setText(QStringLiteral("%1: %2 changes in %3 files. Nothing is saved; Undo reverts every file at once.")
-                         .arg(summary)
-                         .arg(mEditCount)
-                         .arg(changes.size()));
+    mSummary = QStringLiteral("%1: %2 changes in %3 files.").arg(summary).arg(mEditCount).arg(changes.size());
     QDialogButtonBox* buttons = new QDialogButtonBox(this);
-    QPushButton* apply = buttons->addButton(QStringLiteral("Apply"), QDialogButtonBox::AcceptRole);
-    apply->setObjectName(QStringLiteral("codeWorkspaceEditApply"));
+    buttons->addButton(mApply, QDialogButtonBox::AcceptRole);
+    mApply->setObjectName(QStringLiteral("codeWorkspaceEditApply"));
+    DescribeEffect(QStringLiteral("Nothing is saved; Undo reverts every file at once."), QStringLiteral("Apply"));
     QPushButton* cancel = buttons->addButton(QDialogButtonBox::Cancel);
     if (warning.isEmpty() == false)
     {
@@ -98,10 +96,17 @@ CodeWorkspaceEditPreview::CodeWorkspaceEditPreview(const QString& summary,
     }
     else
     {
-        apply->setDefault(true);
+        mApply->setDefault(true);
     }
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     layout->addWidget(buttons);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a sentence, then a button label.
+void CodeWorkspaceEditPreview::DescribeEffect(const QString& effect, const QString& actionText)
+{
+    mHeading->setText(mSummary + QLatin1Char(' ') + effect);
+    mApply->setText(actionText);
 }
 } // namespace ludus::editor
