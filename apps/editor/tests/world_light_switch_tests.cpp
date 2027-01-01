@@ -676,7 +676,16 @@ TEST_CASE("World links several existing lights in one edit and keeps their world
         {
             if (scene.Objects[index].Id == fixtureId)
             {
-                return extraction.Items[index].DisplayEmissionScale;
+                // The built-in Lit view resolves the same rule in its own surface records.
+                preview_lighting::Inputs lit;
+                REQUIRE(preview_lighting::BuildInputs(scene,
+                                                      preview_lighting::MakeKey(scene),
+                                                      lit,
+                                                      preview_lighting::InputsTarget::Raster) ==
+                        rhi::RasterStatus::Ready);
+                const float32 scale = extraction.Items[index].DisplayEmissionScale;
+                CHECK((lit.Surfaces[static_cast<usize>(index)].Emission == math::Vector3{}) == (scale == 0));
+                return scale;
             }
         }
         FAIL("The composed scene did not contain the lamp.");

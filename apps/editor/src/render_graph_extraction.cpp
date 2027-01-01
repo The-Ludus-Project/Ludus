@@ -18,26 +18,6 @@ namespace
 {
 /// Straight alpha below one cannot use the opaque static profile.
 constexpr float32 OPAQUE_ALPHA = 1.0F;
-
-/// Whether an authored light drives this entity's glow and currently gives no light: disabled, switched off in the
-/// Lights list, hidden by a sequence, or authored at zero. The Editor viewport does not play Flicker.
-bool IsFixtureGlowDark(const RenderScene& scene, const QString& entityId)
-{
-    const QHash<QString, uint64>::const_iterator link = scene.FixtureGlowLights.constFind(entityId);
-    if (link == scene.FixtureGlowLights.constEnd())
-    {
-        return false;
-    }
-    for (uint32 index = 0; index < scene.AuthoredLights.Count; ++index)
-    {
-        const renderer::DirectLight& light = scene.AuthoredLights.Lights[index];
-        if (light.SourceId == link.value())
-        {
-            return light.Intensity <= 0;
-        }
-    }
-    return true;
-}
 } // namespace
 
 bool MakeRenderGraphExtraction(const RenderScene& scene,
@@ -241,7 +221,7 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
                         : color.W < OPAQUE_ALPHA      ? renderer::RenderGraphMaterial::Transparent
                                                       : renderer::RenderGraphMaterial::Opaque;
         item.SurfaceTint = object.Tint;
-        if (IsFixtureGlowDark(extraction.Scene, object.Id) == true)
+        if (extraction.Scene.IsFixtureGlowDark(object.Id) == true)
         {
             item.DisplayEmissionScale = 0;
         }

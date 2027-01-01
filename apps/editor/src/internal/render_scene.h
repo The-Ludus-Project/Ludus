@@ -541,6 +541,9 @@ struct RenderScene final
     /// Switched-off lights are not presented and add nothing. Point, spot and area lights are not metered.
     /// @param upWorld Unit-length normal of the metered plane, normally the Atmosphere's SurfaceUpWorld.
     [[nodiscard]] foundation::float64 MeterDirectionalIlluminance(foundation::math::Vector3 upWorld) const noexcept;
+    /// Whether an authored light drives this mesh entity's Display-only glow and currently gives no light: disabled,
+    /// switched off in the Lights list, hidden by a sequence, or authored at zero. The viewport does not play Flicker.
+    [[nodiscard]] bool IsFixtureGlowDark(const QString& entityId) const noexcept;
     /// True when a loaded World has neither drawable objects, analytic surfaces nor an Atmosphere request.
     [[nodiscard]] bool ShouldUseEmptyWorldView() const noexcept;
     /// Bounds of the extracted visible objects, analytic spheres and the detector window, or one selected stable ID;

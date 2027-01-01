@@ -3380,6 +3380,23 @@ float64 RenderScene::MeterDirectionalIlluminance(math::Vector3 upWorld) const no
     return illuminance;
 }
 
+bool RenderScene::IsFixtureGlowDark(const QString& entityId) const noexcept
+{
+    const QHash<QString, uint64>::const_iterator link = FixtureGlowLights.constFind(entityId);
+    if (link == FixtureGlowLights.constEnd())
+    {
+        return false;
+    }
+    for (uint32 index = 0; index < AuthoredLights.Count; ++index)
+    {
+        if (AuthoredLights.Lights[index].SourceId == link.value())
+        {
+            return AuthoredLights.Lights[index].Intensity <= 0;
+        }
+    }
+    return true;
+}
+
 bool RenderScene::ShouldUseEmptyWorldView() const noexcept
 {
     return GroomOrNull == nullptr && Identity.isEmpty() == false && Objects.isEmpty() == true &&

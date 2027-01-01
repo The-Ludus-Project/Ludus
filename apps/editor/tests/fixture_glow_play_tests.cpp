@@ -2,7 +2,10 @@
 // renderer. Set LUDUS_FIXTURE_GLOW_CAPTURE to a directory to keep the compared frames.
 #include "internal/builtin_world.h"
 #include "internal/controller.h"
+#include "internal/offscreen_frame_reader.h"
 #include "internal/playable_world.h"
+#include "internal/preview_shading.h"
+#include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/world_document.h"
 #include "internal/world_light_flicker.h"
@@ -231,6 +234,131 @@ int32 SumChannels(QRgb pixel)
 {
     return qRed(pixel) + qGreen(pixel) + qBlue(pixel);
 }
+/// Import and author the room: a Display-only lamp on the left with a flickering Spot Light linked to it, and an
+/// unlinked copy of the lamp on the right. The light does not drive the glow yet.
+void AuthorLampRoom(const QTemporaryDir& directory,
+                    const QString& root,
+                    QString& outRelative,
+                    WorldDocument& outWorld,
+                    QStringList& outLamps,
+                    QString& outLight)
+{
+    const QString path = ImportLampRoom(root, directory.filePath(u"source"_s));
+    outRelative = QFileInfo(path).fileName();
+    QString error;
+    REQUIRE(LoadSavedProjectWorld(root, outRelative, outWorld, error) == true);
+
+    // The lamp becomes Display-only. Its copy, moved to the right, keeps the same material and no light.
+    RenderScene imported;
+    const bool hasImported = ExportCookedWorldScene(root,
+                                                    outWorld,
+                                                    directory.filePath(u"lamps.luscn"_s),
+                                                    directory.filePath(u"lamps.json"_s),
+                                                    error,
+                                                    &imported);
+    INFO(error.toStdString());
+    REQUIRE(hasImported == true);
+    for (const PreviewObject& object : imported.Objects)
+    {
+        if (imported.Surfaces[object.Surface].Emission != math::Vector3{})
+        {
+            outLamps.append(object.Id);
+        }
+    }
+    REQUIRE(outLamps.size() == 1);
+    const identity::EntropySource entropy = ludus::platform::GetSystemEntropySource();
+    {
+        const QJsonObject entity = outWorld.Entity(outLamps[0]);
+        QJsonObject placement = ReadWorldSceneSlot(entity);
+        placement.insert("emission_mode"_L1, "display_only"_L1);
+        REQUIRE(outWorld.Edit(outLamps[0],
+                              entity.value("components"_L1).toObject(),
+                              entity.value("name"_L1).toString(),
+                              error,
+                              &placement) == true);
+        QString copy;
+        REQUIRE(outWorld.DuplicateEntity(entropy, error, outLamps[0], copy) == true);
+        placement.insert("position"_L1, QJsonArray{SECOND_LAMP_OFFSET_METRES, 0, 0});
+        const bool hasMoved = outWorld.Edit(copy,
+                                            outWorld.Entity(copy).value("components"_L1).toObject(),
+                                            u"Unlinked Lamp"_s,
+                                            error,
+                                            &placement);
+        INFO(error.toStdString());
+        REQUIRE(hasMoved == true);
+        outLamps.append(copy);
+    }
+    QString spawn;
+    REQUIRE(CreateWorldObject(outWorld, entropy, u"First Person Player"_s, spawn, error) == true);
+    REQUIRE(CreateWorldObject(outWorld, entropy, u"Spot Light"_s, outLight, error) == true);
+    // Aim the spotlight down from the lamp, so it lights the floor and never the lamps.
+    {
+        const QJsonObject entity = outWorld.Entity(outLight);
+        QJsonObject components = entity.value("components"_L1).toObject();
+        QJsonObject transform = components.value("transform"_L1).toObject();
+        transform.insert("x"_L1, -1);
+        transform.insert("y"_L1, 2);
+        transform.insert("z"_L1, 0);
+        transform.insert("rx"_L1, -90);
+        transform.insert("ry"_L1, 0);
+        transform.insert("rz"_L1, 0);
+        components.insert("transform"_L1, transform);
+        REQUIRE(outWorld.Edit(outLight, components, u"Lamp Light"_s, error) == true);
+    }
+    const QJsonObject flicker{{"enabled"_L1, true},
+                              {"minimumPercent"_L1, static_cast<int32>(DIP_PERCENT)},
+                              {"dipsPerMinute"_L1, 30},
+                              {"fadeDownMilliseconds"_L1, 80},
+                              {"holdMilliseconds"_L1, 300},
+                              {"recoveryMilliseconds"_L1, 180},
+                              {"irregularityPercent"_L1, 0},
+                              {"seed"_L1, 4}};
+    EditLight(outWorld,
+              outLight,
+              {{"intensity"_L1, 12},
+               {"range"_L1, 8},
+               {"innerAngle"_L1, 25},
+               {"outerAngle"_L1, 45},
+               {WORLD_LIGHT_FIXTURE_MESH, outLamps[0]},
+               {WORLD_LIGHT_FLICKER, flicker}});
+}
+
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && defined(Q_OS_LINUX)
+/// Wait for frames of the current scene, then copy the newest one to the CPU.
+QImage CaptureViewport(RenderPreview& inoutPreview)
+{
+    constexpr uint64 SETTLE_FRAMES = 2;
+    const bool hasFrame = QTest::qWaitFor(
+        [&inoutPreview]() { return inoutPreview.Frames() >= SETTLE_FRAMES && inoutPreview.HasPendingFrame() == true; },
+        SETTLE_TIMEOUT_MILLISECONDS);
+    renderer::ViewportFrame frame;
+    renderer::ViewportImage image;
+    if (hasFrame == false || inoutPreview.TakeFrame(frame, image) == false)
+    {
+        return {};
+    }
+    OffscreenFrameReader reader;
+    QImage result;
+    if (reader.Begin(inoutPreview.GetDevice(), image.Texture, image.Width, image.Height) == true)
+    {
+        OffscreenReadStatus status = OffscreenReadStatus::Pending;
+        static_cast<void>(QTest::qWaitFor(
+            [&]() {
+                static_cast<void>(rhi::PollLifetime(inoutPreview.GetDevice()));
+                status = reader.Poll();
+                return status != OffscreenReadStatus::Pending;
+            },
+            SETTLE_TIMEOUT_MILLISECONDS));
+        if (status == OffscreenReadStatus::Complete)
+        {
+            result = reader.TakeImage();
+        }
+        reader.Cancel();
+    }
+    inoutPreview.ReleaseFrame(frame);
+    return result;
+}
+#endif
 } // namespace
 
 TEST_CASE("A lamp linked to a flickering light dims in Play while an unlinked lamp stays constant",
@@ -241,89 +369,15 @@ TEST_CASE("A lamp linked to a flickering light dims in Play while an unlinked la
     REQUIRE(QDir(directory.path()).mkpath(u"project"_s) == true);
     REQUIRE(QDir(directory.path()).mkpath(u"source"_s) == true);
     const QString root = QFileInfo(directory.filePath(u"project"_s)).canonicalFilePath();
-    const QString path = ImportLampRoom(root, directory.filePath(u"source"_s));
-    const QString relative = QFileInfo(path).fileName();
+    QString relative;
     WorldDocument world;
-    QString error;
-    REQUIRE(LoadSavedProjectWorld(root, relative, world, error) == true);
-
-    // The lamp becomes Display-only. Its copy, moved to the right, keeps the same material and no light.
-    RenderScene imported;
-    const bool hasImported = ExportCookedWorldScene(root,
-                                                    world,
-                                                    directory.filePath(u"lamps.luscn"_s),
-                                                    directory.filePath(u"lamps.json"_s),
-                                                    error,
-                                                    &imported);
-    INFO(error.toStdString());
-    REQUIRE(hasImported == true);
     QStringList lamps;
-    for (const PreviewObject& object : imported.Objects)
-    {
-        if (imported.Surfaces[object.Surface].Emission != math::Vector3{})
-        {
-            lamps.append(object.Id);
-        }
-    }
-    REQUIRE(lamps.size() == 1);
-    const identity::EntropySource entropy = ludus::platform::GetSystemEntropySource();
-    {
-        const QJsonObject entity = world.Entity(lamps[0]);
-        QJsonObject placement = ReadWorldSceneSlot(entity);
-        placement.insert("emission_mode"_L1, "display_only"_L1);
-        REQUIRE(world.Edit(lamps[0],
-                           entity.value("components"_L1).toObject(),
-                           entity.value("name"_L1).toString(),
-                           error,
-                           &placement) == true);
-        QString copy;
-        REQUIRE(world.DuplicateEntity(entropy, error, lamps[0], copy) == true);
-        placement.insert("position"_L1, QJsonArray{SECOND_LAMP_OFFSET_METRES, 0, 0});
-        const bool hasMoved = world.Edit(copy,
-                                         world.Entity(copy).value("components"_L1).toObject(),
-                                         u"Unlinked Lamp"_s,
-                                         error,
-                                         &placement);
-        INFO(error.toStdString());
-        REQUIRE(hasMoved == true);
-        lamps.append(copy);
-    }
-    QString spawn;
     QString light;
+    AuthorLampRoom(directory, root, relative, world, lamps, light);
+    const identity::EntropySource entropy = ludus::platform::GetSystemEntropySource();
     QString button;
-    REQUIRE(CreateWorldObject(world, entropy, u"First Person Player"_s, spawn, error) == true);
-    REQUIRE(CreateWorldObject(world, entropy, u"Spot Light"_s, light, error) == true);
+    QString error;
     REQUIRE(CreateWorldObject(world, entropy, u"Cube"_s, button, error) == true);
-    // Aim the spotlight down from the lamp, so it lights the floor and never the lamps.
-    {
-        const QJsonObject entity = world.Entity(light);
-        QJsonObject components = entity.value("components"_L1).toObject();
-        QJsonObject transform = components.value("transform"_L1).toObject();
-        transform.insert("x"_L1, -1);
-        transform.insert("y"_L1, 2);
-        transform.insert("z"_L1, 0);
-        transform.insert("rx"_L1, -90);
-        transform.insert("ry"_L1, 0);
-        transform.insert("rz"_L1, 0);
-        components.insert("transform"_L1, transform);
-        REQUIRE(world.Edit(light, components, u"Lamp Light"_s, error) == true);
-    }
-    const QJsonObject flicker{{"enabled"_L1, true},
-                              {"minimumPercent"_L1, static_cast<int32>(DIP_PERCENT)},
-                              {"dipsPerMinute"_L1, 30},
-                              {"fadeDownMilliseconds"_L1, 80},
-                              {"holdMilliseconds"_L1, 300},
-                              {"recoveryMilliseconds"_L1, 180},
-                              {"irregularityPercent"_L1, 0},
-                              {"seed"_L1, 4}};
-    EditLight(world,
-              light,
-              {{"intensity"_L1, 12},
-               {"range"_L1, 8},
-               {"innerAngle"_L1, 25},
-               {"outerAngle"_L1, 45},
-               {WORLD_LIGHT_FIXTURE_MESH, lamps[0]},
-               {WORLD_LIGHT_FLICKER, flicker}});
     const auto prepareWorld = [&](const WorldDocument& document, const QString& name) {
         const QString output = directory.filePath(name);
         const bool isPrepared = PreparePlayableWorld(root, relative, document, u"raster"_s, output, nullptr, error);
@@ -585,3 +639,80 @@ TEST_CASE("A lamp linked to a flickering light dims in Play while an unlinked la
     CHECK(linked.SoughtFull == linked.Full);
     CHECK(linked.Restored == linked.Full);
 }
+
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && defined(Q_OS_LINUX)
+TEST_CASE("The Lit viewport shows a lamp dark while the light that drives its glow is off",
+          "[editor][world][viewport][offscreen][gpu][fixture-glow]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    REQUIRE(QDir(directory.path()).mkpath(u"project"_s) == true);
+    REQUIRE(QDir(directory.path()).mkpath(u"source"_s) == true);
+    const QString root = QFileInfo(directory.filePath(u"project"_s)).canonicalFilePath();
+    QString relative;
+    WorldDocument world;
+    QStringList lamps;
+    QString light;
+    AuthorLampRoom(directory, root, relative, world, lamps, light);
+    EditLight(world, light, {{WORLD_LIGHT_FIXTURE_GLOW, true}});
+
+    RenderPreview preview;
+    RenderScene scene;
+    const auto show = [&]() {
+        QString error;
+        const bool hasExported = ExportCookedWorldScene(root,
+                                                        world,
+                                                        directory.filePath(u"viewport.luscn"_s),
+                                                        directory.filePath(u"viewport.json"_s),
+                                                        error,
+                                                        &scene);
+        INFO(error.toStdString());
+        REQUIRE(hasExported == true);
+        REQUIRE(preview.SetScene(scene) == true);
+    };
+    const auto sumLamp = [&](const QImage& image, const QString& lamp) {
+        math::Aabb3 boundsWorld;
+        REQUIRE(scene.TryGetBounds(lamp, boundsWorld) == true);
+        const math::Vector3 centerWorld = (boundsWorld.Min + boundsWorld.Max) * 0.5F;
+        renderer::ViewDescription view;
+        QString error;
+        REQUIRE(preview.DescribeView(static_cast<uint32>(image.width()),
+                                     static_cast<uint32>(image.height()),
+                                     view,
+                                     error) == true);
+        const math::Vector4 clip = view.WorldToClip * math::Vector4{centerWorld.X, centerWorld.Y, centerWorld.Z, 1};
+        const QPoint pixel(static_cast<int32>((clip.X / clip.W + 1) * 0.5F * static_cast<float32>(image.width())),
+                           static_cast<int32>((1 - clip.Y / clip.W) * 0.5F * static_cast<float32>(image.height())));
+        REQUIRE(image.valid(pixel) == true);
+        return SumChannels(image.pixel(pixel));
+    };
+    show();
+    preview.Resize(static_cast<int32>(WIDTH), static_cast<int32>(HEIGHT));
+    REQUIRE(preview.Start() == true);
+    if (preview.AdmitOffscreenDevice() == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No Vulkan device on this host");
+    }
+    preview.SetShading(PreviewShading::Lit);
+    const QImage lit = CaptureViewport(preview);
+    REQUIRE(lit.isNull() == false);
+    const int32 authoredGlow = sumLamp(lit, lamps[0]);
+    REQUIRE(authoredGlow > 0);
+    CHECK(sumLamp(lit, lamps[1]) == authoredGlow);
+
+    EditLight(world, light, {{"enabled"_L1, false}});
+    show();
+    const QImage dark = CaptureViewport(preview);
+    REQUIRE(dark.isNull() == false);
+    CHECK(sumLamp(dark, lamps[0]) == 0);
+    CHECK(sumLamp(dark, lamps[1]) == authoredGlow);
+
+    // Without the option, the same disabled light leaves the lamp bright.
+    EditLight(world, light, {{WORLD_LIGHT_FIXTURE_GLOW, false}});
+    show();
+    const QImage constant = CaptureViewport(preview);
+    REQUIRE(constant.isNull() == false);
+    CHECK(sumLamp(constant, lamps[0]) == authoredGlow);
+    preview.Stop();
+}
+#endif

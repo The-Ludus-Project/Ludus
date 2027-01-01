@@ -364,6 +364,11 @@ inline rhi::RasterStatus BuildInputs(const RenderScene& scene,
         overrideSurface.Scattering = surface.Scattering;
         overrideSurface.Program = surface.Program;
         overrideSurface.Emission = surface.Emission;
+        if (target == InputsTarget::Raster && material.IsEmissionDisplayOnly == true &&
+            scene.IsFixtureGlowDark(object.Id) == true)
+        {
+            overrideSurface.Emission = {};
+        }
         overrideSurface.IsEmissionTwoSided = material.IsEmissionTwoSided;
         overrideSurface.ShouldRepeatTexture = surface.Repeat;
         if (surface.IsAlphaMasked == true)
