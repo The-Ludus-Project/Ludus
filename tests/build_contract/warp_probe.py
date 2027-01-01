@@ -4,7 +4,7 @@ import subprocess
 import sys
 import time
 
-VARIANTS = ("mid", "old")
+VARIANTS = ("new", "before")
 
 
 def probe(root, preset, environment):
