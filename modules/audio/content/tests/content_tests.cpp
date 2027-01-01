@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <ludus/audio/content/loader.h>
 #include <ludus/audio/content/music_director.h>
+#include <string>
 #include <time.h>
 #include <unistd.h>
 
@@ -457,6 +458,23 @@ TEST_CASE("MusicDirector rejects conflicting plans, invalid cues and cancels cle
     audio::content::Lease lease;
     REQUIRE(loader.Begin(directory.Path, "music/three") == content::Status::Pending);
     REQUIRE(Poll(loader, lease) == content::Status::Ok);
+
+    REQUIRE(loader.BeginScoreDraft(directory.Path, "music/three", "") == content::Status::Invalid);
+    REQUIRE(loader.BeginScoreDraft(directory.Path, "music/three", "{}") == content::Status::Invalid);
+    REQUIRE(loader.BeginScoreDraft(directory.Path, "music/other", scoreJson) == content::Status::Invalid);
+    std::string draft(scoreJson);
+    draft.replace(draft.find("\"beat\""), 6, "\"bar\"");
+    REQUIRE(loader.BeginScoreDraft(directory.Path, "music/three", draft) == content::Status::Pending);
+    draft.clear();
+    audio::content::Lease preview;
+    REQUIRE(Poll(loader, preview) == content::Status::Ok);
+    audio::content::MusicScore score;
+    uint32 bus = 0;
+    REQUIRE(loader.GetMusicScore(preview, score, bus) == content::Status::Ok);
+    REQUIRE(score.Transitions[0].Quantize == audio::content::MusicBoundary::Bar);
+    REQUIRE(loader.Release(preview) == content::Status::Ok);
+    REQUIRE(loader.GetMusicScore(lease, score, bus) == content::Status::Ok);
+    REQUIRE(score.Transitions[0].Quantize == audio::content::MusicBoundary::Beat);
 
     audio::content::MusicDirector director(system, loader);
     REQUIRE(director.CancelTransition() == audio::Status::NotReady);

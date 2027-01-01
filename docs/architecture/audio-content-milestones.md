@@ -1,6 +1,6 @@
 # Audio content implementation milestones
 
-Status: C0–C6 and the simple C8 browser profile are available. Release acceptance remains partial. Read
+Status: C0–C7 and the simple C8 browser profile are available. Release acceptance remains partial. Read
 [resource architecture](content-resources.md), [audio authoring](audio-authoring.md)
 and [Codex handoff](audio-content-codex-handoff.md). Checked boxes identify delivered implementation; see
 [actual validation and pending gates](../development/audio-content-evidence.md).
@@ -183,11 +183,13 @@ See the [rendered C6 timing evidence](../development/audio-content-evidence.md#c
 
 ## C7 Dynamic authoring and composer acceptance
 
-- [ ] Add section/layer/transition property forms, tempo/meter display, state buttons,
+- [x] Add section/layer/transition property forms, tempo/meter display, state buttons,
   intensity slider, stinger trigger and visible beat/transition diagnostics.
-- [ ] Preview the same MusicDirector/runtime as the game with bounded draft reload.
-- [ ] Document DAW export alignment, lossless delivery, IDs/reimport, supported
+- [x] Preview the same MusicDirector/runtime as the game with bounded draft reload.
+- [x] Document DAW export alignment, lossless delivery, IDs/reimport, supported
   transitions, loading limits and save-game restart policy.
+
+[Editor workflow](../examples/audio-content.md#author-and-audition-a-dynamic-score) · [Evidence and pending composer trials](../development/audio-content-evidence.md#c7-dynamic-score-editor)
 
 Acceptance: export aligned stems, import, author exploration/combat and intensity,
 audition changes on musical boundaries, save/reopen/package, hear the same behavior

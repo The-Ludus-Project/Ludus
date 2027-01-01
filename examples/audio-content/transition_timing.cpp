@@ -2,12 +2,14 @@
 // section's single transient. Capture both through the production stereo mixer.
 #include <ludus/audio/audio_system.h>
 #include <ludus/audio/content/music_director.h>
+#include <ludus/content/content.h>
 
 #include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <string_view>
 
 namespace
 {
@@ -27,6 +29,7 @@ constexpr float32 MARKER_THRESHOLD = 0.1F;
 
 enum class Operation : uint8
 {
+    Accepted,
     Reference,
     Replace,
     Late,
@@ -85,13 +88,21 @@ bool Capture(std::string_view root, Operation operation, uint32 block, Array<flo
                                     0,
                                     INITIAL_FRAME + 1,
                                     changedBoundary) == false ||
-        firstBoundary != INITIAL_FRAME || changedBoundary != REPLACEMENT_FRAME ||
+        (operation != Operation::Accepted &&
+         (firstBoundary != INITIAL_FRAME || changedBoundary != REPLACEMENT_FRAME)) ||
         director.Start(lease, 0) != Status::Ok)
     {
         std::fprintf(stderr, "Score acquisition or initial transport failed at %s\n", diagnostic.Field);
         return false;
     }
-    const uint32 last = operation == Operation::Distant ? DISTANT_FRAME + BEAT_FRAMES : LAST_FRAME;
+    constexpr uint32 BAR_BEATS = 4;
+    const uint32 accepted =
+        score.Transitions[0].Quantize == content::MusicBoundary::Bar ? BAR_BEATS * BEAT_FRAMES : BEAT_FRAMES;
+    // Give listeners two complete bars regardless of the selected boundary.
+    constexpr uint32 AUDITION_FRAMES = 2 * BAR_BEATS * BEAT_FRAMES;
+    const uint32 last = operation == Operation::Distant    ? DISTANT_FRAME + BEAT_FRAMES
+                        : operation == Operation::Accepted ? AUDITION_FRAMES
+                                                           : LAST_FRAME;
     if (outSamples.TryResize(last * CHANNEL_COUNT) == false)
     {
         return false;
@@ -124,11 +135,16 @@ bool Capture(std::string_view root, Operation operation, uint32 block, Array<flo
     {
         return false;
     }
-    if (operation == Operation::Distant)
+    if (operation == Operation::Distant || operation == Operation::Accepted)
     {
-        if (director.SelectState("arrived", { .RequestedFrame = DISTANT_FRAME - 1 }) != Status::Pending ||
-            director.GetTransport().Incoming.IsValid() == true || renderThrough(last) == false ||
-            director.GetTransport().AppliedFrame != DISTANT_FRAME)
+        const bool isDistant = operation == Operation::Distant;
+        const uint32 boundary = isDistant == true ? DISTANT_FRAME : accepted;
+        const uint32 request = isDistant == true ? DISTANT_FRAME - 1 : INITIAL_FRAME;
+        if (director.SelectState("arrived", { .RequestedFrame = request }) !=
+                (isDistant == true ? Status::Pending : Status::Ok) ||
+            director.GetTransport().Incoming.IsValid() == isDistant ||
+            director.GetTransport().BoundaryFrame != boundary || renderThrough(last) == false ||
+            director.GetTransport().AppliedFrame != boundary)
         {
             return false;
         }
@@ -137,7 +153,7 @@ bool Capture(std::string_view root, Operation operation, uint32 block, Array<flo
         {
             if (outSamples[frame * CHANNEL_COUNT + 1] > MARKER_THRESHOLD)
             {
-                if (frame != DISTANT_FRAME + MARKER_OFFSET)
+                if (frame != boundary + MARKER_OFFSET)
                 {
                     return false;
                 }
@@ -259,6 +275,26 @@ bool Capture(std::string_view root, Operation operation, uint32 block, Array<flo
 int main(int argumentCount, char** arguments)
 {
     constexpr int WITH_CAPTURE = 3;
+    constexpr int WITH_ACCEPTED_DIRECTORY = WITH_CAPTURE + 1;
+    if ((argumentCount == WITH_CAPTURE || argumentCount == WITH_ACCEPTED_DIRECTORY) &&
+        std::string_view(arguments[2]) == "--accepted")
+    {
+        Array<float32> samples;
+        if (Capture(arguments[1], Operation::Accepted, REGULAR_BLOCK, samples) == false)
+        {
+            return 1;
+        }
+        if (argumentCount == WITH_ACCEPTED_DIRECTORY)
+        {
+            const std::span<const uint8> bytes{reinterpret_cast<const uint8*>(samples.GetData()),
+                                               samples.GetSize() * sizeof(float32)};
+            return ludus::content::SaveFile(arguments[WITH_CAPTURE], "accepted.f32", bytes, nullptr) ==
+                           ludus::content::Status::Ok
+                       ? 0
+                       : 1;
+        }
+        return 0;
+    }
     if (argumentCount != 2 && argumentCount != WITH_CAPTURE)
     {
         return 1;
