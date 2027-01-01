@@ -2001,9 +2001,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # keep the process deadlines distinct from the tests' own assertions.
         set(content_editor_timeout 120)
         # With four name-ordered Editor shards and two configuration shards, the slowest took
-        # 601 s (run 51343761091) and 421 s (run 51368260109), respectively. Halve the cases per
-        # shard to leave headroom under 600 s. The Windows lanes discover all indices from CTest.
-        set(editor_shard_count 8)
+        # 601 s (run 51343761091) and 421 s (run 51368260109), respectively. With eight, Editor shard 1
+        # took 577 s (batch 52973530094) and passed 600 s (run 53155958639) while the eight together
+        # took 3,938 s. Halve the cases per shard again to leave headroom. The Windows lanes discover
+        # all indices from CTest.
+        set(editor_shard_count 16)
         set(graph_configuration_shard_count 4)
         set(graph_configuration_timeout 600)
     endif()
