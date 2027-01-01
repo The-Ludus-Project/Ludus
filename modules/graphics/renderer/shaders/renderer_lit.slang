@@ -454,6 +454,16 @@ float ProjectShadowCaster(in ShadowLookup lookup,
     }
     return outStored + dot(outSlope, offsetTexels);
 }
+// visible, with the texels lit whose casters are not in front of the plane one texel stores, when the receiver lies on
+// that plane. ownSurfaceDepths is the nearest that plane can be to the light at each texel. This selects instead of
+// branching: the WARP built into Windows Server 2022 returns wrong results once a pixel shader's control flow nests too
+// deeply, and the comparison already runs inside the light, region and penumbra loops (batch 52973530094).
+float4
+LightOwnSurface(float planeDistance, float tolerance, float4 ownSurfaceDepths, float4 storedDepths, float4 visible)
+{
+    float4 extended = select(ownSurfaceDepths <= storedDepths, float4(1), visible);
+    return select(float4(planeDistance) <= float4(tolerance), extended, visible);
+}
 // Visibility of the receiver against the four map texels nearest sampleTexel, bilinearly weighted.
 // Thanks to Hang Dou, Yajie Yan, Ethan Kerzner, Zeng Dai and Chris Wyman, "Adaptive Depth Bias for Shadow Maps",
 // Journal of Computer Graphics Techniques 3(4), 2014, https://jcgt.org/published/0003/04/08/, for comparing a caster
@@ -495,18 +505,28 @@ float CompareShadowTexels(in ShadowLookup lookup, float2 sampleTexel)
         offsetsY[tap] = offsetTexels.y;
     }
     float4 visible = select(lookup.ReceiverDepth - tolerances <= projectedDepths, float4(1), float4(0));
-    // Only a receiver that some texels light and others block can be shadowing itself across an edge.
-    if (any(visible > float4(0)) == true && any(visible < float4(1)) == true)
-    {
-        for (int tap = 0; tap < SHADOW_FILTER_TAP_COUNT; ++tap)
-        {
-            if (abs(lookup.ReceiverDepth - projectedDepths[tap]) <= tolerances[tap])
-            {
-                float4 surfaceDepths = lookup.ReceiverDepth - slopesX[tap] * offsetsX - slopesY[tap] * offsetsY;
-                visible = select(surfaceDepths - tolerances <= storedDepths, float4(1), visible);
-            }
-        }
-    }
+    // A receiver that every texel blocks lies behind all four planes, so this changes nothing for it.
+    float4 planeDistances = abs(lookup.ReceiverDepth - projectedDepths);
+    visible = LightOwnSurface(planeDistances.x,
+                              tolerances.x,
+                              lookup.ReceiverDepth - slopesX.x * offsetsX - slopesY.x * offsetsY - tolerances,
+                              storedDepths,
+                              visible);
+    visible = LightOwnSurface(planeDistances.y,
+                              tolerances.y,
+                              lookup.ReceiverDepth - slopesX.y * offsetsX - slopesY.y * offsetsY - tolerances,
+                              storedDepths,
+                              visible);
+    visible = LightOwnSurface(planeDistances.z,
+                              tolerances.z,
+                              lookup.ReceiverDepth - slopesX.z * offsetsX - slopesY.z * offsetsY - tolerances,
+                              storedDepths,
+                              visible);
+    visible = LightOwnSurface(planeDistances.w,
+                              tolerances.w,
+                              lookup.ReceiverDepth - slopesX.w * offsetsX - slopesY.w * offsetsY - tolerances,
+                              storedDepths,
+                              visible);
     return dot(weights, visible);
 }
 // Directional penumbrae (DirectLight::AngularRadiusRadians). Thanks to Randima Fernando, "Percentage-Closer Soft

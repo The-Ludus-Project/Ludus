@@ -561,6 +561,12 @@ including when an incremental build retains the DLL from an earlier build. See
 [Microsoft's WARP package notes](https://aka.ms/direct3dwarp) for the loading
 rules.
 
+Keep shader code that those two cases reach shallow. In batch 52973530094, three
+nested branches added to the shadow comparison made the near directional case
+lose its light's shadow map on the system WARP, with 430 failed checks and no
+debug-layer message. Selecting the results instead of branching fixed it. The
+packaged WARP drew both versions correctly apart from the doorway edge above.
+
 ## Build and test
 
 ### MSVC source presets

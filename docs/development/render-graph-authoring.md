@@ -13115,10 +13115,12 @@ scene geometry cast shadows.
 
 A caster's plane holds only on its own facet. Extended past a convex edge, it
 passes in front of the next facet and darkens it, which drew specks near the
-terminator of a sphere. When the four comparisons disagree, the resolve looks
-for a texel whose plane the receiver lies on, within the same tolerance. It
-extends that plane to the other texels and counts a texel as lit when its
-stored caster is not in front of the plane. The bias stays at 0.001, so shadows
+terminator of a sphere. The resolve looks for a
+texel whose plane the receiver lies on, within the same tolerance. It extends
+that plane to the other texels and counts a texel as lit when its stored caster
+is not in front of the plane. Only receivers whose four comparisons disagree
+change. The resolve selects these results without branching, because the
+[Windows Server software adapter limits how deeply branches nest](../architecture/windows-direct3d12.md). The bias stays at 0.001, so shadows
 still start where objects touch. Slight unevenness can remain in the last dim
 band beside the terminator, where no sampled texel stores the receiver's facet.
 
