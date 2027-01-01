@@ -9,6 +9,7 @@
 #include <QByteArray>
 #include <QJsonObject>
 #include <QList>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 
@@ -29,22 +30,38 @@ struct HumanHairPick final
     bool IsLocked = false;
     [[nodiscard]] bool operator==(const HumanHairPick& other) const = default;
 };
+/// Control values by control ID. The order is that of the IDs, so equal changes are stored equally.
+using HumanControlValues = QMap<QString, foundation::float64>;
 /// The authored values of a Generated Human component.
 struct HumanRecipe final
 {
-    /// Project-relative folder of the human's libraries; empty while unset. Face and Appearance are relative to it.
+    /// Project-relative folder of the human's libraries; empty while unset. The recipe files are relative to it.
     QString Folder;
+    /// Body recipe; empty for the family's own body.
+    QString Build;
+    /// Values that replace those of the body recipe.
+    HumanControlValues BuildChanges;
     QString Face;
+    /// Values that replace those of the face recipe.
+    HumanControlValues FaceChanges;
+    /// Keeps the face and its changes when a roster member is chosen or a repair would change them.
+    bool IsFaceLocked = false;
     QString Appearance;
     QString Hairline;
     /// Choices in HumanHairRegion order.
     foundation::StaticArray<HumanHairPick, content::procedural::HUMAN_HAIR_REGION_COUNT> Hair{};
     /// Which hair reroll the recipe is at. Together with the entity it is the seed of the next one.
     foundation::int32 HairReroll = 0;
+    /// Roster the person was chosen from, and their persistent ID in it; empty for a person of no roster. The choices
+    /// above are the person's, so a later roster change does not redraw them.
+    QString Roster;
+    QString RosterPerson;
 };
 
 /// Read a component; absent members read as their schema defaults.
 [[nodiscard]] HumanRecipe ReadHumanRecipe(const QJsonObject& component);
+/// Whether a component may lack this property: Worlds saved before bodies, face changes and rosters do.
+[[nodiscard]] bool IsNewHumanProperty(const QString& property);
 /// The component that stores a recipe.
 [[nodiscard]] QJsonObject MakeHumanComponent(const HumanRecipe& recipe);
 /// The recipe's hair choices as the hair cook reads them.
@@ -85,13 +102,13 @@ private:
 };
 
 /// A recipe that resolves a problem, and the button that applies it, such as `Use Short beard`.
-struct HumanHairRepair final
+struct HumanRepair final
 {
     QString Action;
     HumanRecipe Recipe;
 };
 /// What a requested choice does. Nothing is applied yet.
-struct HumanHairProposal final
+struct HumanProposal final
 {
     /// The recipe with only the requested choice changed.
     HumanRecipe Recipe;
@@ -99,20 +116,20 @@ struct HumanHairProposal final
     QString Problem;
     /// Problem in a few words for a list entry, such as `blocked by Bob`.
     QString Note;
-    /// Ways to go on, best first. None of them replaces a locked style.
-    QList<HumanHairRepair> Repairs;
+    /// Ways to go on, best first. None of them replaces a locked choice, unless its Action says so.
+    QList<HumanRepair> Repairs;
 };
 /// Ask for a style in a region; an empty style leaves the region bare. Problems the current recipe already has in
 /// other regions do not block the choice.
-[[nodiscard]] HumanHairProposal ProposeHumanStyle(const HumanHairLibrary& library,
-                                                  const HumanRecipe& current,
-                                                  content::procedural::HumanHairRegion region,
-                                                  const QString& style);
+[[nodiscard]] HumanProposal ProposeHumanStyle(const HumanHairLibrary& library,
+                                              const HumanRecipe& current,
+                                              content::procedural::HumanHairRegion region,
+                                              const QString& style);
 /// Ask for a hairline.
-[[nodiscard]] HumanHairProposal
+[[nodiscard]] HumanProposal
 ProposeHumanHairline(const HumanHairLibrary& library, const HumanRecipe& current, const QString& hairline);
 /// Explain the first problem of a stored recipe, such as a style that changed since it was chosen, and its repairs.
-[[nodiscard]] HumanHairProposal InspectHumanHair(const HumanHairLibrary& library, const HumanRecipe& recipe);
+[[nodiscard]] HumanProposal InspectHumanHair(const HumanHairLibrary& library, const HumanRecipe& recipe);
 
 /// Draw a new style and dye for every region that has a style and no lock, as the next reroll of this person. The same
 /// person, recipe and library always give the same result. Unlocked regions share one dye, that of a locked region
@@ -120,7 +137,7 @@ ProposeHumanHairline(const HumanHairLibrary& library, const HumanRecipe& current
 /// choices and passes HumanHairLibrary::Check; where no such recipe exists, Problem says so and Recipe is the current
 /// one.
 /// @param person Stable identity of the human, such as its entity key.
-[[nodiscard]] HumanHairProposal
+[[nodiscard]] HumanProposal
 RerollHumanHair(const HumanHairLibrary& library, const HumanRecipe& current, const QString& person);
 
 /// What the picture of a style shows.
@@ -140,9 +157,9 @@ struct HumanPictureRecipe final
 
 /// Recipe files of one kind in a human's folder, such as `faces/a.json` for `faces`, in name order.
 [[nodiscard]] QStringList ListHumanFiles(const QString& projectRoot, const QString& folder, const QString& kind);
-/// A first recipe for a folder: its neutral face and plain appearance where it has them, the first hairline and dye,
-/// and the first style that fits in every region except facial hair, which stays bare. Failure leaves outRecipe
-/// unchanged and names the missing file.
+/// A first recipe for a folder: its neutral body and face and plain appearance where it has them, the first hairline
+/// and dye, and the first style that fits in every region except facial hair, which stays bare. Failure leaves
+/// outRecipe unchanged and names the missing file.
 [[nodiscard]] bool
 MakeInitialHumanRecipe(const QString& projectRoot, const QString& folder, HumanRecipe& outRecipe, QString& outError);
 } // namespace ludus::editor

@@ -23,6 +23,7 @@
 #include <QPointF>
 #include <QPointer>
 #include <QRectF>
+#include <QSharedPointer>
 #include <QStringList>
 #include <QTimer>
 #include <QWidget>
@@ -56,6 +57,10 @@ namespace ludus::editor
 {
 class WorldPropertyEditor;
 class WorldStripPanel;
+struct HumanMemberRequest;
+struct HumanRosterMember;
+struct HumanRosterResult;
+class HumanWorker;
 class WorldHumanPanel;
 class WorldHumanPicker;
 class WorldEntitySearch;
@@ -753,7 +758,18 @@ private:
     void openHumanPicker();
     /// Close the pictures unless they belong to the only selected entity, which is still a Generated Human.
     void closeStaleHumanPicker();
+    /// Resolve a person of a roster, then apply them if the human is still selected and unchanged.
+    void chooseHumanMember(const QString& id, const HumanRosterMember& member);
+    void finishHumanMember(const HumanRosterResult& result);
+    void cancelHumanMember(const QString& reason);
     QPointer<WorldHumanPanel> mHumanPanelOrNull;
+    /// Look for changes that make the shown human cook.
+    void findHumanRepairs(const QString& problem);
+    /// Created with the first request, like mHumanMemberRequestOrNull.
+    HumanWorker* mHumanRosterOrNull = nullptr;
+    HumanWorker* mHumanRepairsOrNull = nullptr;
+    /// The human that waits, or last waited, for a person.
+    QSharedPointer<HumanMemberRequest> mHumanMemberRequestOrNull;
     QPointer<WorldHumanPicker> mHumanPickerOrNull;
     StripSelection mStripSelection;
     QString mStripEntity;

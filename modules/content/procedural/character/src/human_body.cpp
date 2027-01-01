@@ -21,6 +21,8 @@ constexpr uint32 DEFINITION_STAGE = 2;
 constexpr usize RESOLUTION_STEPS = 64;
 /// Halvings of the repair interval; locates the boundary to about 1e-12 of the requested value.
 constexpr usize REPAIR_STEPS = 40;
+/// Two values that were chosen to reach a combination's limit may add up to a few units in the last place above it.
+constexpr float64 SUM_ROUNDING = 1e-9;
 
 bool TryReadSurface(const GenerationStage& stage, Input product, HumanBody& outBody) noexcept
 {
@@ -292,7 +294,7 @@ GenerationStatus TryResolveControls(const BodyModel& model,
     for (const BodyExclusion& rule : model.Exclusions)
     {
         const float64 sum = values[rule.First] + values[rule.Second];
-        if (sum <= rule.MaximumSum)
+        if (sum <= rule.MaximumSum + SUM_ROUNDING)
         {
             continue;
         }

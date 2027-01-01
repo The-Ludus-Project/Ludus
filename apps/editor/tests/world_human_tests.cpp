@@ -1,7 +1,6 @@
 // A Generated Human in World: hair chosen per region, conflicts explained before they apply, locks kept, and the
 // choices surviving undo, redo, save and reopen. Fitting the hair itself is covered by human_hair_tests.cpp.
 
-#include "entropy_fixture.h"
 #include "internal/builtin_world.h"
 #include "internal/controller.h"
 #include "internal/game_controller.h"
@@ -21,6 +20,7 @@
 #include "internal/world_workspace.h"
 #include "render_dialog_fixture.h"
 #include "viewport_fixture.h"
+#include "world_human_fixture.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -28,7 +28,6 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QDir>
-#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -44,7 +43,6 @@
 #include <QQuickWindow>
 #include <QSet>
 #include <QTabBar>
-#include <QTemporaryDir>
 #include <QTest>
 #include <QToolButton>
 #include <QWindow>
@@ -60,215 +58,7 @@ using foundation::int32;
 using foundation::uint32;
 using foundation::usize;
 using render_script_tests::OnNextModal;
-
-/// The human's folder inside the project of these tests.
-constexpr QLatin1StringView HUMAN_FOLDER("humans/neutral");
-constexpr int32 CAPTURE_WIDTH_PIXELS = 1500;
-constexpr int32 CAPTURE_HEIGHT_PIXELS = 950;
-/// Each picture cooks a human, which takes seconds on a loaded machine.
-constexpr int32 PICTURE_WAIT_MILLISECONDS = 120000;
-/// Pixels per side of a test picture.
-constexpr int32 PICTURE_SIDE = 160;
-
-/// A project that holds a copy of the committed neutral adult.
-struct HumanProject final
-{
-    HumanProject()
-    {
-        REQUIRE(Directory.isValid() == true);
-        Root = QFileInfo(Directory.path()).canonicalFilePath();
-        const QDir source(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/scenes/characters/neutral-human"));
-        QDirIterator files(source.path(), QDir::Files, QDirIterator::Subdirectories);
-        while (files.hasNext() == true)
-        {
-            const QString file = files.next();
-            const QString copy = GetPath(source.relativeFilePath(file));
-            REQUIRE(QDir().mkpath(QFileInfo(copy).path()) == true);
-            REQUIRE(QFile::copy(file, copy) == true);
-        }
-    }
-    [[nodiscard]] QString GetPath(const QString& file) const
-    {
-        return QDir(Root).filePath(HUMAN_FOLDER + u'/' + file);
-    }
-    QTemporaryDir Directory;
-    QString Root;
-};
-
-[[nodiscard]] HumanHairLibrary LoadLibrary(const HumanProject& project)
-{
-    HumanHairLibrary library;
-    QString error;
-    const bool isLoaded = HumanHairLibrary::Load(project.Root, HUMAN_FOLDER, library, error);
-    INFO(error.toStdString());
-    REQUIRE(isLoaded == true);
-    return library;
-}
-
-[[nodiscard]] HumanRecipe MakeRecipe(const HumanProject& project)
-{
-    HumanRecipe recipe;
-    QString error;
-    const bool isMade = MakeInitialHumanRecipe(project.Root, HUMAN_FOLDER, recipe, error);
-    INFO(error.toStdString());
-    REQUIRE(isMade == true);
-    return recipe;
-}
-
-[[nodiscard]] HumanHairPick& GetPick(HumanRecipe& inoutRecipe, HumanHairRegion region)
-{
-    return inoutRecipe.Hair[static_cast<usize>(region)];
-}
-
-/// The bob with every other region as a new human has it.
-[[nodiscard]] HumanRecipe MakeBobRecipe(const HumanProject& project, bool isLocked)
-{
-    HumanRecipe recipe = LoadLibrary(project).WithStyle(MakeRecipe(project), HumanHairRegion::Scalp, u"bob"_s);
-    GetPick(recipe, HumanHairRegion::Scalp).IsLocked = isLocked;
-    return recipe;
-}
-
-[[nodiscard]] QStringList GetActions(const HumanHairProposal& proposal)
-{
-    QStringList actions;
-    for (const HumanHairRepair& repair : proposal.Repairs)
-    {
-        actions.append(repair.Action);
-    }
-    return actions;
-}
-
-[[nodiscard]] WorldDocument MakeHumanWorld(const HumanRecipe& recipe, QString& outId)
-{
-    WorldDocument world;
-    QByteArray schema;
-    QString error;
-    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
-    const bool hasSchema = world.LoadSchema(schema, error);
-    INFO(error.toStdString());
-    REQUIRE(hasSchema == true);
-    REQUIRE(world.New(error) == true);
-    const bool isCreated =
-        CreateWorldObject(world, tests::MakeFixedEntropySource(), QStringLiteral("Generated Human"), outId, error);
-    INFO(error.toStdString());
-    REQUIRE(isCreated == true);
-    QJsonObject components = world.Entity(outId).value(u"components"_s).toObject();
-    components.insert(GetGeneratedHumanComponentId(), MakeHumanComponent(recipe));
-    const bool isEdited = world.Edit(outId, components, QStringLiteral("Mina"), error);
-    INFO(error.toStdString());
-    REQUIRE(isEdited == true);
-    return world;
-}
-
-[[nodiscard]] HumanRecipe ReadStored(const WorldDocument& world, const QString& id)
-{
-    return ReadHumanRecipe(
-        world.Entity(id).value(u"components"_s).toObject().value(GetGeneratedHumanComponentId()).toObject());
-}
-
-void SetRecipe(WorldDocument& inoutWorld, const QString& id, const HumanRecipe& recipe)
-{
-    const QJsonObject entity = inoutWorld.Entity(id);
-    QJsonObject components = entity.value(u"components"_s).toObject();
-    components.insert(GetGeneratedHumanComponentId(), MakeHumanComponent(recipe));
-    QString error;
-    REQUIRE(inoutWorld.Edit(id, components, entity.value(u"name"_s).toString(), error) == true);
-}
-
-[[nodiscard]] RenderScene
-LoadScene(const HumanProject& project, const WorldDocument& world, const WorldHumanCache& previous = {})
-{
-    RenderScene scene;
-    QString error;
-    const bool isLoaded = RenderScene::Load(project.Root, world, scene, error, false, {}, {}, previous);
-    INFO(error.toStdString());
-    REQUIRE(isLoaded == true);
-    return scene;
-}
-
-/// The opened World of one human, with its Properties and hair pictures.
-struct HumanJourney final
-{
-    HumanJourney(const HumanProject& project, const HumanRecipe& recipe) : Workspace(makeTools(), nullptr)
-    {
-        WorldDocument world = MakeHumanWorld(recipe, Id);
-        tests::SequentialEntropy entropy;
-        QString error;
-        REQUIRE(CreateWorldObject(world,
-                                  tests::MakeSequentialEntropySource(entropy),
-                                  QStringLiteral("Cube"),
-                                  OtherId,
-                                  error) == true);
-        Path = QDir(project.Root).filePath(u"mina.world.json"_s);
-        QFile file(Path);
-        REQUIRE(file.open(QIODevice::WriteOnly) == true);
-        const QByteArray bytes = world.Encode();
-        REQUIRE(file.write(bytes) == bytes.size());
-        file.close();
-        Workspace.SetProject(project.Root, 1);
-        REQUIRE(Workspace.Open(Path) == true);
-        REQUIRE(Workspace.SelectEntity(Id) == true);
-        Workspace.resize(CAPTURE_WIDTH_PIXELS, CAPTURE_HEIGHT_PIXELS);
-        Workspace.show();
-        WaitIdle();
-    }
-    void WaitIdle()
-    {
-        REQUIRE(QTest::qWaitFor([this]() { return Workspace.CanSave(); }) == true);
-    }
-    [[nodiscard]] HumanRecipe GetStored()
-    {
-        return ReadStored(Workspace.Document(), Id);
-    }
-    [[nodiscard]] HumanHairPick GetStoredPick(HumanHairRegion region)
-    {
-        HumanRecipe recipe = GetStored();
-        return GetPick(recipe, region);
-    }
-    /// Open the pictures from Properties.
-    [[nodiscard]] WorldHumanPicker& OpenPicker()
-    {
-        QPushButton* openOrNull = Workspace.findChild<QPushButton*>(u"humanPictures"_s);
-        REQUIRE(openOrNull != nullptr);
-        openOrNull->click();
-        WorldHumanPicker* pickerOrNull = Workspace.findChild<WorldHumanPicker*>();
-        REQUIRE(pickerOrNull != nullptr);
-        REQUIRE(pickerOrNull->isVisible() == true);
-        return *pickerOrNull;
-    }
-    /// Save the picker with every picture drawn, when captures are asked for.
-    static void Capture(WorldHumanPicker& inoutPicker, const QString& name)
-    {
-        const QString captures = qEnvironmentVariable("LUDUS_HUMAN_CAPTURE");
-        if (captures.isEmpty() == true)
-        {
-            return;
-        }
-        WaitForPictures(inoutPicker);
-        // An inactive window draws its marked tab like the others.
-        inoutPicker.raise();
-        inoutPicker.activateWindow();
-        static_cast<void>(QTest::qWaitForWindowActive(&inoutPicker));
-        CHECK(inoutPicker.grab().save(QDir(captures).filePath(name)) == true);
-    }
-    static void WaitForPictures(const WorldHumanPicker& picker)
-    {
-        REQUIRE(QTest::qWaitFor([&picker]() { return picker.HasEveryPicture(); }, PICTURE_WAIT_MILLISECONDS) == true);
-    }
-    QString Id;
-    /// An entity that is not a human.
-    QString OtherId;
-    QString Path;
-    WorldWorkspace Workspace;
-
-private:
-    [[nodiscard]] static ToolingPaths makeTools()
-    {
-        ToolingPaths tools;
-        tools.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
-        return tools;
-    }
-};
+using namespace human_tests;
 
 [[nodiscard]] QListWidget& GetStyleList(const WorldHumanPicker& picker)
 {
@@ -306,7 +96,7 @@ TEST_CASE("A blocked hair style names the part in its way and never replaces a l
     CHECK(library.GetStyles(HumanHairRegion::FacialHair) == QStringList({u"short-beard"_s, u"full-beard"_s}));
 
     HumanRecipe locked = MakeBobRecipe(project, true);
-    const HumanHairProposal beard = ProposeHumanStyle(library, locked, HumanHairRegion::FacialHair, u"full-beard"_s);
+    const HumanProposal beard = ProposeHumanStyle(library, locked, HumanHairRegion::FacialHair, u"full-beard"_s);
     CHECK(beard.Problem.contains(u"Bob"_s) == true);
     CHECK(beard.Problem.contains(u"locked"_s) == true);
     CHECK(beard.Note == u"blocked by Bob"_s);
@@ -318,7 +108,7 @@ TEST_CASE("A blocked hair style names the part in its way and never replaces a l
 
     // An unlocked bob may give way, but only when that repair is chosen.
     const HumanRecipe unlocked = MakeBobRecipe(project, false);
-    const HumanHairProposal either = ProposeHumanStyle(library, unlocked, HumanHairRegion::FacialHair, u"full-beard"_s);
+    const HumanProposal either = ProposeHumanStyle(library, unlocked, HumanHairRegion::FacialHair, u"full-beard"_s);
     REQUIRE(GetActions(either) == QStringList({u"Use Short beard"_s, u"Change Hair to Cropped"_s}));
     HumanRecipe cropped = either.Repairs.last().Recipe;
     CHECK(GetPick(cropped, HumanHairRegion::Scalp).Style == u"cropped"_s);
@@ -332,10 +122,10 @@ TEST_CASE("A hairline that leaves a style without skin is explained first", "[ed
 {
     const HumanProject project;
     const HumanHairLibrary library = LoadLibrary(project);
-    const HumanHairProposal unlocked = ProposeHumanHairline(library, MakeBobRecipe(project, false), u"receding"_s);
+    const HumanProposal unlocked = ProposeHumanHairline(library, MakeBobRecipe(project, false), u"receding"_s);
     CHECK(unlocked.Problem.contains(u"temples"_s) == true);
     CHECK(GetActions(unlocked) == QStringList({u"Change Hair to Cropped"_s}));
-    const HumanHairProposal locked = ProposeHumanHairline(library, MakeBobRecipe(project, true), u"receding"_s);
+    const HumanProposal locked = ProposeHumanHairline(library, MakeBobRecipe(project, true), u"receding"_s);
     CHECK(locked.Problem.isEmpty() == false);
     CHECK(locked.Repairs.isEmpty() == true);
 }
@@ -615,9 +405,9 @@ TEST_CASE("A reroll is repeatable, always fits and leaves locked regions alone",
     for (int32 i = 0; i < REROLL_COUNT; ++i)
     {
         CAPTURE(i);
-        const HumanHairProposal next = RerollHumanHair(library, current, u"mina"_s);
+        const HumanProposal next = RerollHumanHair(library, current, u"mina"_s);
         REQUIRE(next.Problem.isEmpty() == true);
-        const HumanHairProposal again = RerollHumanHair(library, current, u"mina"_s);
+        const HumanProposal again = RerollHumanHair(library, current, u"mina"_s);
         CHECK(MakeHumanComponent(again.Recipe) == MakeHumanComponent(next.Recipe));
         content::procedural::HumanHairReport report;
         CHECK(library.Check(next.Recipe, report) == true);
@@ -655,7 +445,7 @@ TEST_CASE("A reroll is repeatable, always fits and leaves locked regions alone",
     free.Hairline = u"receding"_s;
     for (int32 i = 0; i < REROLL_COUNT; ++i)
     {
-        const HumanHairProposal next = RerollHumanHair(library, free, u"mina"_s);
+        const HumanProposal next = RerollHumanHair(library, free, u"mina"_s);
         REQUIRE(next.Problem.isEmpty() == true);
         free = next.Recipe;
         CHECK(free.Hairline == u"receding"_s);
@@ -672,14 +462,14 @@ TEST_CASE("A reroll with nothing to change says why", "[editor][world][human]")
     {
         pick.IsLocked = pick.Style.isEmpty() == false;
     }
-    const HumanHairProposal proposal = RerollHumanHair(library, locked, u"mina"_s);
+    const HumanProposal proposal = RerollHumanHair(library, locked, u"mina"_s);
     CHECK(proposal.Problem.contains(u"nlock"_s) == true);
     CHECK(MakeHumanComponent(proposal.Recipe) == MakeHumanComponent(locked));
 
     // The reroll counter wraps instead of leaving the schema's range.
     HumanRecipe last = MakeRecipe(project);
     last.HairReroll = INT32_MAX;
-    const HumanHairProposal wrapped = RerollHumanHair(library, last, u"mina"_s);
+    const HumanProposal wrapped = RerollHumanHair(library, last, u"mina"_s);
     CHECK(wrapped.Problem.isEmpty() == true);
     CHECK(wrapped.Recipe.HairReroll == 0);
 }
@@ -1104,6 +894,40 @@ TEST_CASE("A generated human draws in the World viewport and follows its dye", "
         CHECK(before.save(QDir(captures).filePath(u"viewport-before.png"_s)) == true);
         CHECK(after.save(QDir(captures).filePath(u"viewport-after.png"_s)) == true);
         CHECK(workspace.grab().save(QDir(captures).filePath(u"native-workspace.png"_s)) == true);
+    }
+
+    // A person of the roster replaces the body, face and skin in the same view. The locked bob does not fit this tall
+    // body, so the view stays until the offered style is taken.
+    view.insert(u"y"_s, 1);
+    view.insert(u"pitch"_s, 0);
+    view.insert(u"radius"_s, 1);
+    renderOrNull->Preview().RestoreNavigation(view);
+    const QImage standing = readFrame();
+    const QByteArray dyedIdentity = renderOrNull->Preview().Scene().Identity;
+    QComboBox* rosterOrNull = workspace.findChild<QComboBox*>(u"humanRoster"_s);
+    REQUIRE(rosterOrNull != nullptr);
+    const int32 bram = rosterOrNull->findText(u"Bram"_s);
+    REQUIRE(bram >= 0);
+    Q_EMIT rosterOrNull->activated(bram);
+    REQUIRE(wait([&]() { return ReadStored(workspace.Document(), id).RosterPerson == u"22"_s; }) == true);
+    const auto findRepairOrNull = [&workspace]() { return workspace.findChild<QPushButton*>(u"humanCookRepair0"_s); };
+    REQUIRE(wait([&]() { return findRepairOrNull() != nullptr; }) == true);
+    CHECK(renderOrNull->Preview().Scene().Identity == dyedIdentity);
+    CHECK(findRepairOrNull()->text() == u"Unlock and change Hair to Cropped"_s);
+    findRepairOrNull()->click();
+    REQUIRE(wait([&]() { return renderOrNull->Preview().Scene().Identity != dyedIdentity; }) == true);
+    const QImage person = readFrame();
+    REQUIRE(person.size() == standing.size());
+    CHECK(person != standing);
+    HumanRecipe chosen = ReadStored(workspace.Document(), id);
+    CHECK(chosen.RosterPerson == u"22"_s);
+    CHECK(GetPick(chosen, HumanHairRegion::Scalp).Style == u"cropped"_s);
+    CHECK(GetPick(chosen, HumanHairRegion::Scalp).Dye == u"auburn"_s);
+    if (captures.isEmpty() == false)
+    {
+        CHECK(standing.save(QDir(captures).filePath(u"roster-before.png"_s)) == true);
+        CHECK(person.save(QDir(captures).filePath(u"roster-after.png"_s)) == true);
+        CHECK(workspace.grab().save(QDir(captures).filePath(u"roster-workspace.png"_s)) == true);
     }
 }
 #endif

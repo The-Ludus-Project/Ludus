@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "seed": "17",
+  "revision": "1",
+  "bodies": [
+    {"id": 1, "file": "builds/neutral.json"},
+    {"id": 2, "file": "builds/tall.json"},
+    {"id": 3, "file": "builds/short.json"},
+    {"id": 4, "file": "builds/held-out.json"}
+  ],
+  "faces": [
+    {"id": 1, "file": "faces/a.json"},
+    {"id": 2, "file": "faces/b.json"}
+  ],
+  "stages": [
+    {"name": "later", "body": 1, "variant": 4}
+  ],
+  "styles": [
+    {
+      "id": 10,
+      "name": "Marked skin",
+      "weight": 2,
+      "quota": 2,
+      "appearances": [
+        {"id": 1, "file": "appearances/marked.json"},
+        {"id": 2, "file": "appearances/marked-dark.json"}
+      ]
+    },
+    {"id": 20, "name": "Plain skin", "weight": 1, "quota": 2, "appearances": [{"id": 1, "file": "appearances/plain.json"}]}
+  ],
+  "people": [
+    {"id": "11", "name": "Ana", "body": 1, "face": 1, "style": 10},
+    {"id": "22", "name": "Bram", "body": 2},
+    {"id": "33", "name": "Chidi", "body": 3},
+    {"id": "44", "name": "Dana", "body": 1, "stage": "later", "face": 2}
+  ]
+}

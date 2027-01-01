@@ -1,7 +1,7 @@
 {
   "id": "generatedHuman",
   "label": "Generated Human",
-  "help": "Cook a human from a folder of face, surface and hair libraries, and choose each hair region's style and dye. Play draws the human at rest, without motion.",
+  "help": "Cook a human from a folder of body, face, surface and hair libraries: shape the body and face, choose each hair region's style and dye, or take a person from a roster. Play leaves the human out.",
   "required": false,
   "properties": [
     {
@@ -13,11 +13,47 @@
       "unit": ""
     },
     {
+      "id": "build",
+      "label": "Body",
+      "type": "string",
+      "default": "",
+      "help": "Body recipe, relative to the human folder. Empty keeps the family's own body.",
+      "unit": ""
+    },
+    {
+      "id": "buildControls",
+      "label": "Body changes",
+      "type": "number_list",
+      "default": [],
+      "help": "Body controls that replace the recipe's values, by control.",
+      "unit": "",
+      "min": -1000000,
+      "max": 1000000
+    },
+    {
       "id": "face",
       "label": "Face",
       "type": "string",
       "default": "",
       "help": "Face recipe, relative to the human folder.",
+      "unit": ""
+    },
+    {
+      "id": "faceControls",
+      "label": "Face changes",
+      "type": "number_list",
+      "default": [],
+      "help": "Face controls that replace the recipe's values, by control.",
+      "unit": "",
+      "min": -1000000,
+      "max": 1000000
+    },
+    {
+      "id": "faceLocked",
+      "label": "Face lock",
+      "type": "boolean",
+      "default": false,
+      "help": "Keep the face recipe and its changes when a roster member is chosen.",
       "unit": ""
     },
     {
@@ -181,6 +217,22 @@
       "unit": "",
       "min": 1,
       "max": 2147483647
+    },
+    {
+      "id": "roster",
+      "label": "Roster",
+      "type": "string",
+      "default": "",
+      "help": "Roster the person was chosen from, relative to the human folder.",
+      "unit": ""
+    },
+    {
+      "id": "rosterPerson",
+      "label": "Roster member",
+      "type": "string",
+      "default": "",
+      "help": "Persistent ID of the person in the roster, which a game joins its own records by.",
+      "unit": ""
     }
   ]
 }

@@ -1246,9 +1246,19 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_human.cpp
     src/internal/world_human_cook.h
     src/world_human_cook.cpp
+    src/internal/world_human_files.h
+    src/world_human_files.cpp
     src/internal/world_human_panel.h
     src/world_human_panel.cpp
+    src/internal/world_human_repair.h
+    src/world_human_repair.cpp
     src/world_human_reroll.cpp
+    src/internal/world_human_roster.h
+    src/world_human_roster.cpp
+    src/internal/world_human_shape.h
+    src/world_human_shape.cpp
+    src/internal/world_human_worker.h
+    src/world_human_worker.cpp
     src/internal/human_picture.h
     src/human_picture.cpp
     src/internal/human_pictures.h
@@ -2314,6 +2324,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
         tests/terrain_probe_tests.cpp
+        tests/world_human_shape_tests.cpp
         tests/world_human_tests.cpp
         tests/world_foliage_tests.cpp
         tests/world_biome_dressing_tests.cpp

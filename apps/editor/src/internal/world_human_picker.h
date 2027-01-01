@@ -88,7 +88,7 @@ private:
     struct Entry final
     {
         QString Style;
-        HumanHairProposal Proposal;
+        HumanProposal Proposal;
         HumanPictureRequest Picture;
         QString PictureNote;
     };

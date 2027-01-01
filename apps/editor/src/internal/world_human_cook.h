@@ -7,7 +7,11 @@
 
 #include <ludus/foundation/math/transform.hpp>
 
+#include <ludus/content/procedural/character/human_face.h>
+#include <ludus/content/procedural/character/human_hair.h>
+
 #include <QByteArray>
+#include <QSharedPointer>
 #include <QString>
 
 // Cooks a Generated Human into the parts a scene snapshot draws. The character module owns the cook; this keeps its
@@ -40,4 +44,30 @@ struct HumanPlacement final
 [[nodiscard]] QByteArray DescribeHumanFiles(const QString& projectRoot, const HumanRecipe& recipe);
 /// Cook stages the session's last human ran rather than reused.
 [[nodiscard]] foundation::uint32 GetExecutedHumanStages(HumanCookSession& inoutSession);
+
+/// Where a cook stopped.
+enum class HumanCookStage : foundation::uint8
+{
+    Files, ///< A file is missing or cannot be read.
+    Shape, ///< The body or face does not keep its shape.
+    Skin,  ///< The skin or eyes do not fit the shape, or a surface file is wrong.
+    Hair,  ///< A hair style does not fit the shape, or a hair file is wrong.
+};
+/// Why a human cannot be cooked.
+struct HumanCookFailure final
+{
+    HumanCookStage Stage = HumanCookStage::Files;
+    QString Problem;
+    content::procedural::HumanFaceReport Shape;
+    /// The hair region of a failure in the Hair stage.
+    content::procedural::HumanHairRegion Region = content::procedural::HumanHairRegion::Scalp;
+};
+/// Caches for a series of checks.
+[[nodiscard]] QSharedPointer<HumanCookSession> MakeHumanCookSession();
+/// Cook a human without drawing it. Thread-safe.
+/// @return Whether a viewport could draw the recipe; otherwise outFailure says why not.
+[[nodiscard]] bool CheckHumanCook(HumanCookSession& inoutSession,
+                                  const QString& projectRoot,
+                                  const HumanRecipe& recipe,
+                                  HumanCookFailure& outFailure);
 } // namespace ludus::editor

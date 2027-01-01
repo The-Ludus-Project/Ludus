@@ -26,6 +26,7 @@ add_library(ludus_procedural_character STATIC
     src/human_rig_bytes.cpp
     src/human_rig_evaluation.cpp
     src/human_rig_model.cpp
+    src/human_shape_choice.cpp
     src/human_slot_mesh.cpp
     src/human_wardrobe.cpp
     src/human_wardrobe_fit.cpp)
@@ -44,6 +45,7 @@ target_sources(ludus_procedural_character PUBLIC FILE_SET public_headers TYPE HE
         include/ludus/content/procedural/character/human_motion.h
         include/ludus/content/procedural/character/human_population.h
         include/ludus/content/procedural/character/human_rig.h
+        include/ludus/content/procedural/character/human_shape_choice.h
         include/ludus/content/procedural/character/human_wardrobe.h)
 target_link_libraries(ludus_procedural_character
     PUBLIC Ludus::ProceduralSpatial Ludus::ProceduralCore Ludus::Animation Ludus::FoundationMath
@@ -106,7 +108,8 @@ if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
         tests/human_hair_tests.cpp
         tests/human_motion_tests.cpp
         tests/human_population_tests.cpp
-        tests/human_rig_tests.cpp)
+        tests/human_rig_tests.cpp
+        tests/human_shape_choice_tests.cpp)
     target_link_libraries(ludus_procedural_character_tests PRIVATE Ludus::ProceduralCharacter Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_procedural_character_tests)
     ludus_enable_test_exceptions(ludus_procedural_character_tests)

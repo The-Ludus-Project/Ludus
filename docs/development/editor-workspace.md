@@ -1784,15 +1784,16 @@ cells, and the World uses realtime lighting. See
 
 ### Place a generated human
 
-A generated human is cooked from a folder of face, surface and hair files. You
-choose the style and dye of each hair region in Properties.
+A generated human is cooked from a folder of body, face, surface and hair files.
+You shape the body and face and choose the style and dye of each hair region in
+Properties.
 
 1. Copy a human's folder into the project. The Ludus sources have one in
    `tests/scenes/characters/neutral-human`.
 2. Choose **Add World Preset → Generated Human**, then **Choose Human Folder…**
    in the **Generated Human** section. The first human has the folder's neutral
-   face, plain appearance and first styles, without facial hair.
-3. Choose a **Face**, an **Appearance** and a **Hairline**. For **Hair**,
+   body and face, plain appearance and first styles, without facial hair.
+3. Choose a **Body**, a **Face**, an **Appearance** and a **Hairline**. For **Hair**,
    **Brows**, **Lashes** and **Facial hair**, choose a style, or **None**, and a
    dye. Each choice applies immediately and is one undo step.
 4. Select the lock beside a region to protect its style and dye. No other choice
@@ -1807,6 +1808,37 @@ that the full beard needs. The list marks such a style with the part that
 blocks it, and choosing it asks first:
 
 ![Properties of a generated human with a locked bob, next to the dialog that opens when the full beard is chosen. The dialog says that the full beard grows on the same skin as the locked bob, and offers Use Short beard and Cancel.](../assets/editor/generated-human-hair.png)
+
+#### Shape the body and face
+
+**Body** and **Face** choose a recipe from the folder. **Body Shape** and **Face
+Shape** below the hair list every control of them, such as **Height** and **Jaw
+width**. 0 is the family's average.
+
+1. Drag a slider, or type a number and press Return. The change applies when you
+   release the slider, as one undo step. The list marks a recipe that you changed.
+2. If the value does not fit, a dialog gives the limit and offers values that do.
+   For example, **Muscularity** and **Soft tissue** may add up to 1.5 at most.
+3. Select the arrow beside **Body** or **Face** to return to the recipe's values.
+4. Select the lock beside **Face** to keep the face when you choose a roster
+   member. You can still change a locked face yourself.
+
+![Properties of a generated human. The Body list shows “Neutral — changed” with an arrow beside it. Under Body Shape, the sliders for Height, Muscularity and Soft tissue have moved away from 0.](../assets/editor/generated-human-shape.png)
+
+#### Choose a roster member
+
+If the folder has a roster, **Roster member** lists its people. Choose one to
+take their body, face and appearance in one undo step. The hair stays. If it does
+not fit the new body, Properties offers a style that does. The
+Editor works out the whole roster first, so that its quotas hold. You can keep
+working, or select **Cancel**. If you change the human in the meantime, your
+change is kept and the person is not applied.
+
+![A person from the market roster in the World viewport, with Properties beside it. Roster member shows Bram, and Body shows Tall.](../assets/editor/generated-human-roster.png)
+
+If the face is locked and the person has another one, a dialog asks whether to
+keep the locked face or to unlock it. To write a roster, see
+[Choose a roster member in World](../architecture/human-character-generation.md#choose-a-roster-member-in-world).
 
 #### Compare hairstyles in pictures
 
@@ -1873,8 +1905,11 @@ or everything is locked, nothing changes and the message says what to unlock.
 #### Solve problems with a generated human
 
 If the human cannot be cooked, the view keeps the last one and Properties names
-the cause, such as a missing file. Play leaves generated humans out. See
+the cause, such as a missing file. If the skin or hair does not fit the body and
+face, the Editor looks for changes that work and shows a button for each below the
+message, such as **Change Hair to Cropped**. Play leaves generated humans out. See
 [Choose hair in World](../architecture/human-character-generation.md#choose-hair-in-world)
+and [Repair a shape that does not cook](../architecture/human-character-generation.md#repair-a-shape-that-does-not-cook)
 for what is stored and which rules decide a conflict.
 
 ### Place a distance field

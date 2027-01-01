@@ -13,6 +13,7 @@
 #include "internal/world_coverage.h"
 #include "internal/world_demo_support.h"
 #include "internal/world_environment_comparison.h"
+#include "internal/world_human.h"
 #include "internal/world_import_plan.h"
 #include "internal/world_light_flicker.h"
 #include "internal/world_map.h"
@@ -1917,6 +1918,10 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
                     const bool isNewRenderableField =
                         HasBuiltInSchema() == true && c.key() == GetWorldRenderableComponentId() &&
                         (property == QStringLiteral("metallic") || property == QStringLiteral("roughness"));
+                    // A human saved before body and face changes keeps its face on the family's own body.
+                    const bool isNewHumanField = HasBuiltInSchema() == true &&
+                                                 c.key() == GetGeneratedHumanComponentId() &&
+                                                 IsNewHumanProperty(property) == true;
                     // Coverage is optional; an absent value is opaque without per-draw values.
                     const bool isOptionalCoverage =
                         p.value(QStringLiteral("type")).toString() == GetWorldCoveragePropertyType();
@@ -1927,7 +1932,7 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
                     if (isOptionalOptics == true || isOptionalDetectorResponse == true || isOptionalCoverage == true ||
                         isNewAtmosphereField == true || isNewTerrainField == true || isNewProbeVolumeField == true ||
                         isOptionalProceduralWater == true || isOptionalDoor == true || isNewPlanarMaskField == true ||
-                        isNewRenderableField == true ||
+                        isNewRenderableField == true || isNewHumanField == true ||
                         (isBuiltInLight == true &&
                          (IsWorldCelestialProperty(property) == true || property == QStringLiteral("staticTransform") ||
                           property == QStringLiteral("bakeAlwaysOn") || property == WORLD_RASTER_SHADOWS ||
