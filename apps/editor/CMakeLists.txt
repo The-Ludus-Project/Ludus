@@ -1226,6 +1226,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_document.cpp
     src/world_transform_parent.cpp
     src/world_project_tags.cpp
+    src/internal/project_file_list.h
+    src/project_file_list.cpp
     src/world_query.cpp
     src/internal/world_document_data.h src/world_document_data.cpp
     src/internal/world_document_screens.h src/world_document_screens.cpp

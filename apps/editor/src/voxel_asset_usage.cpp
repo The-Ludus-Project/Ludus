@@ -1,6 +1,7 @@
 #include "internal/voxel_asset_usage.h"
 
 #include "internal/builtin_world.h"
+#include "internal/project_file_list.h"
 #include "internal/world_document.h"
 
 #include <ludus/foundation/base/core.h>
@@ -24,13 +25,6 @@ constexpr int32 MAX_SCAN_ENTRIES = 16384;
 constexpr int64 MAX_SCAN_BYTES = int64{32} * 1024 * 1024;
 /// Numbered names tried before giving up on a free one.
 constexpr int32 MAX_SIBLING_NAMES = 1000;
-
-/// Folders that hold generated output, dependencies or tool state, as the Project Explorer skips them.
-[[nodiscard]] bool IsSkippedFolder(const QString& name)
-{
-    return name == QLatin1StringView("out") || name == QLatin1StringView("build") ||
-           name == QLatin1StringView("node_modules");
-}
 } // namespace
 
 int32 CountVoxelAssetEntities(const QJsonObject& world, const QString& asset)
@@ -55,52 +49,30 @@ VoxelAssetUsage FindVoxelAssetUsage(const QString& projectRoot, const QString& a
         return usage;
     }
     const QDir root(projectRoot);
-    QStringList pending{projectRoot};
-    int32 entryCount = 0;
+    const ProjectFileList worlds =
+        ListProjectFiles(projectRoot, {QString::fromLatin1(WORLD_EXTENSION)}, MAX_SCAN_ENTRIES);
+    usage.IsComplete = worlds.IsComplete;
     int64 readBytes = 0;
-    while (pending.isEmpty() == false)
+    for (const QString& world : worlds.Paths)
     {
-        const QDir folder(pending.takeLast());
-        const QFileInfoList entries =
-            folder.entryInfoList(QDir::Dirs | QDir::Files | QDir::NoSymLinks | QDir::NoDotAndDotDot, QDir::Name);
-        for (const QFileInfo& entry : entries)
+        const QFileInfo entry(root.absoluteFilePath(world));
+        if (entry.filePath() == openWorldPath)
         {
-            ++entryCount;
-            if (entryCount > MAX_SCAN_ENTRIES)
-            {
-                usage.IsComplete = false;
-                pending.clear();
-                break;
-            }
-            if (entry.isDir() == true)
-            {
-                if (IsSkippedFolder(entry.fileName()) == false)
-                {
-                    pending.append(entry.filePath());
-                }
-                continue;
-            }
-            if (entry.fileName().endsWith(WORLD_EXTENSION, Qt::CaseInsensitive) == false ||
-                entry.absoluteFilePath() == openWorldPath)
-            {
-                continue;
-            }
-            QFile file(entry.filePath());
-            if (entry.size() > WorldDocument::MAX_BYTES || entry.size() > MAX_SCAN_BYTES - readBytes ||
-                file.open(QIODevice::ReadOnly) == false)
-            {
-                usage.IsComplete = false;
-                continue;
-            }
-            readBytes += entry.size();
-            const QJsonObject world = QJsonDocument::fromJson(file.readAll()).object();
-            if (CountVoxelAssetEntities(world, asset) > 0)
-            {
-                usage.Worlds.append(root.relativeFilePath(entry.filePath()));
-            }
+            continue;
+        }
+        QFile file(entry.filePath());
+        if (entry.size() > WorldDocument::MAX_BYTES || entry.size() > MAX_SCAN_BYTES - readBytes ||
+            file.open(QIODevice::ReadOnly) == false)
+        {
+            usage.IsComplete = false;
+            continue;
+        }
+        readBytes += entry.size();
+        if (CountVoxelAssetEntities(QJsonDocument::fromJson(file.readAll()).object(), asset) > 0)
+        {
+            usage.Worlds.append(world);
         }
     }
-    usage.Worlds.sort();
     return usage;
 }
 
