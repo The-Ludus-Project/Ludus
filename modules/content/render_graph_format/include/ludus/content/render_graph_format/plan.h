@@ -25,6 +25,24 @@ inline constexpr foundation::usize MAX_RESOURCES = 32;
 inline constexpr foundation::usize MAX_CAMERAS = 8;
 /// Largest live draw extraction; admits the current imported scene profile. Setup byte budgets remain separate.
 inline constexpr foundation::usize MAX_ITEMS = 1024;
+/// Host preparation subgraph of a raster camera. Selected at view submission, outside the serialized pass ABI.
+enum class CameraTraversal : foundation::uint8
+{
+    SharedGroups, ///< Reuse the snapshot's group hierarchy and test intersecting leaves inline (default).
+    FullScan,     ///< Test every receiver's current world bounds independently, without group shortcuts.
+    Compact,      ///< Finish producing a stable list of receiver indices before any packet reads it.
+};
+/// Bounded candidate resource of one camera and pass. The immutable snapshot supplies the live input count.
+/// Every view rewrites the list, including after resize or reload. No index can cross a snapshot incarnation.
+/// Only [0, retained) is readable. Zero means no receivers. Overflow discards the entire prefix and scans all
+/// bounds. Shadow and reflection work always reads its own unrestricted domain.
+struct CameraPreparationPlan final
+{
+    /// Maximum live geometry records per selection invocation. Empty input invokes no program.
+    static constexpr foundation::usize BATCH_CAPACITY = 16;
+    CameraTraversal Traversal = CameraTraversal::SharedGroups; ///< Strategy for non-reference raster receivers.
+    foundation::uint32 Capacity = MAX_ITEMS; ///< Maximum compact indices per pass, clamped to renderer storage.
+};
 /// Largest supported mesh table in one scene replacement.
 inline constexpr foundation::usize MAX_MESHES = 256;
 /// Legacy program roles, including the one ray role; their numeric IDs remain stable.

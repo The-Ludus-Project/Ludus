@@ -1334,7 +1334,9 @@ TEST_CASE("World edits reproduce the installed consumer's plan, counts and pixel
           "[editor][render-graph][preview][scene-domains]")
 {
     namespace lifecycle = ludus::sdk_consumer::scene_lifecycle;
-    DeviceFixture device;
+    const bool shouldInspect = GENERATE(true, false);
+    CAPTURE(shouldInspect);
+    DeviceFixture device({}, false, true);
     if (device.IsAvailable == false)
     {
         SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
@@ -1346,7 +1348,6 @@ TEST_CASE("World edits reproduce the installed consumer's plan, counts and pixel
     PreviewObject pane = plate;
     pane.Id = QStringLiteral("pane");
     pane.Tint = {1, 0, 0, .5F};
-    pane.Transform.Translation.Z = lifecycle::PANE_DEPTH_OFFSET;
     RenderGraphPreview preview = MakePreview();
     REQUIRE(preview.Attach(device.Device, device.Surface) == true);
     uint64 revision = 0;
@@ -1360,17 +1361,34 @@ TEST_CASE("World edits reproduce the installed consumer's plan, counts and pixel
         }
         if (step.Members > 1)
         {
+            pane.Transform = lifecycle::MakePaneTransform(step);
             scene.Objects.append(pane);
         }
         RenderGraphExtraction extraction;
         QString error;
-        REQUIRE(MakeRenderGraphExtraction(scene, lifecycle::MakeCamera(step), ++revision, extraction, error) == true);
+        renderer::ViewDescription camera = lifecycle::MakeCamera(step);
+        const bool shouldMissPane =
+            shouldInspect == true && step.IsMirrored == true && step.Traversal == format::CameraTraversal::Compact;
+        if (shouldMissPane == true)
+        {
+            camera.SelectCameraGeometryOrNull = [](BorrowedView<const renderer::CameraGeometry> receivers,
+                                                   const math::Frustum&,
+                                                   float32,
+                                                   BorrowedView<bool> outRetained) noexcept {
+                for (usize index = 0; index < receivers.GetSize(); ++index)
+                {
+                    outRetained[index] = receivers[index].SourceId != lifecycle::PANE_ID;
+                }
+            };
+        }
+        REQUIRE(MakeRenderGraphExtraction(scene, camera, ++revision, extraction, error) == true);
         preview.SetExtraction(extraction);
         if (revision == 1)
         {
             REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_SCENE_DOMAINS_GRAPH_FIXTURE)) ==
                     RenderGraphPreviewLoad::Staged);
         }
+        const bool isArmed = rhi::ArmGpuTiming(device.Device) == rhi::RasterStatus::Ready;
         const bool isPresented = TickUntil(preview, [&]() { return preview.GetPresentedRevision() == revision; });
         INFO(preview.GetStatus().toStdString());
         REQUIRE(isPresented == true);
@@ -1380,12 +1398,24 @@ TEST_CASE("World edits reproduce the installed consumer's plan, counts and pixel
                         << drawing.PassCount << ", pane activity "
                         << static_cast<uint32>(drawing.Passes[lifecycle::PANE_PASS].Activity));
         CHECK(lifecycle::MatchesReport(step, drawing) == true);
-        QVector<RenderGraphParticipationRow> rows;
-        REQUIRE(preview.GetObjectParticipation(renderer::SceneExtraction::Drawing, plate.Id, rows) == true);
-        CHECK(rows.isEmpty() == (step.Members == 0));
-        for (const RenderGraphParticipationRow& row : rows)
+        if (shouldInspect == true)
         {
-            CHECK(lifecycle::MatchesPlate(step, row.Record) == true);
+            const renderer::CameraPreparationReport& selection = drawing.Passes[lifecycle::PANE_PASS].Preparation;
+            CHECK(selection.FirstFalseNegative.SourceId == (shouldMissPane == true ? lifecycle::PANE_ID : 0));
+            const bool shouldFindPane = step.IsPaneOutside == true || shouldMissPane == true;
+            const QString expected = step.Members == 0 ? QString() : (shouldFindPane == true ? pane.Id : plate.Id);
+            CHECK(preview.FindCameraExample() == expected);
+            QVector<RenderGraphParticipationRow> rows;
+            REQUIRE(preview.GetObjectParticipation(renderer::SceneExtraction::Drawing, plate.Id, rows) == true);
+            CHECK(rows.isEmpty() == (step.Members == 0));
+            for (const RenderGraphParticipationRow& row : rows)
+            {
+                CHECK(lifecycle::MatchesPlate(step, row.Record) == true);
+            }
+        }
+        else
+        {
+            lifecycle::ReportFrame(device.Device, step, drawing, isArmed);
         }
         const QImage image = preview.GetImage().convertToFormat(QImage::Format_RGBA8888);
         REQUIRE(image.size() == QSize(WIDTH, HEIGHT));
@@ -1431,6 +1461,7 @@ TEST_CASE("Scene participation follows a saved World through empty, added, off-c
     constexpr float32 DEPTH_SCALE = .25F;
     constexpr float32 MIDDLE_DEPTH = .5F;
     renderer::ViewDescription view;
+    view.Preparation.Traversal = format::CameraTraversal::Compact;
     view.WorldToClip.Columns[0].X = LATERAL_SCALE;
     view.WorldToClip.Columns[1].Y = LATERAL_SCALE;
     view.WorldToClip.Columns[2].Z = DEPTH_SCALE;
@@ -1495,6 +1526,9 @@ TEST_CASE("Scene participation follows a saved World through empty, added, off-c
     REQUIRE(getReceivers().size() == 1);
     CHECK(getReceivers().first().Record.Status == renderer::SceneParticipation::Covered);
     CHECK(getReceivers().first().Record.IsOutsideView == true);
+    CHECK(preview.FindCameraExample() == objectId);
+    CHECK(getReceivers().first().Record.Preparation.Retained == 0);
+    CHECK(getReceivers().first().Record.HasBounds == true);
 
     show(removed, view);
     CHECK(draw() == emptyImage);
@@ -1502,6 +1536,8 @@ TEST_CASE("Scene participation follows a saved World through empty, added, off-c
     show(populated, view);
     CHECK(draw() == populatedImage);
     CHECK(getReceivers().size() == 1);
+    CHECK(preview.FindCameraExample() == objectId);
+    CHECK(getReceivers().first().Record.Preparation.Retained == 1);
     // Insertion and removal reuse the prepared generation; nothing was compiled again.
     CHECK(preview.GetReport().ActiveGeneration == generation);
     CHECK(preview.GetReport().CandidateGeneration == generation);

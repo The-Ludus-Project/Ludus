@@ -5,6 +5,8 @@
 #include <ludus/content/render_graph_format/plan.h>
 #include <ludus/content/render_graph_format/scene_domains.h>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/geometry.hpp>
+#include <ludus/graphics/renderer/camera_candidates.hpp>
 
 /// @file
 /// Whether and how a World member takes part in each role of a graph's scene passes: seen by the camera, blocking
@@ -49,6 +51,9 @@ struct SceneParticipationRecord final
     /// The member's bounds lie outside every camera of the graph. Culling skips it as a receiver; blockers and hit
     /// surfaces stay in shadow maps and ray scenes. Always false without finite bounds.
     bool IsOutsideView = false;
+    bool HasBounds = false;                ///< Whether BoundsWorld contains a finite extent for this extraction.
+    foundation::math::Aabb3 BoundsWorld{}; ///< Extracted world-space bounds in metres, valid with HasBounds.
+    CameraPreparationReport Preparation{}; ///< Drawing raster pass totals for a receiver, otherwise empty.
 };
 /// What the latest encoded frame did with one pass.
 enum class ScenePassActivity : foundation::uint8
@@ -78,6 +83,7 @@ struct ScenePassReport final
     foundation::uint32 Members = 0; ///< Members the pass serves in at least one role, before culling.
     ScenePassDecision Decision = ScenePassDecision::NotEvaluated; ///< Reason for the recorded activity.
     ScenePassActivity Activity = ScenePassActivity::NotEncoded;   ///< Outcome in the latest encoded frame.
+    CameraPreparationReport Preparation{}; ///< Published raster selection only. Empty on other passes.
 };
 /// Members of one extraction by role and outcome, with the work of each pass.
 struct SceneParticipationReport final
@@ -97,5 +103,8 @@ struct SceneParticipationReport final
     foundation::StaticArray<ScenePassReport, content::render_graph_format::MAX_PASSES> Passes{};
     foundation::uint32 SkippedPasses = 0; ///< Logical operations omitted before recording or merging.
     foundation::uint32 PassCount = 0;     ///< Number of valid Passes entries.
+    /// CPU time from PrepareEncoding through the last single-call Render submission on camera zero's request.
+    /// Zero before submission, on deferred close or when measurement is disabled. Excludes readback.
+    foundation::uint64 SubmissionNanoseconds = 0;
 };
 } // namespace ludus::graphics::renderer
