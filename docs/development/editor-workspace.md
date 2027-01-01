@@ -4516,6 +4516,12 @@ brightness relative to its authored intensity. The same rule covers
 full brightness the lamp shows exactly the authored glow. It never glows brighter
 than that, and it is dark while the light is off.
 
+![Two lamps above a lit floor, each row at full brightness, at the bottom of a dip and switched off. With Glow follows light, the left lamp dims and goes dark with its light while the right lamp stays bright.](../assets/editor/fixture-glow.png)
+
+*The left lamp's light flickers and has a switch. The right lamp has the same
+material and no link. Native player renderer on software Vulkan, with a fixed
+camera and exposure.*
+
 A lamp follows one light. When several lights share a **Fixture mesh**, choose
 the one that should drive the glow. The option is unavailable on the other lights
 and its tooltip names the current driver. Turn it off there first to change the
