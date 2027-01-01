@@ -17,7 +17,6 @@ def constant(path, name):
 
 FIXTURE = Path(__file__).with_name("doorway.hpp")
 RENDERER = FIXTURE.parents[3] / "modules/graphics/renderer"
-LAYOUT = RENDERER / "include/ludus/graphics/renderer/deferred_layout.h"
 WIDTH = int(constant(FIXTURE, "WIDTH"))
 HEIGHT = int(constant(FIXTURE, "HEIGHT"))
 FOV = constant(FIXTURE, "VERTICAL_FOV_RADIANS")
@@ -26,8 +25,10 @@ OPENING = constant(FIXTURE, "OPENING_HALF_WIDTH")
 WALL = constant(FIXTURE, "WALL_X")
 TOP = constant(FIXTURE, "WALL_TOP")
 STEP = constant(RENDERER / "src/directional_near_cascade.cpp", "METRES_PER_TEXEL")
-END = constant(LAYOUT, "DIRECTIONAL_NEAR_END_METRES")
-BLEND = END - constant(LAYOUT, "DIRECTIONAL_NEAR_BLEND_METRES")
+# The split in metres of forward depth that the replayed logs measured. The engine now selects the near tile by the
+# distance from the eye (deferred_layout.h), so these are the study's baseline, not the engine's current split.
+END = 12.0
+BLEND = 2.0
 WHOLE = int(constant(RENDERER / "src/internal/raster_mesh_light_shadows.h", "DIRECTIONAL_SHADOW_TEXELS"))
 NEAR = WHOLE // 2
 INTERIOR = NEAR - 2

@@ -3014,11 +3014,12 @@ games continue to supply camera, light and caster inputs through the existing
 renderer boundary. Preserve the caller-authored atlas contract described in
 [Immutable shadow atlases](#immutable-shadow-atlases).
 
-- Derive a finite near receiver slice from the unjittered camera, including a
-  blend interval at the split. Enclose it in a sphere, use a padded square in
-  the light basis, and snap its center to a world-anchored texel grid. Keep the
-  footprint size fixed for a given lens and split. Select by unjittered
-  view-space depth and blend visibility where both maps provide valid coverage.
+- Cover a sphere of fixed radius around the eye, including a blend interval at
+  the split. Use a padded square in the light basis, and snap its center to a
+  world-anchored texel grid. Select by the receiver's distance from the eye and
+  blend visibility where both maps provide valid coverage. Selecting by
+  view-space depth would leave covered receivers to the coarse map, and would
+  need a shorter split for wide lenses.
 - Extrude the guarded receiver footprint toward the light when collecting
   casters. Include offscreen roofs, masked geometry and terrain ridges whose
   bounds can intersect that volume. Fit conservative light-space depth

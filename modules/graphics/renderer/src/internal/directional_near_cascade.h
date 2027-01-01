@@ -8,8 +8,8 @@ struct ViewDescription;
 namespace internal
 {
 inline constexpr foundation::uint32 DIRECTIONAL_NEAR_TILE_TEXELS = DIRECTIONAL_SHADOW_TEXELS / 2;
-/// Fixed camera-space split, with a spherical guard containing the perspective slice during turns.
-/// Empty when the view cannot be covered at the declared texel density.
+/// The eye whose surroundings, up to DIRECTIONAL_NEAR_END_METRES in every direction, the near tile covers.
+/// Unsupported for orthographic and non-metric projections.
 struct DirectionalNearFootprint final
 {
     foundation::math::Vector3 CenterWorld{};

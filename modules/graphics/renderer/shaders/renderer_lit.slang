@@ -163,7 +163,6 @@ struct Varying
     // How far PositionWorld may lie from the surface along the view ray, in metres. The resolve rebuilds the
     // position from the depth buffer and fills this from that buffer's precision; interpolated positions leave zero.
     float3 PositionUncertaintyWorld : TEXCOORD11;
-    float ForwardDepthMetres : TEXCOORD12;
 #endif
 #ifdef LUDUS_DEBUG_VIEW
     // Keep debug data after the ordinary shadow-fragment varying locations.
@@ -672,7 +671,10 @@ float ComputeShadowCoverage(int light, Varying input, out int outCoverage)
         bool isInside;
 #ifdef LUDUS_DEFERRED_MESH_LIGHTS
         int nearTable = int(deferredView.LightingView.w);
-        if (nearTable > 0 && input.ForwardDepthMetres < DIRECTIONAL_NEAR_END_METRES)
+        // The tile is a fixed square around the eye, so the distance from the eye selects it. Forward depth would leave
+        // covered receivers to the coarse map, and would need a shorter split for wide lenses.
+        float eyeDistanceMetres = length(input.PositionWorld - input.EyeWorld.xyz);
+        if (nearTable > 0 && eyeDistanceMetres < DIRECTIONAL_NEAR_END_METRES)
         {
             int nearRegion = -(nearTable + region * int(SHADOW_REGION_WORDS));
             if (ReadShadowWord(nearRegion, 5).z > 0)
@@ -683,7 +685,7 @@ float ComputeShadowCoverage(int light, Varying input, out int outCoverage)
                     outCoverage = SHADOW_COVERAGE_INSIDE;
                     float blend = smoothstep(float(DIRECTIONAL_NEAR_BLEND_METRES),
                                              float(DIRECTIONAL_NEAR_END_METRES),
-                                             input.ForwardDepthMetres);
+                                             eyeDistanceMetres);
                     if (blend <= 0)
                         return nearVisibility;
                     float farVisibility = SampleShadowRegion(region, light, input.PositionWorld, input, isInside);

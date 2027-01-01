@@ -13,9 +13,14 @@ namespace
 constexpr uint32 INTERIOR_TEXELS = DIRECTIONAL_NEAR_TILE_TEXELS - 2;
 constexpr float32 METRES_PER_TEXEL = 0.09375F;
 constexpr float32 RADIUS_METRES = INTERIOR_TEXELS * METRES_PER_TEXEL * 0.5F;
-// Snap in whole groups of texels. The slice fits even at the maximum centre displacement.
+// Snap in whole groups of texels. The tile still covers the near distance at the maximum displacement.
 constexpr float32 SNAP_METRES = 32 * METRES_PER_TEXEL;
 constexpr float32 FILTER_GUARD_METRES = 2 * METRES_PER_TEXEL;
+// Snapping moves the tile's centre at most half a step from the eye along each axis, so every receiver the resolve
+// reads the tile for stays inside it, whatever the lens and the view direction.
+static_assert(static_cast<float32>(DIRECTIONAL_NEAR_END_METRES) <=
+              RADIUS_METRES - SNAP_METRES * 0.5F - FILTER_GUARD_METRES);
+static_assert(DIRECTIONAL_NEAR_BLEND_METRES < DIRECTIONAL_NEAR_END_METRES);
 constexpr usize HOMOGENEOUS_ROW = 3;
 math::Vector3 GetAxis(math::Vector4 row) noexcept
 {
@@ -38,26 +43,13 @@ DirectionalNearFootprint GetDirectionalNearFootprint(const ViewDescription& view
 {
     math::Matrix4 clipToEye;
     const math::Vector3 depthAxisWorld = GetAxis(math::Transpose(view.WorldToClip).Columns[HOMOGENEOUS_ROW]);
-    // The resolve reconstructs forward distance from homogeneous W. Orthographic and non-metric projections
-    // keep their whole-scene map.
+    // Orthographic and non-metric projections keep their whole-scene map. Graph packages built before the split
+    // followed the distance from the eye reconstruct a forward distance from homogeneous W.
     constexpr float32 UNIT_AXIS_TOLERANCE = 0.0001F;
     if (view.OrthographicCamera == true || math::Abs(math::Length(depthAxisWorld) - 1) > UNIT_AXIS_TOLERANCE ||
         TryMakeCameraClipToEye(view, clipToEye) == false)
     {
         return {};
-    }
-    constexpr uint32 CORNER_COUNT = 4;
-    for (uint32 corner = 0; corner < CORNER_COUNT; ++corner)
-    {
-        const math::Vector4 pointEye =
-            clipToEye * math::Vector4{(corner & 1U) == 0 ? -1.F : 1.F, (corner & 2U) == 0 ? -1.F : 1.F, 0.5F, 1};
-        const math::Vector3 rayWorld = GetAxis(pointEye);
-        const float32 depth = math::Dot(depthAxisWorld, rayWorld);
-        if (depth <= 0 || math::Length(rayWorld) * DIRECTIONAL_NEAR_END_METRES >
-                              depth * (RADIUS_METRES - SNAP_METRES * 0.5F - FILTER_GUARD_METRES))
-        {
-            return {};
-        }
     }
     return {view.CameraPosition, true};
 }

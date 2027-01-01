@@ -760,15 +760,21 @@ TEST_CASE("directional near texels stay world anchored and include distant upstr
         }
         previous = near;
     }
-    // Sweep the angle between the fixed light and the view from parallel to perpendicular.
-    // The near footprint still covers the slice's corners and the World probe keeps its light coordinates.
+    // Sweep the angle between the fixed light and the view from parallel to perpendicular, with a long and a wide lens.
+    // The tile surrounds the eye, so neither the view direction nor the lens moves or disables it.
     renderer::ViewDescription camera;
     camera.CameraPosition = {0, 1, 0};
-    math::Matrix4 perspective;
-    REQUIRE(math::TryPerspectiveReverseZ(0.6F, 1.5F, 0.01F, 400, perspective) == math::MathStatus::Success);
+    constexpr uint32 ANGLE_STEP_DEGREES = 15;
+    constexpr uint32 ANGLES_PER_LENS = 7;
+    constexpr StaticArray<float32, 2> LENSES_RADIANS{{0.6F, 1.9F}};
     renderer::ShadowRegion reference;
-    for (uint32 angle = 0; angle <= 90; angle += 15)
+    for (uint32 pose = 0; pose < ANGLES_PER_LENS * LENSES_RADIANS.GetSize(); ++pose)
     {
+        const uint32 angle = pose % ANGLES_PER_LENS * ANGLE_STEP_DEGREES;
+        CAPTURE(LENSES_RADIANS[pose / ANGLES_PER_LENS], angle);
+        math::Matrix4 perspective;
+        REQUIRE(math::TryPerspectiveReverseZ(LENSES_RADIANS[pose / ANGLES_PER_LENS], 1.5F, 0.01F, 400, perspective) ==
+                math::MathStatus::Success);
         const float32 radians = math::DegreesToRadians(static_cast<float32>(angle));
         const math::Vector3 direction =
             directionWorld * math::Cos(radians) + math::Vector3{0, 0, 1} * math::Sin(radians);
@@ -782,11 +788,39 @@ TEST_CASE("directional near texels stay world anchored and include distant upstr
                                                        internal::GetDirectionalNearFootprint(camera),
                                                        1,
                                                        fitted) == true);
-        if (angle == 0)
+        if (pose == 0)
         {
             reference = fitted;
         }
         CHECK(fitted.WorldToClip == reference.WorldToClip);
+    }
+    // The resolve reads the tile up to DIRECTIONAL_NEAR_END_METRES from the eye in every direction, and its four taps
+    // reach one texel further. Move the eye across a whole snap step, where the tile's centre is furthest from it.
+    constexpr uint32 EYE_STEPS = 12;
+    constexpr uint32 DIRECTIONS = 32;
+    const float32 tapClip = 2 / static_cast<float32>(reference.Interior.Width);
+    for (uint32 step = 0; step < EYE_STEPS; ++step)
+    {
+        const math::Vector3 eyeWorld{0, 1, static_cast<float32>(step) * 0.25F};
+        renderer::ShadowRegion fitted;
+        REQUIRE(internal::TryFitDirectionalNearCascade(whole, boundsWorld, {eyeWorld, true}, 1, fitted) == true);
+        for (uint32 index = 0; index < DIRECTIONS * DIRECTIONS; ++index)
+        {
+            const float32 azimuth = 2 * math::kPiF * static_cast<float32>(index % DIRECTIONS) / DIRECTIONS;
+            const float32 polar = math::kPiF * static_cast<float32>(index / DIRECTIONS) / (DIRECTIONS - 1);
+            const math::Vector3 offsetWorld = math::Vector3{math::Sin(polar) * math::Cos(azimuth),
+                                                            math::Cos(polar),
+                                                            math::Sin(polar) * math::Sin(azimuth)} *
+                                              static_cast<float32>(renderer::DIRECTIONAL_NEAR_END_METRES);
+            const math::Vector3 pointWorld = eyeWorld + offsetWorld;
+            const math::Vector4 projected =
+                fitted.WorldToClip * math::Vector4{pointWorld.X, pointWorld.Y, pointWorld.Z, 1};
+            if (math::Abs(projected.X) > 1 - tapClip || math::Abs(projected.Y) > 1 - tapClip)
+            {
+                CAPTURE(step, azimuth, polar, projected.X, projected.Y);
+                FAIL_CHECK("A receiver inside the near distance falls outside the tile");
+            }
+        }
     }
     internal::MeshLightShadowCaster caster;
     caster.FaceMask = 1;
