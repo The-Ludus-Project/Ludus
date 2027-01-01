@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/math/scalar.hpp>
 
+#include <QBrush>
 #include <QColor>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -27,6 +28,8 @@ constexpr float64 CURSOR_RADIUS_PIXELS = 7;
 constexpr float64 LINE_PIXELS = 2;
 constexpr float64 SELECTED_LINE_PIXELS = 4;
 constexpr float64 BARRIER_PIXELS = 3;
+/// Extra width of the dark edge under red lines, which alone fade into green ground with red-green colour blindness.
+constexpr float64 EDGE_PIXELS = 2;
 constexpr QRgb REACHABLE_COLOUR = 0xFF3A9C58;
 constexpr QRgb DISCONNECTED_COLOUR = 0xFFDE9E36;
 constexpr QRgb NO_SPAWN_COLOUR = 0xFF964E5C;
@@ -70,8 +73,9 @@ HabitatMapView::HabitatMapView(QWidget* parentOrNull) : QWidget(parentOrNull)
 {
     setFocusPolicy(Qt::StrongFocus);
     setMinimumSize(MAP_SIZE / 2);
-    setToolTip(QStringLiteral("Green ground reaches a refuge, orange does not, red is a no-spawn region and grey is "
-                              "unsuitable; darker ground scores lower. North is up."));
+    setToolTip(
+        QStringLiteral("Green ground reaches a refuge, hatched orange does not, red is a no-spawn region and grey "
+                       "is unsuitable; darker ground scores lower. North is up."));
     setAccessibleName(QStringLiteral("Habitat map"));
 }
 
@@ -181,6 +185,7 @@ QPointF HabitatMapView::clampToMap(const QPointF& position) const
 void HabitatMapView::rebuildImage()
 {
     mImage = QImage();
+    mDisconnectedMask = QImage();
     if (mResultOrNull == nullptr || mSpecies >= mResultOrNull->Plan.GetSpecies().GetSize())
     {
         return;
@@ -188,13 +193,51 @@ void HabitatMapView::rebuildImage()
     const procedural::HabitatLattice& lattice = mResultOrNull->Plan.GetLattice();
     const foundation::BorrowedView<const procedural::HabitatNode> nodes = mResultOrNull->Plan.GetNodes(mSpecies);
     QImage image(static_cast<int32>(lattice.Columns), static_cast<int32>(lattice.Rows), QImage::Format_RGB32);
+    QImage mask(image.size(), QImage::Format_ARGB32_Premultiplied);
+    mask.fill(Qt::transparent);
+    bool hasDisconnected = false;
     for (usize node = 0; node < nodes.GetSize(); ++node)
     {
-        image.setPixelColor(static_cast<int32>(node % lattice.Columns),
-                            static_cast<int32>(node / lattice.Columns),
-                            GetNodeColour(nodes[node]));
+        const QPoint pixel(static_cast<int32>(node % lattice.Columns), static_cast<int32>(node / lattice.Columns));
+        image.setPixelColor(pixel, GetNodeColour(nodes[node]));
+        if (nodes[node].State == procedural::HabitatNodeState::Disconnected)
+        {
+            mask.setPixelColor(pixel, Qt::black);
+            hasDisconnected = true;
+        }
     }
     mImage = foundation::Move(image);
+    if (hasDisconnected == true)
+    {
+        mDisconnectedMask = foundation::Move(mask);
+    }
+}
+
+// Orange and green ground look alike with red-green colour blindness, more so because darkness shows the score, so
+// ground that reaches no refuge is hatched too. Thanks to Rune Madsen, "Color schemes", Programming Design Systems,
+// section "Hue", https://programmingdesignsystems.com/color/color-schemes/index.html : a scheme for instructional use
+// should not rely on hue alone. The chapter suggests lightness, which shows the score here, so a pattern takes its
+// place.
+void HabitatMapView::drawDisconnected(QPainter& inoutPainter, const QRectF& ground) const
+{
+    if (mDisconnectedMask.isNull() == true)
+    {
+        return;
+    }
+    const float64 ratio = devicePixelRatioF();
+    QImage hatching(size() * ratio, QImage::Format_ARGB32_Premultiplied);
+    if (hatching.isNull() == true)
+    {
+        return;
+    }
+    hatching.setDevicePixelRatio(ratio);
+    hatching.fill(Qt::transparent);
+    QPainter painter(&hatching);
+    painter.drawImage(ground, mDisconnectedMask);
+    painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+    painter.fillRect(rect(), QBrush(QColor(OUTLINE_COLOUR), Qt::BDiagPattern));
+    painter.end();
+    inoutPainter.drawImage(QPointF(0, 0), hatching);
 }
 
 void HabitatMapView::drawConstraints(QPainter& inoutPainter) const
@@ -221,7 +264,6 @@ void HabitatMapView::drawConstraints(QPainter& inoutPainter) const
                        GetWidgetPosition({ .XMetres = region.MaximumXMetres, .ZMetres = region.MaximumZMetres })));
         }
     }
-    inoutPainter.setPen(QPen(QColor(BARRIER_COLOUR), BARRIER_PIXELS));
     for (const procedural::HabitatBarrier& barrier : recipe.Barriers)
     {
         if (isListed(barrier.Species) == false)
@@ -233,6 +275,9 @@ void HabitatMapView::drawConstraints(QPainter& inoutPainter) const
         {
             line.append(GetWidgetPosition(point));
         }
+        inoutPainter.setPen(QPen(QColor(OUTLINE_COLOUR), BARRIER_PIXELS + EDGE_PIXELS));
+        inoutPainter.drawPolyline(line);
+        inoutPainter.setPen(QPen(QColor(BARRIER_COLOUR), BARRIER_PIXELS));
         inoutPainter.drawPolyline(line);
     }
 }
@@ -259,6 +304,8 @@ void HabitatMapView::drawPlan(QPainter& inoutPainter) const
             continue;
         }
         const float64 width = i == mCorridor ? SELECTED_LINE_PIXELS : LINE_PIXELS;
+        inoutPainter.setPen(QPen(QColor(OUTLINE_COLOUR), width + EDGE_PIXELS));
+        drawRoute(inoutPainter, corridor.BlockedRoute);
         inoutPainter.setPen(QPen(QColor(BLOCKED_COLOUR), width, Qt::DotLine));
         drawRoute(inoutPainter, corridor.BlockedRoute);
         // A route that is too long is still drawn, dashed, so its length can be judged.
@@ -315,7 +362,9 @@ void HabitatMapView::paintEvent(QPaintEvent* /*event*/)
         .ZMetres = first.ZMetres + (halfZ * ((2.0 * lattice.Rows) - 1)),
     });
     painter.setClipRect(getMapRectangle());
-    painter.drawImage(QRectF(topLeft, bottomRight), mImage);
+    const QRectF ground(topLeft, bottomRight);
+    painter.drawImage(ground, mImage);
+    drawDisconnected(painter, ground);
     painter.setRenderHint(QPainter::Antialiasing);
     drawConstraints(painter);
     // Sites on the border stay whole; the margin around the terrain holds them.

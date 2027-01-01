@@ -211,8 +211,9 @@ void HabitatWorkflow::buildLayout()
     mapLayout->addWidget(mMap, 1);
     QLabel* legend = new QLabel(mapSide);
     ConfigureText(*legend, QStringLiteral("habitatLegend"));
-    legend->setText(QStringLiteral("Green reaches a refuge, orange is cut off, red is no-spawn, grey is unsuitable. "
-                                   "Squares are refuges, circles are feeding sites, and dotted routes are blocked."));
+    legend->setText(
+        QStringLiteral("Green reaches a refuge, hatched orange is cut off, red is no-spawn, grey is unsuitable. "
+                       "Squares are refuges, circles are feeding sites, and dotted routes are blocked."));
     mapLayout->addWidget(legend);
     mapLayout->addWidget(mInspection);
 
