@@ -74,10 +74,8 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QElapsedTimer>
-#include <cstdio>
 #include <QEvent>
 #include <QFile>
-#include <QResizeEvent>
 #include <QFileInfo>
 #include <QFocusEvent>
 #include <QGroupBox>
@@ -102,6 +100,7 @@
 #include <QPushButton>
 #include <QQuickWindow>
 #include <QRect>
+#include <QResizeEvent>
 #include <QScrollBar>
 #include <QSet>
 #include <QSettings>
@@ -125,6 +124,7 @@
 #include <algorithm>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cstdio>
 
 #include <ludus/content/scene_format/material_program.h>
 #include <ludus/content/sequence_content/sequence_content.h>
@@ -4397,8 +4397,8 @@ public:
         QWidget* widget = qobject_cast<QWidget*>(watched);
         if (widget != nullptr && widget->isVisible() == true)
         {
-            const QString name = QString::fromLatin1(widget->metaObject()->className()) + QLatin1Char('/') +
-                                 widget->objectName();
+            const QString name =
+                QString::fromLatin1(widget->metaObject()->className()) + QLatin1Char('/') + widget->objectName();
             if (event->type() == QEvent::Resize)
             {
                 const QResizeEvent* resize = static_cast<QResizeEvent*>(event);
@@ -4444,6 +4444,9 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
     QTemporaryDir directory;
     const QString path = Fixture(directory);
     const QString child = WriteNestedRotateWorld(directory, path, true);
+    // The Editor's own style: in the Windows default style the header loses height when its Cancel button hides, and
+    // the drawable then grows during the drag.
+    InstallEditorStyle();
     QMainWindow window;
     QWidget host;
     QVBoxLayout layout(&host);
@@ -4497,7 +4500,10 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
     const math::Affine3 childBefore = FindRotateFixtureTransform(originalScene, child);
     const math::Affine3 descendantBefore = FindRotateFixtureTransform(originalScene, TRANSFORM_FIXTURE_DESCENDANT);
     const QRectF frame = viewport.GetInteractionFrame();
-    probe.Say(QStringLiteral("test records frame %1, window %2x%3").arg(FrameProbe::Rect(frame)).arg(window.width()).arg(window.height()));
+    probe.Say(QStringLiteral("test records frame %1, window %2x%3")
+                  .arg(FrameProbe::Rect(frame))
+                  .arg(window.width())
+                  .arg(window.height()));
     REQUIRE(frame.isEmpty() == false);
     const auto setView = [&](float32 yawDegrees) {
         RenderScene scene = originalScene;
@@ -4632,16 +4638,19 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
     {
         probe.Say(QStringLiteral("before the message"));
         if (qEnvironmentVariableIsSet("LUDUS_PROBE_NO_MESSAGE") == false)
-        Q_EMIT workspace.StatusMessage(
-            QStringLiteral("A long World status message at the existing workspace width. ").repeated(6),
-            false);
+            Q_EMIT workspace.StatusMessage(
+                QStringLiteral("A long World status message at the existing workspace width. ").repeated(6),
+                false);
         QApplication::processEvents();
         probe.Say(QStringLiteral("after the message, dragging %1").arg(interaction.IsDragging()));
         for (QWidget* visibleChild : viewport.findChildren<QWidget*>(Qt::FindDirectChildrenOnly))
         {
             if (visibleChild->isVisible() == true)
             {
-                probe.Say(QStringLiteral("child %1/%2 %3").arg(QString::fromLatin1(visibleChild->metaObject()->className()), visibleChild->objectName(), FrameProbe::Rect(QRectF(visibleChild->geometry()))));
+                probe.Say(QStringLiteral("child %1/%2 %3")
+                              .arg(QString::fromLatin1(visibleChild->metaObject()->className()),
+                                   visibleChild->objectName(),
+                                   FrameProbe::Rect(QRectF(visibleChild->geometry()))));
             }
         }
         CHECK(viewport.GetInteractionFrame() == frame);
