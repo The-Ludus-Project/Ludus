@@ -50,7 +50,8 @@ struct WorldTagScan final
     QString Problem;
 };
 
-/// Count the entities that carry each of `tags` in the saved Worlds below `projectRoot`.
+/// Count the entities that carry each of `tags` in the saved Worlds below `projectRoot`: every `*.world.json` file, and
+/// other JSON files whose content is a World.
 [[nodiscard]] WorldTagScan ScanWorldTags(const QString& projectRoot, const QStringList& tags);
 
 /// One file of a tag change.
@@ -140,6 +141,8 @@ struct WorldTagReferences final
 };
 
 /// Find scripts, shaders, World Data and other project sources that name `tag`. Shaders match the whole identifier;
-/// other files match it in quotes. World files and the definitions are left out.
-[[nodiscard]] WorldTagReferences FindWorldTagReferences(const QString& projectRoot, const QString& tag);
+/// other files match it in quotes. `*.world.json` files, the definitions and `changedFiles` (project-relative paths
+/// that the tag change itself rewrites) are left out.
+[[nodiscard]] WorldTagReferences
+FindWorldTagReferences(const QString& projectRoot, const QString& tag, const QStringList& changedFiles);
 } // namespace ludus::editor

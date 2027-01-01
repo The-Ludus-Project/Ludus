@@ -27,8 +27,6 @@
 #include <QTimer>
 #include <QWidget>
 
-#include <functional>
-
 QT_BEGIN_NAMESPACE
 class QAction;
 class QMenu;
@@ -181,8 +179,11 @@ public:
     [[nodiscard]] bool ApplyProjectTagChange(const WorldTagChange& change, QString& outError);
     /// Put back the definitions and Worlds from before the last rename or deletion, and reload the open World.
     [[nodiscard]] bool RestorePreviousProjectTags(QString& outError);
-    /// Ask `listPaths` for the absolute paths of files with unsaved text edits before changing tags.
-    void SetUnsavedTextSource(const std::function<QStringList()>& listPaths);
+    /// Lists the absolute paths of files with unsaved text edits in `context`.
+    using ListUnsavedText = QStringList (*)(const QObject& context);
+    /// Call `listPaths` with `context` before changing tags. The World does not own `context`; once it is destroyed,
+    /// no file counts as having unsaved text.
+    void SetUnsavedTextSource(const QObject& context, ListUnsavedText listPaths);
     void ShowWorldQuery();
     [[nodiscard]] bool Open(const QString& path);
     /// Open a saved sequence in the timeline, switching to its authored World if necessary.
@@ -903,7 +904,8 @@ private:
     QPushButton* mRestoreTag;
     QString mFailedOpenPath;
     QStringList mMissingTags;
-    std::function<QStringList()> mListUnsavedText;
+    QPointer<const QObject> mUnsavedTextContextOrNull;
+    ListUnsavedText mListUnsavedTextOrNull = nullptr;
     /// Entity hierarchy column of the splitter; SetChromeVisible hides it.
     QWidget* mHierarchy;
     /// The "+" Add World Preset button beside the entity search; hidden for project schemas.

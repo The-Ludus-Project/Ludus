@@ -176,9 +176,10 @@ bool WorldWorkspace::CreateProjectTag(const QString& id, QString& outError)
     return true;
 }
 
-void WorldWorkspace::SetUnsavedTextSource(const std::function<QStringList()>& listPaths)
+void WorldWorkspace::SetUnsavedTextSource(const QObject& context, ListUnsavedText listPaths)
 {
-    mListUnsavedText = listPaths;
+    mUnsavedTextContextOrNull = &context;
+    mListUnsavedTextOrNull = listPaths;
 }
 
 WorldWorkspace::WorldOpenFailure WorldWorkspace::describeLoadFailure(const WorldDocument& definition,
@@ -301,9 +302,12 @@ bool WorldWorkspace::checkTaggedWorlds(const QStringList& worlds, const QString&
 {
     const QDir root(Root_);
     QStringList unsavedText;
-    for (const QString& path : mListUnsavedText ? mListUnsavedText() : QStringList{})
+    if (mUnsavedTextContextOrNull != nullptr && mListUnsavedTextOrNull != nullptr)
     {
-        unsavedText.append(QFileInfo(path).canonicalFilePath());
+        for (const QString& path : mListUnsavedTextOrNull(*mUnsavedTextContextOrNull))
+        {
+            unsavedText.append(QFileInfo(path).canonicalFilePath());
+        }
     }
     for (const QString& world : QStringList{QString(PROJECT_TAG_FILE)} + worlds)
     {

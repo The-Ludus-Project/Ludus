@@ -287,6 +287,44 @@ TEST_CASE("Deleting a project tag removes it from every saved World and Restore 
     CHECK(project.ReadFiles() == edited);
 }
 
+TEST_CASE("A tag change covers Worlds saved with a plain JSON name and skips other JSON", "[editor][world-tag-changes]")
+{
+    TaggedProject project;
+    const QString plainWorld = QStringLiteral("levels/attic.json");
+    project.WriteWorld(plainWorld, 1);
+    const QString dataFile = QStringLiteral("data/quests.json");
+    const QByteArray data("{\"entities\":[{\"components\":{\"Stage.Marker\":{}}}]}");
+    WriteBytes(project.GetPath(dataFile), data);
+    WriteBytes(project.GetPath(QStringLiteral("data/broken.json")), QByteArrayLiteral("{"));
+
+    WorldWorkspace workspace;
+    SECTION("the plain World is open")
+    {
+        project.Open(workspace, plainWorld);
+    }
+    SECTION("the plain World is closed")
+    {
+        project.Open(workspace);
+    }
+    WorldTagChange change;
+    QString error;
+    REQUIRE(workspace.PlanProjectTagChange(TAG, RENAMED, change, error) == true);
+    CHECK(change.CountWorlds() == 3);
+    REQUIRE(workspace.ApplyProjectTagChange(change, error) == true);
+    CHECK(project.CountTagged(plainWorld, TAG) == 0);
+    CHECK(project.CountTagged(plainWorld, RENAMED) == 1);
+    CHECK(workspace.Document().GetProjectTags() == QStringList{RENAMED, OTHER_TAG});
+    WorldWorkspace reopened;
+    project.Open(reopened, plainWorld);
+
+    // Data that only resembles a World stays as it was and is listed for the author.
+    CHECK(ReadBytes(project.GetPath(dataFile)) == data);
+    WriteBytes(project.GetPath(plainWorld),
+               ReadBytes(project.GetPath(plainWorld)).replace(RENAMED.toUtf8(), "Stage.Marker"));
+    CHECK(FindWorldTagReferences(project.Root, TAG, {plainWorld}).Places ==
+          QStringList{QStringLiteral("data/quests.json:1")});
+}
+
 TEST_CASE("A failed tag write leaves the definition and both Worlds as they were", "[editor][world-tag-changes]")
 {
     TaggedProject project;
@@ -503,7 +541,10 @@ TEST_CASE("A tag change stops before writing and names the World it cannot chang
     }
     SECTION("unsaved text edits in a code tab")
     {
-        workspace.SetUnsavedTextSource([&project]() { return QStringList{project.GetPath(CLOSED_WORLD)}; });
+        workspace.setProperty("unsavedText", project.GetPath(CLOSED_WORLD));
+        workspace.SetUnsavedTextSource(workspace, [](const QObject& context) {
+            return QStringList{context.property("unsavedText").toString()};
+        });
     }
     SECTION("unsaved edits from an earlier session")
     {
@@ -579,7 +620,7 @@ TEST_CASE("Tag references list scripts, shaders and World Data that name the who
                QByteArrayLiteral("{\"tag\":\"Stage.Marker\"}"));
     WriteBytes(project.GetPath(QStringLiteral("scripts/a.luau")), QByteArrayLiteral("x = Stage.Marker\n"));
     WriteBytes(project.GetPath(QStringLiteral("out/generated.json")), QByteArrayLiteral("\"Stage.Marker\""));
-    const WorldTagReferences references = FindWorldTagReferences(project.Root, TAG);
+    const WorldTagReferences references = FindWorldTagReferences(project.Root, TAG, {});
     CHECK(references.IsComplete == true);
     CHECK(references.Places == QStringList{QStringLiteral("graphs/room/ludus.world-data.json:1"),
                                            QStringLiteral("graphs/room/pass.lusl:2")});

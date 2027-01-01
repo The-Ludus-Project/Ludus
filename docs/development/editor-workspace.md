@@ -2774,8 +2774,8 @@ before writing and names the World when that World:
 - was changed outside the Editor after you opened it
 - cannot be read, or is being saved by another Editor
 
-The change covers every `*.world.json` file in the project except those in
-hidden, `out`, `build` and `node_modules` folders. Scripts, shaders, World Data
+The change covers every World in the project, including one saved with a plain
+`.json` name, except those in hidden, `out`, `build` and `node_modules` folders. Scripts, shaders, World Data
 extractions and C++ sources that name the tag stay as they are. Both dialogs
 list them by file and line so you can update them. The search matches the whole
 ID, in quotes outside shaders. It cannot find an ID that a script assembles from

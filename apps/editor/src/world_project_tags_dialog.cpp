@@ -72,10 +72,16 @@ constexpr qsizetype MAX_LISTED_LINES = 8;
     return ListLines(lines);
 }
 
-/// Sources that name `tag`, for the author to update; empty when there are none.
-[[nodiscard]] QString DescribeReferences(const QString& root, const QString& tag)
+/// Sources that name the changed tag, for the author to update; empty when there are none.
+[[nodiscard]] QString DescribeReferences(const QString& root, const WorldTagChange& change)
 {
-    const WorldTagReferences references = FindWorldTagReferences(root, tag);
+    const QString& tag = change.Tag;
+    QStringList changedFiles;
+    for (const WorldTagFile& file : change.Files)
+    {
+        changedFiles.append(file.Path);
+    }
+    const WorldTagReferences references = FindWorldTagReferences(root, tag, changedFiles);
     QString text;
     if (references.Places.isEmpty() == false)
     {
@@ -295,7 +301,7 @@ private:
                 ? QStringLiteral("No saved World uses this tag. Only authoring/world.tags.json changes.")
                 : QStringLiteral("Updates the tag on %1 in:\n%2")
                       .arg(CountEntities(preview.CountEntities()), ListWorlds(preview));
-        layout->addWidget(MakeMessage(JoinParagraphs({effect, DescribeReferences(mRoot, tag)}),
+        layout->addWidget(MakeMessage(JoinParagraphs({effect, DescribeReferences(mRoot, preview)}),
                                       QStringLiteral("projectTagRenameEffect"),
                                       dialog));
         QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, dialog);
@@ -344,11 +350,12 @@ private:
         const QString effect =
             entityCount == 0 ? QStringLiteral("No saved World uses it.")
                              : QStringLiteral("It is removed from these saved Worlds:\n%1").arg(ListWorlds(change));
-        QMessageBox& confirmation = makeConfirmation(
-            QStringLiteral("Delete Tag"),
-            QStringLiteral("Delete the tag “%1” from this project?").arg(tag),
-            JoinParagraphs(
-                {effect, DescribeReferences(mRoot, tag), QStringLiteral("Restore Previous Tags can reverse this.")}));
+        QMessageBox& confirmation =
+            makeConfirmation(QStringLiteral("Delete Tag"),
+                             QStringLiteral("Delete the tag “%1” from this project?").arg(tag),
+                             JoinParagraphs({effect,
+                                             DescribeReferences(mRoot, change),
+                                             QStringLiteral("Restore Previous Tags can reverse this.")}));
         QPushButton* accept = confirmation.addButton(
             entityCount == 0 ? QStringLiteral("Delete")
                              : QStringLiteral("Delete and remove from %1").arg(CountEntities(entityCount)),
@@ -416,7 +423,7 @@ private:
         const QString result = change.Replacement.isEmpty() == true
                                    ? QStringLiteral("Deleted “%1”.").arg(change.Tag)
                                    : QStringLiteral("Renamed “%1” to “%2”.").arg(change.Tag, change.Replacement);
-        mMessage->setText(JoinParagraphs({result, DescribeReferences(mRoot, change.Tag)}));
+        mMessage->setText(JoinParagraphs({result, DescribeReferences(mRoot, change)}));
     }
 
     WorldWorkspace& mWorkspace;

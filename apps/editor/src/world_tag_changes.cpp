@@ -23,6 +23,8 @@ namespace
 using namespace foundation;
 
 constexpr QLatin1StringView WORLD_EXTENSION{".world.json"};
+/// World > Open and New also accept plain JSON names, which other project data shares.
+constexpr QLatin1StringView JSON_EXTENSION{".json"};
 constexpr QLatin1StringView LOCK_EXTENSION{".ludus-editor-lock"};
 /// Recovery files live with the project's removed files, which project templates keep out of version control.
 constexpr QLatin1StringView RECORD_FOLDER{".ludus-trash"};
@@ -279,6 +281,17 @@ enum class FileRevision : uint8
     };
 }
 
+/// Whether JSON without the World extension is a World: it names a schema and lists entities.
+[[nodiscard]] bool IsWorldContent(const QByteArray& bytes)
+{
+    if (bytes.contains(QByteArrayLiteral("\"entities\"")) == false)
+    {
+        return false;
+    }
+    const QJsonObject document = QJsonDocument::fromJson(bytes).object();
+    return document.value(QStringLiteral("schema")).isString() == true && document.value(ENTITIES).isArray() == true;
+}
+
 [[nodiscard]] bool IsIdentifierCharacter(char value)
 {
     return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') || (value >= '0' && value <= '9') ||
@@ -334,7 +347,7 @@ WorldTagScan ScanWorldTags(const QString& projectRoot, const QStringList& tags)
 {
     WorldTagScan scan;
     const QDir root(projectRoot);
-    const ProjectFileList worlds = ListProjectFiles(projectRoot, {QString(WORLD_EXTENSION)}, MAX_SCAN_ENTRIES);
+    const ProjectFileList worlds = ListProjectFiles(projectRoot, {QString(JSON_EXTENSION)}, MAX_SCAN_ENTRIES);
     if (worlds.IsComplete == false)
     {
         scan.Problem =
@@ -350,6 +363,19 @@ WorldTagScan ScanWorldTags(const QString& projectRoot, const QStringList& tags)
     for (const QString& relative : worlds.Paths)
     {
         const QFileInfo entry(root.filePath(relative));
+        const bool isNamedWorld = relative.endsWith(WORLD_EXTENSION, Qt::CaseInsensitive);
+        QByteArray bytes;
+        QString ignored;
+        if (isNamedWorld == false)
+        {
+            // Other JSON data is not a World, and a file past the World limit could not have opened as one.
+            const bool isRead =
+                ProjectFiles::Read(projectRoot, entry.filePath(), WorldDocument::MAX_BYTES, bytes, ignored);
+            if (isRead == true ? IsWorldContent(bytes) == false : entry.size() > WorldDocument::MAX_BYTES)
+            {
+                continue;
+            }
+        }
         if (entry.size() > MAX_SCAN_BYTES - readBytes)
         {
             scan.Problem =
@@ -359,13 +385,11 @@ WorldTagScan ScanWorldTags(const QString& projectRoot, const QStringList& tags)
                     .arg(relative);
             break;
         }
-        QByteArray bytes;
-        QString ignored;
-        QJsonParseError parseError;
         QJsonDocument document;
-        if (ProjectFiles::Read(projectRoot, entry.filePath(), WorldDocument::MAX_BYTES, bytes, ignored) == true)
+        if (bytes.isEmpty() == false ||
+            ProjectFiles::Read(projectRoot, entry.filePath(), WorldDocument::MAX_BYTES, bytes, ignored) == true)
         {
-            document = QJsonDocument::fromJson(bytes, &parseError);
+            document = QJsonDocument::fromJson(bytes);
         }
         readBytes += bytes.size();
         if (document.object().value(ENTITIES).isArray() == false)
@@ -608,7 +632,8 @@ QStringList FindMissingProjectTags(const QJsonObject& world, const WorldDocument
     return missing;
 }
 
-WorldTagReferences FindWorldTagReferences(const QString& projectRoot, const QString& tag)
+WorldTagReferences
+FindWorldTagReferences(const QString& projectRoot, const QString& tag, const QStringList& changedFiles)
 {
     const QStringList shaderSuffixes{QStringLiteral(".lusl"),
                                      QStringLiteral(".luslh"),
@@ -628,7 +653,8 @@ WorldTagReferences FindWorldTagReferences(const QString& projectRoot, const QStr
     int64 readBytes = 0;
     for (const QString& relative : sources.Paths)
     {
-        if (relative == PROJECT_TAG_FILE || relative.endsWith(WORLD_EXTENSION, Qt::CaseInsensitive) == true)
+        if (relative == PROJECT_TAG_FILE || changedFiles.contains(relative) == true ||
+            relative.endsWith(WORLD_EXTENSION, Qt::CaseInsensitive) == true)
         {
             continue;
         }
