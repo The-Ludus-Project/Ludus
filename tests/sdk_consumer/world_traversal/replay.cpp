@@ -32,7 +32,7 @@ constexpr usize SAMPLES = 100;
 constexpr usize MISS_LIMIT = 32;
 constexpr usize FRAME_CAPACITY = SAMPLES * MISS_LIMIT;
 
-enum class Stop
+enum class Stop : uint8
 {
     West,
     Seam,
@@ -46,10 +46,10 @@ struct Replay final
 {
     Products Assets{};
     WorldTraversal Stream{};
-    TraversalReader Simulation{};
-    TraversalReader Renderer{};
-    TraversalReader Job{};
-    TraversalReader Gpu{};
+    TraversalReader Simulation;
+    TraversalReader Renderer;
+    TraversalReader Job;
+    TraversalReader Gpu;
     EntityId Pickup{};
     EntityId Bridge{};
     EntityId Hero{};

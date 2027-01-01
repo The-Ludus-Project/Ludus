@@ -91,9 +91,16 @@ bool CookCells(Products& outProducts) noexcept
                                         diagnostic) == cells::WorldCellStatus::Ok;
 }
 
-bool CookTile(int32 column, uint64 revision, int32 height, Array<uint8>& outBytes) noexcept
+struct TileDescription final
 {
-    const int32 cell = column * static_cast<int32>(EDGE);
+    int32 Column = 0;
+    uint64 Revision = REVISION;
+    int32 Height = 0;
+};
+
+bool CookTile(TileDescription tile, Array<uint8>& outBytes) noexcept
+{
+    const int32 cell = tile.Column * static_cast<int32>(EDGE);
     const int64 x = int64{cell} * UNIT;
     const pages::FoliageLayer layer{1, 1, UNIT};
     const pages::FoliageSpecies species{1, 1, 1};
@@ -102,13 +109,19 @@ bool CookTile(int32 column, uint64 revision, int32 height, Array<uint8>& outByte
         .Layer = 1,
         .CellX = cell,
         .CellZ = 1,
-        .Height = height,
+        .Height = tile.Height,
         .Scale = format::SCALE_UNITS_PER_ONE,
     };
-    const pages::FoliagePage page{column, 0, 0, 1, {x, UNIT, x, UNIT, height, height}};
+    const pages::FoliagePage page{tile.Column, 0, 0, 1, {x, UNIT, x, UNIT, tile.Height, tile.Height}};
     const pages::FoliagePageSetDescription description
     {
-        .Header = { .GeneratorVersion = 1, .PageSize = UNIT * EDGE, .DomainId = DOMAIN, .TerrainRevision = revision },
+        .Header =
+        {
+            .GeneratorVersion = 1,
+            .PageSize = UNIT * EDGE,
+            .DomainId = DOMAIN,
+            .TerrainRevision = tile.Revision,
+        },
         .Layers = {&layer, 1},
         .Species = {&species, 1},
         .Pages = {&page, 1},
@@ -168,7 +181,7 @@ bool Products::TryCook() noexcept
     }
     for (usize index = 0; index < PAGE_COUNT; ++index)
     {
-        if (CookTile(static_cast<int32>(index) - 1, REVISION, 0, Plants[index]) == false)
+        if (CookTile({ .Column = static_cast<int32>(index) - 1 }, Plants[index]) == false)
         {
             return false;
         }
@@ -183,8 +196,8 @@ bool Products::TryCook() noexcept
     content::Resource bridge;
     bridge.Type = Binding.Type;
     const resources::Adapter adapter = MakeAdapter(*this);
-    return CookCells(*this) == true && CookTile(-1, REVISION - 1, 0, Stale) == true &&
-           CookTile(-1, REVISION, HEIGHT, Floating) == true && bridge.Id.Set("level/bridge") == true &&
+    return CookCells(*this) == true && CookTile({ .Column = -1, .Revision = REVISION - 1 }, Stale) == true &&
+           CookTile({ .Column = -1, .Height = HEIGHT }, Floating) == true && bridge.Id.Set("level/bridge") == true &&
            bridge.Path.Set("bridge.bin") == true && catalog.Put(bridge) == content::Status::Ok &&
            Manager.Initialize(catalog, &adapter, 1) == ResourceStatus::Ok &&
            Manager.OpenScope(bridge.Id, Source.Scope) == ResourceStatus::Ok;
