@@ -3324,7 +3324,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # https://cmake.org/cmake/help/v3.29/manual/cmake-generator-expressions.7.html#genex:COMPILE_ONLY
     target_link_libraries(ludus_render_graph_configuration_tests PRIVATE
         ludus_editor_render_graph_model ludus_editor_render_graph_canvas ludus_editor_render_graph_authoring
-        ludus_editor_world_data
+        ludus_editor_world_data ludus_editor_project_explorer
         ludus_editor_presentation ludus_editor_render_graph_resources ludus_editor_shader_api_resources
         ludus_editor_icon_resources Ludus::RenderGraphFormat ludus_editor_core ludus_editor_code
         Qt6::Widgets Qt6::Test Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationProfiling

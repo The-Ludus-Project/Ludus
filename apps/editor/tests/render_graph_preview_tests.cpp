@@ -4238,6 +4238,132 @@ QString CopyShaderHelperFixture(const QTemporaryDir& project)
 }
 } // namespace
 
+TEST_CASE("Compare two saved graph folders against one RT1 image and reopen each measurement",
+          "[editor][render-graph][reference-capture][saved-graph-comparison]")
+{
+    rhi::Shutdown();
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    RenderScene scene;
+    tests::MakeLitScene(project.filePath(QStringLiteral("comparison-scene")), scene);
+    RenderPreview preview;
+    constexpr int32 SIDE = 128;
+    preview.Resize(SIDE, SIDE);
+    REQUIRE(preview.SetScene(scene) == true);
+    REQUIRE(preview.Start() == true);
+    if (preview.AdmitOffscreenDevice() == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No offscreen viewport GPU adapter");
+    }
+
+    const ToolingPaths tooling{QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)};
+    RendererWorkspace workspace(tooling);
+    workspace.SetProject(project.path(), 1);
+    workspace.SetLivePreview(false);
+    RenderGraphBuildSettings tools;
+    tools.ShouldOverrideTools = true;
+    tools.Tools.Helper = CopyShaderHelperFixture(project);
+    tools.Tools.Compiler = QStringLiteral(LUDUS_EDITOR_TEST_SLANG);
+    tools.Tools.Validator = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_VALIDATOR);
+    tools.Tools.SpirvCross = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_CROSS);
+    workspace.SetBuildSettings(tools);
+    RenderGraphPreview* graphOrNull = workspace.GetPreviewOrNull();
+    REQUIRE(graphOrNull != nullptr);
+    REQUIRE(graphOrNull->Load(GetDefaultRenderGraphRuntime()) == RenderGraphPreviewLoad::Waiting);
+
+    // Both packages have the same root, configuration and export names. Only their emitted colours differ.
+    const QString shader = QStringLiteral("main_shaders/color.lusl");
+    const QStringList folders{QStringLiteral("graphs/Green"), QStringLiteral("graphs/Blue")};
+    const RenderGraphDocument& document = workspace.GetDocument();
+    for (const QString& folder : folders)
+    {
+        const QString path = project.filePath(folder);
+        REQUIRE(QDir().mkpath(path) == true);
+        REQUIRE(document.WriteSnapshot(path, RenderGraphSource::Saved) == RenderGraphDocumentStatus::Ok);
+        QByteArray source = document.GetSaved(shader);
+        REQUIRE(source.contains("return SampleMaterial(value);") == true);
+        source.replace("return SampleMaterial(value);",
+                       "SurfaceSample sample = SampleMaterial(value);\n"
+                       "    sample.BaseColor = float32x4(0, 0, 0, 1);\n"
+                       "    sample.Emission = float32x3(0, 1, 0);\n    return sample;");
+        if (folder == folders.last())
+        {
+            source.replace("float32x3(0, 1, 0)", "float32x3(0, 0, 1)");
+        }
+        WriteBytes(project, folder + QLatin1Char('/') + shader, source);
+    }
+    QWidget parent;
+    GraphComparisonPanel panel(parent);
+    panel.Expand(workspace, nullptr);
+    QPushButton* addOrNull = panel.findChild<QPushButton*>(QStringLiteral("graphComparisonAddOutput"));
+    REQUIRE(addOrNull != nullptr);
+    addOrNull->click();
+    const QList<QComboBox*> outputs = panel.findChildren<QComboBox*>(QStringLiteral("graphComparisonTarget"));
+    REQUIRE(outputs.size() == folders.size());
+    for (qsizetype index = 0; index < folders.size(); ++index)
+    {
+        const QString label = folders.at(index) + QStringLiteral("/main.lurender.json#Default · Final output");
+        const int32 choice = outputs.at(index)->findText(label);
+        REQUIRE(choice > 0);
+        outputs.at(index)->setCurrentIndex(choice);
+    }
+
+    ViewportReferenceSettings settings;
+    settings.LongSide = SIDE;
+    settings.Samples = 1;
+    QString error;
+    REQUIRE(panel.Start(preview, workspace, settings, error) == true);
+    constexpr int32 BUILD_TIMEOUT_MILLISECONDS = 180000;
+    constexpr int32 CAPTURE_TIMEOUT_MILLISECONDS = LUDUS_EDITOR_REFERENCE_TEST_COLD_TIMEOUT_SECONDS * 1000;
+    REQUIRE(QTest::qWaitFor([&]() { return panel.IsRunning() == false; },
+                            BUILD_TIMEOUT_MILLISECONDS + CAPTURE_TIMEOUT_MILLISECONDS) == true);
+    QString saved;
+    REQUIRE(panel.Save(project.path(), saved, error) == true);
+    const QDir directory(saved);
+    QFile report(directory.filePath(QStringLiteral("comparison.json")));
+    REQUIRE(report.open(QIODevice::ReadOnly) == true);
+    const QJsonObject manifest = QJsonDocument::fromJson(report.readAll()).object();
+    const QJsonArray rows = manifest.value(QStringLiteral("results")).toArray();
+    INFO(QJsonDocument(manifest).toJson().toStdString());
+    REQUIRE(rows.size() == folders.size());
+    REQUIRE(manifest.value(QStringLiteral("baseline")).toObject().value(QStringLiteral("kind")).toString() ==
+            QStringLiteral("rt1"));
+    QWidget* reopenedOrNull = CreateSavedGraphComparisonView(report.fileName(), &parent, error);
+    REQUIRE(reopenedOrNull != nullptr);
+    const QList<QGroupBox*> cards =
+        reopenedOrNull->findChildren<QGroupBox*>(QStringLiteral("savedComparisonCandidate"));
+    REQUIRE(cards.size() == folders.size());
+    QVector<float64> luminanceBiases;
+    for (qsizetype index = 0; index < folders.size(); ++index)
+    {
+        const QJsonObject row = rows.at(index).toObject();
+        REQUIRE(row.value(QStringLiteral("state")).toString() == QStringLiteral("complete"));
+        CHECK(row.value(QStringLiteral("mode")).toString() == QStringLiteral("display_frame"));
+        CHECK(row.value(QStringLiteral("graphFolder")).toString() == folders.at(index));
+        const QImage image(directory.filePath(row.value(QStringLiteral("image")).toString()));
+        REQUIRE(image.size() == QSize(SIDE, SIDE));
+        CHECK(CountEmissionSamples(image, index == 1) > CountEmissionSamples(image, index == 0));
+        const QJsonObject metrics = row.value(QStringLiteral("metrics")).toObject();
+        const QJsonValue rmse = metrics.value(QStringLiteral("rootMeanSquareError"));
+        const QJsonValue bias = metrics.value(QStringLiteral("meanSignedLuminanceError"));
+        REQUIRE(rmse.isDouble() == true);
+        REQUIRE(bias.isDouble() == true);
+        luminanceBiases.append(bias.toDouble());
+        QStringList text;
+        for (const QLabel* label : cards.at(index)->findChildren<QLabel*>())
+        {
+            text.append(label->text());
+        }
+        CHECK(text.join(QLatin1Char(' ')).contains(folders.at(index)) == true);
+        CHECK(text.contains(QStringLiteral("RMSE  %1").arg(QString::number(rmse.toDouble(), 'g', 6))) == true);
+        CHECK(text.contains(QStringLiteral("Luminance bias  %1").arg(QString::number(bias.toDouble(), 'g', 6))) ==
+              true);
+    }
+    // Green and blue can have identical RGB error. Green contributes more luminance against the same reference.
+    CHECK(luminanceBiases.front() > luminanceBiases.back());
+    CHECK(graphOrNull->GetRequestedPackagePath() == GetDefaultRenderGraphRuntime());
+}
+
 TEST_CASE("A standalone project scene resolves its own allowed roots and loses revoked choices",
           "[editor][render-graph][world-graph][world-graph-bindings]")
 {

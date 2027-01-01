@@ -564,6 +564,10 @@ bool RenderingExperimentRun::startPlannedRun(RenderPreview& inoutPreview,
         if (active.RootFile.isEmpty() == false)
         {
             viewportTarget.Library = active.RootFile;
+            if (active.ModelDirectory.isEmpty() == false)
+            {
+                viewportTarget.ProjectFolder = QDir(active.ModelDirectory).dirName();
+            }
         }
         if (active.Configuration.isEmpty() == false)
         {
@@ -578,6 +582,14 @@ bool RenderingExperimentRun::startPlannedRun(RenderPreview& inoutPreview,
         {
             row.Output.Target = viewportTarget;
         }
+        else if (row.Output.Target.IsRootConfiguration == false)
+        {
+            row.Output.Target.ProjectFolder = viewportTarget.ProjectFolder;
+        }
+        row.SourceIdentity = row.Output.HasSavedTarget == true && row.Output.Target.IsRootConfiguration == true &&
+                                     row.Output.Target.ProjectFolder.isEmpty() == false
+                                 ? inoutWorkspace.GetSavedCaptureIdentity(row.Output.Target)
+                                 : identity;
     }
 
     const QByteArray rootGraphSaved =
@@ -804,14 +816,14 @@ void RenderingExperimentRun::prepareRow()
                       QStringLiteral("Build the project render graph before capturing saved configurations."));
             return;
         }
-        const bool isRequested = libraryOrNull->GetGenerationIdentity() == mGenerationIdentity &&
+        const bool isRequested = libraryOrNull->GetGenerationIdentity() == row.SourceIdentity &&
                                  libraryOrNull->GetTarget() == row.Output.Target;
-        if (mHasRequestedRow == false && libraryOrNull->IsReadyFor(mGenerationIdentity, row.Output.Target) == false)
+        if (mHasRequestedRow == false && libraryOrNull->IsReadyFor(row.SourceIdentity, row.Output.Target) == false)
         {
             if (mWorkspace->IsJobActive() == false)
             {
                 mHasRequestedRow = true;
-                libraryOrNull->Request(mGenerationIdentity, row.Output.Target);
+                libraryOrNull->Request(row.SourceIdentity, row.Output.Target);
             }
             return;
         }
@@ -823,7 +835,7 @@ void RenderingExperimentRun::prepareRow()
                           : QStringLiteral("The capture build request was replaced. Retry after graph jobs finish."));
             return;
         }
-        if (libraryOrNull->IsReadyFor(mGenerationIdentity, row.Output.Target) == false)
+        if (libraryOrNull->IsReadyFor(row.SourceIdentity, row.Output.Target) == false)
         {
             return;
         }
@@ -832,10 +844,12 @@ void RenderingExperimentRun::prepareRow()
         source.OutputTarget = row.Output.Target.IsRootConfiguration == true
                                   ? row.Output.Target.Output
                                   : QString::fromLatin1(LIBRARY_CAPTURE_EXPORT);
-        if (source.OutputTarget.isEmpty() == false && ViewportGraphCapture::FindExportResource(source.PackagePath,
-                                                                                               source.OutputTarget,
-                                                                                               source.OutputResource,
-                                                                                               error) == false)
+        if (source.OutputTarget.isEmpty() == false &&
+            ViewportGraphCapture::FindExportResource(source.PackagePath,
+                                                     source.OutputTarget,
+                                                     source.OutputResource,
+                                                     error,
+                                                     &source.OutputTarget) == false)
         {
             finishRow(QStringLiteral("failed"), error);
             return;

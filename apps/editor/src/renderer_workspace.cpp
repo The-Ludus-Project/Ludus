@@ -24,6 +24,7 @@
 #include "internal/item_selection.h"
 #include "internal/new_render_graph_dialog.h"
 #include "internal/path_text.h"
+#include "internal/project_files.h"
 #include "internal/property_panel_fit.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_canvas_feedback.h"
@@ -2751,9 +2752,11 @@ bool RendererWorkspace::startJob(const QString& action,
                                  const QStringList& arguments,
                                  bool shouldCaptureSnapshot,
                                  bool shouldPreview,
-                                 RenderGraphSource source)
+                                 RenderGraphSource source,
+                                 const RenderGraphDocument* snapshotOrNull)
 {
-    if (mDocument.IsLoaded() == false || mProjectRoot.isEmpty() == true || IsJobActive() == true)
+    if ((snapshotOrNull == nullptr && mDocument.IsLoaded() == false) || mProjectRoot.isEmpty() == true ||
+        IsJobActive() == true)
     {
         return false;
     }
@@ -2778,7 +2781,8 @@ bool RendererWorkspace::startJob(const QString& action,
                 .filePath(QStringLiteral("out/render-graph/drafts/%1-%2").arg(mEpoch).arg(request.Request));
         QDir(request.SnapshotDirectory).removeRecursively();
         if (QDir().mkpath(request.SnapshotDirectory) == false ||
-            mDocument.WriteSnapshot(request.SnapshotDirectory, source) != RenderGraphDocumentStatus::Ok)
+            (snapshotOrNull == nullptr ? mDocument : *snapshotOrNull)
+                    .WriteSnapshot(request.SnapshotDirectory, source) != RenderGraphDocumentStatus::Ok)
         {
             QDir(request.SnapshotDirectory).removeRecursively();
             mStatus->setText(QStringLiteral("The source snapshot could not be written under out/render-graph."));
@@ -3708,23 +3712,145 @@ QVector<RenderGraphCaptureTarget> RendererWorkspace::GetCaptureTargets() const
 #endif
 }
 
+namespace
+{
+void AppendRootTargets(QVector<RenderGraphCaptureTarget>& inoutTargets,
+                       const QString& folder,
+                       const QString& root,
+                       const QByteArray& bytes)
+{
+    const QJsonObject graph = QJsonDocument::fromJson(bytes).object();
+    const QString graphId = graph.value(QStringLiteral("id")).toString();
+    for (const QJsonValueConstRef value : graph.value(QStringLiteral("configurations")).toArray())
+    {
+        const QJsonObject configuration = value.toObject();
+        const QString name = configuration.value(QStringLiteral("id")).toString();
+        inoutTargets.append({root, name, {}, true, folder});
+        for (const QJsonValueConstRef nodeValue : configuration.value(QStringLiteral("nodes")).toArray())
+        {
+            const QJsonObject node = nodeValue.toObject();
+            if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Export") &&
+                node.value(QStringLiteral("type")).toString() == QStringLiteral("ColorTexture"))
+            {
+                inoutTargets.append({root,
+                                     name,
+                                     graphId + QLatin1Char('/') + node.value(QStringLiteral("id")).toString(),
+                                     true,
+                                     folder});
+            }
+        }
+    }
+}
+
+QByteArray
+LoadSavedCapture(const QString& project, const RenderGraphCaptureTarget& target, RenderGraphDocument& outDocument)
+{
+    const QString folder = QDir(project).filePath(target.ProjectFolder);
+    if (project.isEmpty() == true || target.IsRootConfiguration == false ||
+        target.Library != DEFAULT_RENDER_GRAPH_ROOT || QDir::isRelativePath(target.ProjectFolder) == false ||
+        QDir::cleanPath(target.ProjectFolder) != target.ProjectFolder ||
+        ProjectFiles::IsProjectFile(project, QDir(folder).filePath(target.Library)) == false ||
+        outDocument.Load(folder, target.Library) != RenderGraphDocumentStatus::Ok)
+    {
+        return {};
+    }
+    return ComputeRenderGraphBuildIdentity(outDocument, target.Configuration, RenderGraphSource::Saved);
+}
+} // namespace
+
+QByteArray RendererWorkspace::GetSavedCaptureIdentity(const RenderGraphCaptureTarget& target) const
+{
+    RenderGraphDocument document;
+    return LoadSavedCapture(mProjectRoot, target, document);
+}
+
+QVector<RenderGraphCaptureTarget> RendererWorkspace::GetComparisonTargets() const
+{
+    QVector<RenderGraphCaptureTarget> targets;
+    const QString root = mDocument.GetRootGraph();
+    QStringList folders;
+    if (mProjectRoot.isEmpty() == false)
+    {
+        const QDir graphs(QDir(mProjectRoot).filePath(QStringLiteral("graphs")));
+        for (const QString& name : graphs.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name))
+        {
+            folders.append(QStringLiteral("graphs/") + name);
+        }
+    }
+    if (mGraphBindingsOrNull != nullptr && mGraphBindingsOrNull->GetProjectRoot() == mProjectRoot)
+    {
+        for (const GraphBindingRoot& binding : mGraphBindingsOrNull->GetSaved().Graphs)
+        {
+            const QString folder = QFileInfo(binding.Path).path();
+            if (folders.contains(folder) == false)
+            {
+                folders.append(folder);
+            }
+        }
+    }
+    const QString current = QDir(mProjectRoot).relativeFilePath(mDocument.GetPackageRoot());
+    if (GetProjectRootGraphPath().isEmpty() == false && folders.contains(current) == false)
+    {
+        folders.prepend(current);
+    }
+    if (mDocument.IsLoaded() == true && (root != DEFAULT_RENDER_GRAPH_ROOT || folders.contains(current) == false))
+    {
+        AppendRootTargets(targets, {}, root, mDocument.GetSaved(root));
+    }
+    for (const QString& folder : folders)
+    {
+        const QString path = QDir(mProjectRoot).filePath(folder + QLatin1Char('/') + DEFAULT_RENDER_GRAPH_ROOT);
+        QByteArray bytes;
+        QString error;
+        if (ProjectFiles::Read(mProjectRoot, path, RenderGraphDocument::MAX_FILE_BYTES, bytes, error) == true)
+        {
+            AppendRootTargets(targets, folder, DEFAULT_RENDER_GRAPH_ROOT, bytes);
+        }
+    }
+    targets.append(GetCaptureTargets());
+    return targets;
+}
+
 void RendererWorkspace::startLibraryCaptureBuild(const QByteArray& generationIdentity,
                                                  const RenderGraphCaptureTarget& target)
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     const QString hexIdentity = QString::fromLatin1(generationIdentity.toHex());
-    const QString build = captureBuildDirectory();
-    const QString generation =
-        build.isEmpty() == true ? QString{} : QDir(build).filePath(QStringLiteral("generations/") + hexIdentity);
-    // A library capture is compiled from the drawing generation's own saved sources, never newer edits.
-    if (generationIdentity.isEmpty() == true || generation.isEmpty() == true || QFileInfo(generation).isDir() == false)
+    const bool isSaved = target.IsRootConfiguration == true && target.ProjectFolder.isEmpty() == false;
+    RenderGraphDocument saved;
+    const QString build = isSaved == true
+                              ? QDir(mProjectRoot).filePath(QStringLiteral("out/render-graph/comparison/build"))
+                              : captureBuildDirectory();
+    QString generation;
+    if (isSaved == true)
     {
-        mLibraryCaptureOrNull->RejectBuild(generationIdentity,
-                                           target,
-                                           QStringLiteral("The viewport's graph has no build in this project, as for "
-                                                          "the prebuilt engine default. Choose Build & Preview in the "
-                                                          "Render Graph document, then capture again."));
-        return;
+        if (generationIdentity.isEmpty() == true || LoadSavedCapture(mProjectRoot, target, saved) != generationIdentity)
+        {
+            mLibraryCaptureOrNull->RejectBuild(
+                generationIdentity,
+                target,
+                QStringLiteral("The saved graph changed or could not be read. Check %1 and restart the comparison.")
+                    .arg(target.GetLabel()));
+            return;
+        }
+        generation = QStringLiteral("{snapshot}/main.lushader.json");
+    }
+    else
+    {
+        generation =
+            build.isEmpty() == true ? QString{} : QDir(build).filePath(QStringLiteral("generations/") + hexIdentity);
+        // A library capture is compiled from the drawing generation's own saved sources, never newer edits.
+        if (generationIdentity.isEmpty() == true || generation.isEmpty() == true ||
+            QFileInfo(generation).isDir() == false)
+        {
+            mLibraryCaptureOrNull->RejectBuild(
+                generationIdentity,
+                target,
+                QStringLiteral("The viewport's graph has no build in this project, as for "
+                               "the prebuilt engine default. Choose Build & Preview in the "
+                               "Render Graph document, then capture again."));
+            return;
+        }
     }
     // A library capture is deterministic per generation and target, so one compiled before is reused.
     const QString captures = QDir::cleanPath(QDir(build).filePath(QStringLiteral("../library-captures")));
@@ -3773,12 +3899,21 @@ void RendererWorkspace::startLibraryCaptureBuild(const QByteArray& generationIde
     {
         arguments.append(QStringLiteral("--root-configuration"));
     }
+    if (isSaved == true)
+    {
+        arguments.append(QStringLiteral("--from-manifest"));
+    }
     appendBuildToolArguments(arguments);
     appendWorkerSocketArgument(arguments);
     mLibraryCaptureIdentity = generationIdentity;
     mLibraryCaptureTarget = target;
     mLibraryCapturePackage = destination;
-    if (startJob(QStringLiteral("capture-library"), arguments, false) == false)
+    if (startJob(QStringLiteral("capture-library"),
+                 arguments,
+                 isSaved,
+                 false,
+                 RenderGraphSource::Saved,
+                 isSaved == true ? &saved : nullptr) == false)
     {
         mLibraryCaptureOrNull->RejectBuild(generationIdentity, target, mStatus->text());
     }
@@ -3941,8 +4076,19 @@ void RendererWorkspace::AcceptResult(const RenderGraphJobResult& result)
     // A late reply must not unblock a newer job or replace its diagnostics, even when a
     // shader compiler supplied no source sites. Saved builds still compare against saved inputs.
     mLiveBuild.SetBusy(mJob.IsActive());
-    const bool isCurrentRequest = result.Request.ProjectEpoch == mEpoch && result.Request.Request == mActiveRequest &&
-                                  mDocument.IsLoaded() == true;
+    const bool isCurrentJob = result.Request.ProjectEpoch == mEpoch && result.Request.Request == mActiveRequest;
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    // An independent package's diagnostics must not replace those of the open document.
+    if (isCurrentJob == true && result.Request.Action == QStringLiteral("capture-library") &&
+        result.Request.SnapshotDirectory.isEmpty() == false && mLibraryCaptureOrNull != nullptr)
+    {
+        finishLibraryCaptureBuild(result);
+        renderStatus();
+        Q_EMIT JobFinished();
+        return;
+    }
+#endif
+    const bool isCurrentRequest = isCurrentJob == true && mDocument.IsLoaded() == true;
     const bool shouldCheckRevision = result.Request.Action == QStringLiteral("dump") || result.HasSourceSites() == true;
     const bool isSupersededRevision =
         isCurrentRequest == true &&

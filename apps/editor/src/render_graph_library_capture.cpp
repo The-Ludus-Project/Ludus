@@ -8,12 +8,13 @@ namespace ludus::editor
 {
 QString RenderGraphCaptureTarget::GetLabel() const
 {
+    const QString path = ProjectFolder.isEmpty() == true ? Library : ProjectFolder + QLatin1Char('/') + Library;
     if (IsRootConfiguration == false)
     {
-        return QStringLiteral("%1#%2.%3").arg(Library, Configuration, Output);
+        return QStringLiteral("%1#%2.%3").arg(path, Configuration, Output);
     }
     return QStringLiteral("%1#%2 · %3")
-        .arg(Library, Configuration, Output.isEmpty() == true ? QStringLiteral("Final output") : Output);
+        .arg(path, Configuration, Output.isEmpty() == true ? QStringLiteral("Final output") : Output);
 }
 
 QVector<RenderGraphCaptureTarget> ListCaptureTargets(const RenderGraphSourceBytes& files, const QString& rootGraph)
