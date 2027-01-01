@@ -4459,8 +4459,9 @@ the same source material can choose their own mode.
 
 Display-only keeps the material's authored linear RGB, emission map and sidedness
 in direct Raster views and native Raster packages. The lens stays bright when
-its analytic spotlight is off. Use the spotlight for the beam and its effect
-on nearby surfaces. The Lights panel shows the analytic lights and omits the
+its analytic spotlight is off, unless the light's
+[**Glow follows light**](#make-a-lamps-glow-follow-its-light) option is on. Use
+the spotlight for the beam and its effect on nearby surfaces. The Lights panel shows the analytic lights and omits the
 display-only material. Its glow produces no mesh lights or light-selection
 records, contributes zero baked and indirect radiance, and is absent from
 reference views and specular camera paths. The surface still reflects other
@@ -4498,6 +4499,37 @@ an emission map, both use the average of the image parts that the mesh shows. Tu
 starting values in the viewport for the desired beam, coverage and shadows.
 Keep movement and aim in the fixture's transform. To delete the mesh or restore
 its physical emission, clear the light's **Fixture mesh** assignment first.
+
+### Make a lamp's glow follow its light
+
+A Display-only lamp keeps a constant glow by default, so it still looks lit when
+its linked light flickers or is switched off. To dim the lamp with the light:
+
+1. Select the light whose brightness should drive the lamp. Its **Fixture mesh**
+   must name the lamp.
+2. Turn on **Glow follows light** under **Properties → Light**, then apply the
+   edit.
+
+In Play, the lamp shows its authored glow multiplied by the light's current
+brightness relative to its authored intensity. The same rule covers
+[Flicker](#realtime-light-flicker), an **On Interact** switch and a script. At
+full brightness the lamp shows exactly the authored glow. It never glows brighter
+than that, and it is dark while the light is off.
+
+A lamp follows one light. When several lights share a **Fixture mesh**, choose
+the one that should drive the glow. The option is unavailable on the other lights
+and its tooltip names the current driver. Turn it off there first to change the
+driver. A copied light leaves the option off, because the original still drives
+the lamp. Copying the lamp and its light together keeps the pair linked.
+
+The native Lit viewport shows the lamp dark when its light is disabled, hidden or
+switched off in the Lights panel. It does not play Flicker, so use Play to see the
+lamp dim. Only the displayed glow changes: the lamp still adds no mesh lights and
+no baked or indirect light. Only the built-in native Raster player reads the
+option. Other players keep a constant glow.
+
+Prepare Play or export the World again to include the option. Worlds prepared
+before it was added keep a constant glow.
 
 ### Scene start view
 
@@ -5028,7 +5060,9 @@ realtime. **Convert and enable** clears the bake flag and enables flicker in one
 undoable edit. A disabled light stays off.
 
 The built-in native Raster player applies the effect during Play and in native
-exports. Restarting Play restarts the pattern. A World saved before Flicker was
+exports. A linked lamp keeps a constant glow unless you turn on
+[**Glow follows light**](#make-a-lamps-glow-follow-its-light). Restarting Play
+restarts the pattern. A World saved before Flicker was
 added keeps its steady lights.
 
 ### Baking always-on lights

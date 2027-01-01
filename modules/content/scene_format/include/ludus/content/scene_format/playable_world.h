@@ -58,6 +58,12 @@ inline constexpr foundation::uint32 PLAYABLE_WORLD_SESSION_AMBIENCE_VERSION = 15
 /// "sceneBytes" always delimits. The other members are those of version 15; "ambience" may be null or name either
 /// scope. A World with collidable grids carries no cooked lighting, because Play can edit its geometry.
 inline constexpr foundation::uint32 PLAYABLE_WORLD_VOXEL_VERSION = 16;
+/// Adds the optional object member PLAYABLE_GLOW_LIGHT. The other members are those of version 16, except that
+/// "voxelGrids" may be null. Without grids, "sceneBytes" delimits cooked lighting or is null. Objects of older versions
+/// keep a constant glow.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_FIXTURE_GLOW_VERSION = 17;
+/// Object member naming the "lightSourceId" of the light whose brightness a Display-only lamp's glow follows in Play.
+inline constexpr std::string_view PLAYABLE_GLOW_LIGHT = "glowLightSourceId";
 /// Most collidable voxel grids in one World.
 inline constexpr foundation::usize MAX_PLAYABLE_VOXEL_GRIDS = 16;
 /// Largest total size of a World's collidable LUVOX assets.

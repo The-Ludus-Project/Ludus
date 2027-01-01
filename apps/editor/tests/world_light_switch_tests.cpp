@@ -19,6 +19,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QByteArray>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDir>
@@ -540,7 +541,7 @@ TEST_CASE("World links several existing lights in one edit and keeps their world
     REQUIRE(workspace.Open(path) == true);
     WaitForWorld(workspace);
     LevelWorkspace* levelOrNull = workspace.findChild<LevelWorkspace*>();
-    const WorldLightsPanel* lightsOrNull = workspace.findChild<WorldLightsPanel*>();
+    WorldLightsPanel* lightsOrNull = workspace.findChild<WorldLightsPanel*>();
     REQUIRE(levelOrNull != nullptr);
     REQUIRE(lightsOrNull != nullptr);
     const qsizetype emitterIndex = FindRow(*lightsOrNull, WorldLightOrigin::ImportedEmitter);
@@ -650,7 +651,63 @@ TEST_CASE("World links several existing lights in one edit and keeps their world
     QComboBox* fixtureOrNull = workspace.findChild<QComboBox*>(QStringLiteral("worldField:light/fixtureMesh"));
     REQUIRE(fixtureOrNull != nullptr);
     CHECK(fixtureOrNull->currentData().toString() == fixtureId);
+    const auto findGlow = [&workspace]() -> QCheckBox* {
+        // Rebuilding the inspector deletes the previous entity's fields later.
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCheckBox* glowOrNull = workspace.findChild<QCheckBox*>(QStringLiteral("worldField:light/fixtureGlow"));
+        REQUIRE(glowOrNull != nullptr);
+        return glowOrNull;
+    };
+    // Choose this light as the lamp's driver. The other linked light then says which one drives it.
+    CHECK(findGlow()->isHidden() == false);
+    CHECK(findGlow()->isEnabled() == true);
+    CHECK(findGlow()->isChecked() == false);
+    findGlow()->setChecked(true);
+    REQUIRE(workspace.Apply() == true);
+    WaitForWorld(workspace);
+    CHECK(levelOrNull->PreviewScene().FixtureGlowLights.value(fixtureId) == ComputeEntitySourceId(lightId));
+    // Switching the light off in the Lights list darkens its lamp in the viewport. Switching it on restores the glow.
+    const auto readGlowScale = [levelOrNull, &fixtureId]() -> float32 {
+        const RenderScene& scene = levelOrNull->PreviewScene();
+        RenderGraphExtraction extraction;
+        QString extractionError;
+        REQUIRE(MakeRenderGraphExtraction(scene, {}, 1, extraction, extractionError) == true);
+        for (qsizetype index = 0; index < scene.Objects.size(); ++index)
+        {
+            if (scene.Objects[index].Id == fixtureId)
+            {
+                return extraction.Items[index].DisplayEmissionScale;
+            }
+        }
+        FAIL("The composed scene did not contain the lamp.");
+        return 0;
+    };
+    CHECK(readGlowScale() == 1);
+    qsizetype driverRow = 0;
+    while (driverRow < lightsOrNull->GetRows().size() &&
+           lightsOrNull->GetRows()[driverRow].EntityKeys.contains(lightId) == false)
+    {
+        ++driverRow;
+    }
+    REQUIRE(driverRow < lightsOrNull->GetRows().size());
+    SetRowChecked(*lightsOrNull, driverRow, false);
+    WaitForWorld(workspace);
+    CHECK(readGlowScale() == 0);
+    workspace.Undo();
+    WaitForWorld(workspace);
+    CHECK(readGlowScale() == 1);
+    CHECK(levelOrNull->PreviewScene().FixtureGlowLights.size() == 1);
+    REQUIRE(workspace.SelectEntity(pointId) == true);
+    CHECK(findGlow()->isEnabled() == false);
+    CHECK(findGlow()->toolTip().contains(lightName) == true);
+    workspace.Undo();
+    WaitForWorld(workspace);
+    CHECK(levelOrNull->PreviewScene().FixtureGlowLights.isEmpty() == true);
+    REQUIRE(workspace.SelectEntity(lightId) == true);
+    fixtureOrNull = workspace.findChild<QComboBox*>(QStringLiteral("worldField:light/fixtureMesh"));
+    REQUIRE(fixtureOrNull != nullptr);
     fixtureOrNull->setCurrentIndex(0);
+    CHECK(findGlow()->isHidden() == true);
     REQUIRE(workspace.Apply() == true);
     WaitForWorld(workspace);
     const ludus::resources::SceneLight detached = findLight(lightId);

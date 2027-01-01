@@ -871,6 +871,7 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
     SortedMap<std::string_view, bool> entitiesById;
     SortedMap<usize, bool> animatedObjects;
     SortedMap<uint64, bool> switchIdentities;
+    SortedMap<uint64, bool> lightIdentities;
     for (usize i = 0; i < entities.Count(); ++i)
     {
         const JsonValue entity = entities.At(i);
@@ -919,6 +920,15 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
         {
             return false;
         }
+        if (version >= format::PLAYABLE_WORLD_FIXTURE_GLOW_VERSION && entity.Get("light").Valid() == true)
+        {
+            uint64 sourceId = 0;
+            if (ReadSourceId(entity.Get("lightSourceId"), sourceId) == false || sourceId == 0 ||
+                lightIdentities.TryAddInPlace(sourceId, true).Inserted == false)
+            {
+                return false;
+            }
+        }
         const JsonValue rasterShadows = entity.Get("light").Get("rasterShadows");
         if (rasterShadows.Valid() == true)
         {
@@ -951,6 +961,22 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
             objects.At(i).Get("staticCollider").Boolean(isCollider) == false)
         {
             return false;
+        }
+        const JsonValue glowLight = objects.At(i).Get(format::PLAYABLE_GLOW_LIGHT);
+        if (glowLight.Valid() == true)
+        {
+            PlayerFixtureGlow glow;
+            glow.ObjectIndex = i;
+            const uint32 material = inoutSnapshot.Scene.Objects[i].Material;
+            // Older readers would ignore the member, so a file that claims their version is not one this cooker wrote.
+            if (version < format::PLAYABLE_WORLD_FIXTURE_GLOW_VERSION ||
+                ReadSourceId(glowLight, glow.LightSourceId) == false ||
+                lightIdentities.Contains(glow.LightSourceId) == false ||
+                inoutSnapshot.Scene.Materials[material].IsEmissionDisplayOnly == false ||
+                inoutSnapshot.FixtureGlows.TryAdd(glow) == false)
+            {
+                return false;
+            }
         }
         const JsonValue fluidSurface = objects.At(i).Get(format::PLAYABLE_FLUID_SURFACE);
         if (entitiesById.Contains(key) == false ||
@@ -1021,7 +1047,8 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
          version != format::PLAYABLE_WORLD_AMBIENCE_VERSION &&
          version != format::PLAYABLE_WORLD_WEATHER_START_VERSION &&
          version != format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION &&
-         version != format::PLAYABLE_WORLD_SESSION_AMBIENCE_VERSION && version != format::PLAYABLE_WORLD_VOXEL_VERSION))
+         version != format::PLAYABLE_WORLD_SESSION_AMBIENCE_VERSION &&
+         version != format::PLAYABLE_WORLD_VOXEL_VERSION && version != format::PLAYABLE_WORLD_FIXTURE_GLOW_VERSION))
     {
         return;
     }
@@ -1038,10 +1065,13 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
     const JsonValue sceneBytes = root.Get("sceneBytes");
     // From the ambience version on, every optional member is present and null when the World does not use it.
     const bool hasNullableMembers = version >= format::PLAYABLE_WORLD_AMBIENCE_VERSION;
-    const bool hasVoxels = version == format::PLAYABLE_WORLD_VOXEL_VERSION;
+    const bool hasVoxelMember = version >= format::PLAYABLE_WORLD_VOXEL_VERSION;
+    const bool hasVoxels =
+        version == format::PLAYABLE_WORLD_VOXEL_VERSION ||
+        (version == format::PLAYABLE_WORLD_FIXTURE_GLOW_VERSION && root.Get("voxelGrids").Null() == false);
     const JsonValue ambience = root.Get("ambience");
     const bool isSessionScoped = version == format::PLAYABLE_WORLD_SESSION_AMBIENCE_VERSION ||
-                                 (hasVoxels == true && ambience.Get("scope").Valid() == true);
+                                 (hasVoxelMember == true && ambience.Get("scope").Valid() == true);
     const bool hasZoneMember = version >= format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION;
     const bool hasZones = version == format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION ||
                           (hasZoneMember == true && root.Get("ambienceZones").Null() == false);
@@ -1067,7 +1097,7 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
         version == format::PLAYABLE_WORLD_BEHAVIOR_VERSION ||
         (hasFlickerFormat == true && behaviorPackage.Valid() == true &&
          ((hasLightingFormat == false && hasNullableMembers == false) || behaviorPackage.Null() == false));
-    const bool hasManifestFields = hasVoxels == true            ? root.Fields({"version",
+    const bool hasManifestFields = hasVoxelMember == true       ? root.Fields({"version",
                                                                                "renderer",
                                                                                "world",
                                                                                "source",

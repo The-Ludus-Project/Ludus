@@ -773,6 +773,8 @@ private:
     void commitProbeSize(const QString& id, foundation::int32 axis, foundation::float64 sizeMetres, bool isMinimumFace);
     /// Offer to raise the selected volume's spacing so the probe limit reaches every edge, then apply it.
     void coverProbeVolume(foundation::float64 spacingMetres);
+    /// Show Glow follows light with a Fixture mesh, and name the light that already drives the chosen lamp.
+    void configureFixtureGlowField(QWidget& inoutGroup, QFormLayout& inoutRows);
     /// Show the Absorbing Medium's attenuation distances and transmittance across the box as its fields are
     /// typed, and how to view the medium (an RT1 reference capture with the CPU oracle or GPU compute).
     void configureAbsorbingMediumFields(QWidget& inoutGroup, QFormLayout& inoutRows, const QString& cid);
@@ -894,6 +896,8 @@ private:
     /// Splitter sizes captured when the chrome was hidden, restored when it is shown.
     QByteArray mSplitterStateBeforeChromeHidden;
     bool mIsChromeVisible = true;
+    /// Whether the selected light may drive its lamp's glow: no other light drives it.
+    bool mCanDriveFixtureGlow = true;
     WorldDocument Document_;
     foundation::identity::EntropySource mEntropy = platform::GetSystemEntropySource();
     QPushButton* PlayButton_ = nullptr;

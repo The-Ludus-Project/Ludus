@@ -2595,6 +2595,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests")
             target_link_libraries(ludus_editor_tests PRIVATE ludus_player_renderer)
         endif()
+        # Draw prepared Worlds with the native player's own scene and renderer.
+        if(TARGET ludus_player_renderer)
+            target_sources(ludus_editor_tests PRIVATE tests/fixture_glow_play_tests.cpp)
+            target_link_libraries(ludus_editor_tests PRIVATE ludus_player_renderer ludus_player_switches)
+        endif()
         # The preview definitions, compiled shaders, render-graph host fixture (whose package
         # path editor_renderer_static_RUNTIME_PACKAGE names) and reference queries come with
         # ludus_editor_application.

@@ -584,6 +584,7 @@ PresentWhenReady(PlayerRenderer& inoutRenderer, rhi::SurfaceHandle surface, floa
         return {};
     }
     static_cast<void>(candidate->Scene.SampleLightFlicker(0));
+    static_cast<void>(candidate->Scene.SampleFixtureGlow());
     if (ActivateRenderLogic(*candidate, frame.Generation, &frame.Outgoing) == false)
     {
         return {};
@@ -1146,6 +1147,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         const bool hasFlickerChange = (shouldSimulate == true || hasSkyChange == true) &&
                                       world.Scene.SampleLightFlicker(simulationSeconds) == true;
+        const bool hasGlowChange = world.Scene.SampleFixtureGlow();
         const bool hasGeometryChange = previousGeometryRevision != world.Simulation.GetGeometryRevision();
         const bool hasBoxChange = world.Simulation.Voxels.SyncBoxes(world.Scene);
         // A voxel edit also shows or hides the items of palette materials.
@@ -1155,7 +1157,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         const bool hasCameraChange = isResized == true || hasPresented == false || world.EyeWorld != priorEyeWorld ||
                                      (shouldSimulate == true && (motion.Horizontal != 0 || motion.Vertical != 0));
         const bool hasLightChange =
-            hasInteractionLightChange == true || hasFlickerChange == true || hasSkyChange == true ||
+            hasInteractionLightChange == true || hasFlickerChange == true || hasGlowChange == true ||
+            hasSkyChange == true ||
             (hasCameraChange == true && world.Flashlight.GetState() == FlashlightState::CarriedOn);
         const uint32 renderLogicChanges = (shouldSimulate == true ? RENDER_LOGIC_TIME : 0) |
                                           (hasCameraChange == true ? RENDER_LOGIC_CAMERA : 0) |
@@ -1172,8 +1175,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             });
         rr::ViewDescription view;
         if (hasRenderLogicChange == true || hasInstanceChange == true || hasInteractionLightChange == true ||
-            hasFlickerChange == true || hasGeometryChange == true || isResized == true || hasPresented == false ||
-            world.EyeWorld != priorEyeWorld ||
+            hasFlickerChange == true || hasGlowChange == true || hasGeometryChange == true || isResized == true ||
+            hasPresented == false || world.EyeWorld != priorEyeWorld ||
             (shouldSimulate == true &&
              (motion.Horizontal != 0 || motion.Vertical != 0 || world.HasAnimatedAtmosphere() == true)) ||
             hasSkyChange == true)
@@ -1227,6 +1230,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     return false;
                 }
                 static_cast<void>(world.Scene.SampleLightFlicker(simulationSeconds));
+                static_cast<void>(world.Scene.SampleFixtureGlow());
                 updated = world.Renderer.Update(world.Scene,
                                                 view,
                                                 world.Simulation.GetGeometryRevision(),

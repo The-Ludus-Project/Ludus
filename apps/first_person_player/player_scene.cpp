@@ -64,6 +64,24 @@ bool PlayerScene::Build(const PlayableSnapshot& snapshot) noexcept
             return false;
         }
     }
+    for (const PlayerFixtureGlow& glow : snapshot.FixtureGlows)
+    {
+        FixtureGlowBinding binding;
+        binding.ItemIndex = glow.ObjectIndex;
+        for (usize index = 0; index < Lights.GetSize(); ++index)
+        {
+            if (Lights[index].SourceId == glow.LightSourceId)
+            {
+                binding.LightIndex = index;
+                binding.AuthoredIntensity = Lights[index].Intensity;
+            }
+        }
+        if (FixtureGlows.TryAdd(binding) == false)
+        {
+            return false;
+        }
+    }
+    static_cast<void>(SampleFixtureGlow());
     for (const PlayerFluidSurface& fluid : snapshot.FluidSurfaces)
     {
         if (fluid.ShouldUseProceduralWater == false)
@@ -114,6 +132,30 @@ bool PlayerScene::SampleLightFlicker(float64 simulationSeconds) noexcept
                 : 1.0F;
         hasChanged = hasChanged == true || light.RasterIntensityMultiplier != multiplier;
         light.RasterIntensityMultiplier = multiplier;
+    }
+    return hasChanged;
+}
+
+// Thanks to Design Spells, Spell 020, "Flickering light effect on GitHub's 404 page", 1.0-3.5 s
+// (https://designspells.com/spells/flickering-light-effect-on-github's-404-page), where a sign's glow and the light it
+// casts dim together. Ludus adopts only that pairing: one light's brightness scales its lamp. The sign's start-up
+// stutter is not reproduced; the author's Flicker setting decides the pattern.
+bool PlayerScene::SampleFixtureGlow() noexcept
+{
+    bool hasChanged = false;
+    for (const FixtureGlowBinding& binding : FixtureGlows)
+    {
+        float32 scale = 0;
+        if (binding.AuthoredIntensity > 0)
+        {
+            const rr::DirectLight& light = Lights[binding.LightIndex];
+            // An unchanged intensity divides to exactly 1, so switching back on restores the authored glow.
+            scale =
+                math::Clamp(light.Intensity / binding.AuthoredIntensity, 0.0F, 1.0F) * light.RasterIntensityMultiplier;
+        }
+        rr::RenderGraphItem& item = Items[binding.ItemIndex];
+        hasChanged = hasChanged == true || item.DisplayEmissionScale != scale;
+        item.DisplayEmissionScale = scale;
     }
     return hasChanged;
 }

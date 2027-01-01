@@ -564,6 +564,8 @@ bool PreparePlayableWorld(const QString& root,
                        .arg(format::MAX_PLAYABLE_FLUID_SURFACES);
         return false;
     }
+    const QString glowMember = QString::fromLatin1(format::PLAYABLE_GLOW_LIGHT.data());
+    bool hasFixtureGlow = false;
     QSet<QString> matchedFluids;
     QJsonArray objects;
     QSet<QString> colliders = GetWorldStaticColliderEntityIds(world);
@@ -584,6 +586,11 @@ bool PreparePlayableWorld(const QString& root,
         QJsonObject record{{"entity"_L1, owner},
                            {"sourceId"_L1, QString::number(sourceId)},
                            {"staticCollider"_L1, isCollider}};
+        if (composed.FixtureGlowLights.contains(object.Id) == true)
+        {
+            record.insert(glowMember, QString::number(composed.FixtureGlowLights.value(object.Id)));
+            hasFixtureGlow = true;
+        }
         if (fluidSurfaces.contains(owner) == true)
         {
             const QJsonObject settings = fluidSurfaces.value(owner);
@@ -808,6 +815,22 @@ bool PreparePlayableWorld(const QString& root,
         manifest.insert("version"_L1, static_cast<int32>(format::PLAYABLE_WORLD_VOXEL_VERSION));
         manifest.insert("sceneBytes"_L1, bundle.size());
         manifest.insert("voxelGrids"_L1, voxels.Grids);
+    }
+    if (hasFixtureGlow == true)
+    {
+        for (const QLatin1StringView member : {"ambience"_L1,
+                                               "weatherStart"_L1,
+                                               "ambienceZones"_L1,
+                                               "behaviorPackage"_L1,
+                                               "sceneBytes"_L1,
+                                               "voxelGrids"_L1})
+        {
+            if (manifest.contains(member) == false)
+            {
+                manifest.insert(member, QJsonValue::Null);
+            }
+        }
+        manifest.insert("version"_L1, static_cast<int32>(format::PLAYABLE_WORLD_FIXTURE_GLOW_VERSION));
     }
     QByteArray header = QJsonDocument(manifest).toJson(QJsonDocument::Compact);
     SealCookedWorldLighting(header, lighting);
