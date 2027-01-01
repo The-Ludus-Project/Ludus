@@ -49,6 +49,7 @@ Q_SIGNALS:
 private:
     void armNotification();
     void pair();
+    void reserveOffsetSpace(bool shouldReserve);
     void revoke();
     void clearOffer();
     void showOffer();

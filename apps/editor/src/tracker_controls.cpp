@@ -12,6 +12,7 @@
 #include <QLabel>
 #include <QPixmap>
 #include <QPushButton>
+#include <QSizePolicy>
 #include <QVBoxLayout>
 
 namespace ludus::editor
@@ -172,6 +173,9 @@ TrackerControls::TrackerControls(QWidget& inoutParent, RenderPreview& inoutPrevi
     mInstruction->setFont(headingFont);
     mInstruction->setTextFormat(Qt::PlainText);
     mInstruction->setWordWrap(true);
+    // Leave room for the wrapped recovery prompt. A one-line Live message
+    // must not zoom the displayed shot when tracking resumes.
+    mInstruction->setMinimumHeight(mInstruction->fontMetrics().height() + mInstruction->fontMetrics().lineSpacing());
     layout->addWidget(mInstruction);
     mOffset = new QLabel(this);
     mOffset->setObjectName(QStringLiteral("trackerShotOffset"));
@@ -341,7 +345,17 @@ void TrackerControls::Stop()
     mInstruction->hide();
     mHasShot = false;
     mIsSelected = false;
+    reserveOffsetSpace(false);
     ++mEpoch;
+}
+
+void TrackerControls::reserveOffsetSpace(bool shouldReserve)
+{
+    // Hide old measurements on disconnect and rebase without enlarging
+    // the image for the frames before a new offset is published.
+    QSizePolicy policy = mOffset->sizePolicy();
+    policy.setRetainSizeWhenHidden(shouldReserve);
+    mOffset->setSizePolicy(policy);
 }
 
 void TrackerControls::pair()
@@ -354,6 +368,7 @@ void TrackerControls::pair()
     {
         mPublished = mPreview->GetVisibleCameraSample();
         mIsSelected = true;
+        reserveOffsetSpace(true);
     }
     ++mEpoch;
     mHostOrNull = LudusOpenPoseHost(gameplay::camera::MAX_TRACKING_AGE_US);
