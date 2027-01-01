@@ -507,6 +507,8 @@ private:
         QString Reason;
         QString NextStep = {};
         /// Project tags the World uses that Restore tag can define again.
+        // Callers that leave it out need the initializer for -Wmissing-designated-field-initializers.
+        // NOLINTNEXTLINE(readability-redundant-member-init)
         QStringList MissingTags = {};
     };
     [[nodiscard]] bool reportOpenFailure(const QString& path, const WorldOpenFailure& failure);
