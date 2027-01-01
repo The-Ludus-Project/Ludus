@@ -975,11 +975,11 @@ bool WriteProfile(GraphRun& inoutRun, const Experiment& saved) noexcept
 /// What a run measures and reports.
 enum class RunMode : uint8
 {
-    MixedRgb,
-    MixedWave,
-    Compare, ///< Check every experiment.
-    Profile, ///< Also write a fine row through the window's middle.
-    Slice,   ///< Qualify the extended source instead.
+    MixedRgb,  ///< Record the shared path estimator through the mixed World edits.
+    MixedWave, ///< Compare CPU and GPU detector measurements through the same edits.
+    Compare,   ///< Check every experiment.
+    Profile,   ///< Also write a fine row through the window's middle.
+    Slice,     ///< Qualify the extended source instead.
 };
 int Run(const InputFile& package, const InputFile& world, RunMode mode) noexcept
 {
