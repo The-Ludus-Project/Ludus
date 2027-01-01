@@ -85,15 +85,17 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 pack.package(VALIDATOR, content, output, ["music/journey"])
             layers.pop()
-            # Two stems in one section must have equal lengths and sample rates.
+            # Two stems in one section must have equal lengths, sample rates and channel counts.
             layers[1]["source"] = "source/arrive"
             path.write_text(json.dumps(score))
             source = content / "arrive.wav"
             with wave.open(str(source), "rb") as original:
                 samples = original.readframes(original.getnframes())
-            for rate, data in ((44100, samples), (48000, samples[:-4])):
-                with self.subTest(rate=rate), wave.open(str(source), "wb") as changed:
-                    changed.setparams((2, 2, rate, 0, "NONE", "not compressed"))
+            for rate, channels, data in (
+                (44100, 2, samples), (48000, 2, samples[:-4]), (48000, 1, samples[:len(samples) // 2])
+            ):
+                with self.subTest(rate=rate, channels=channels), wave.open(str(source), "wb") as changed:
+                    changed.setparams((channels, 2, rate, 0, "NONE", "not compressed"))
                     changed.writeframes(data)
                 with self.assertRaises(subprocess.CalledProcessError):
                     pack.package(VALIDATOR, content, output, ["music/journey"])

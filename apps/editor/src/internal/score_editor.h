@@ -44,7 +44,7 @@ private:
     void apply(const QJsonObject& candidate);
     void audition(bool shouldFollowCue);
     [[nodiscard]] QListWidgetItem* playingItem() const;
-    void showRun(foundation::uint64 run, const QString& message);
+    void showRun(foundation::uint64 run, const QString& message, bool isPreparing = false);
     void followResult();
     void findResult();
     void resetChoice();

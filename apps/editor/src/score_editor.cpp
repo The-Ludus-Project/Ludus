@@ -584,8 +584,7 @@ void ScoreEditor::audition(bool shouldFollowCue)
                       .arg(description));
     mEvidence->insertItem(0, item);
     mEvidence->setCurrentRow(0);
-    showRun(mRun, QStringLiteral("Preparing…"));
-    mIsPreparing = true;
+    showRun(mRun, QStringLiteral("Preparing…"), true);
     mPreview->Audition(
     {
         .Root = mRoot.toUtf8(),
@@ -610,13 +609,13 @@ QListWidgetItem* ScoreEditor::playingItem() const
     }
     return nullptr;
 }
-void ScoreEditor::showRun(uint64 run, const QString& message)
+void ScoreEditor::showRun(uint64 run, const QString& message, bool isPreparing)
 {
     if (run != mPlaying)
     {
         return;
     }
-    mIsPreparing = false;
+    mIsPreparing = isPreparing;
     QListWidgetItem* itemOrNull = playingItem();
     if (itemOrNull != nullptr)
     {

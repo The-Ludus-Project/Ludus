@@ -31,6 +31,7 @@ private:
     QByteArray mDependency;
     foundation::uint64 mOrigin = 0;
     foundation::uint64 mTarget = 0;
+    foundation::uint32 mCueCapacityRetries = 0;
     QString mCue;
     QString mError;
     bool mHasOrigin = false;

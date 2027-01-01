@@ -6,6 +6,8 @@ namespace ludus::editor
 using namespace foundation;
 namespace
 {
+/// Allow the decode worker to acknowledge stopped streams across several preview updates.
+constexpr uint32 MAX_CUE_CAPACITY_RETRIES = 6;
 QString Describe(std::string_view value)
 {
     return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
@@ -164,11 +166,20 @@ QString ScoreAudition::Update()
         (mRequest.IsLate == false || clock.RenderFrame > mTarget))
     {
         const audio::Status selected = select(mRequest.Destination, mTarget);
-        mRequest.Destination.clear();
-        if (selected != audio::Status::Ok && selected != audio::Status::Pending)
+        // A handoff stops the old voices after Start succeeds. Their slots can remain
+        // pinned until the worker observes the stop. Preserve the original request frame.
+        if (selected == audio::Status::StreamCapacity && mCueCapacityRetries < MAX_CUE_CAPACITY_RETRIES)
         {
-            mError = QStringLiteral("Cue %1. Check the edge and restart from its source.")
-                         .arg(QString::fromUtf8(audio::ToString(selected)));
+            ++mCueCapacityRetries;
+        }
+        else
+        {
+            mRequest.Destination.clear();
+            if (selected != audio::Status::Ok && selected != audio::Status::Pending)
+            {
+                mError = QStringLiteral("Cue %1. Check the edge and restart from its source.")
+                             .arg(QString::fromUtf8(audio::ToString(selected)));
+            }
         }
         transport = mDirector.GetTransport();
     }

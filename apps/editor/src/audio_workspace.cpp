@@ -161,7 +161,68 @@ QString Name(std::string_view value)
 {
     return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
 }
-bool PrepareScore(const QByteArray& json, const content::Catalog& catalog, content::Bytes& outBytes, QString& outReason)
+bool InspectScoreSource(std::string_view root,
+                        const content::Catalog& catalog,
+                        const content::ResourceId& id,
+                        audio::SourceInfo& outInfo,
+                        QString& outReason)
+{
+    const content::Resource* sourceOrNull = catalog.Find(id.View());
+    if (sourceOrNull == nullptr ||
+        audio::content::InspectSourceFile(root, *sourceOrNull, outInfo) != content::Status::Ok)
+    {
+        outReason =
+            QStringLiteral("Restore %1 as a readable WAV or FLAC source or change the reference.").arg(Name(id.View()));
+        return false;
+    }
+    return true;
+}
+bool ValidateStinger(std::string_view root,
+                     const content::Catalog& catalog,
+                     const content::ResourceId& id,
+                     QString& outReason)
+{
+    const content::Resource* resourceOrNull = catalog.Find(id.View());
+    content::Bytes bytes;
+    content::Diagnostic diagnostic;
+    audio::content::Sound sound;
+    audio::app::EventDescriptor descriptor;
+    if (resourceOrNull == nullptr || resourceOrNull->Type != content::Kind::Sound ||
+        content::ReadFile(root, resourceOrNull->Path.View(), content::MAX_DOCUMENT_BYTES, bytes) !=
+            content::Status::Ok ||
+        audio::content::ReadSound(bytes.String(), sound, diagnostic) != content::Status::Ok ||
+        sound.Id.View() != id.View())
+    {
+        outReason =
+            QStringLiteral("Restore the sound definition for %1 or select another stinger.").arg(Name(id.View()));
+        return false;
+    }
+    if (audio::content::Resolve(sound, catalog, PREVIEW_ROUTING, descriptor, diagnostic) != content::Status::Ok)
+    {
+        outReason = QStringLiteral("Repair %1 in %2 or select another stinger.")
+                        .arg(QString::fromUtf8(diagnostic.Field), Name(id.View()));
+        return false;
+    }
+    if (descriptor.Looping == true)
+    {
+        outReason = QStringLiteral("Disable looping on %1 or choose a one-shot stinger.").arg(Name(id.View()));
+        return false;
+    }
+    for (usize i = 0; i < sound.VariationCount; ++i)
+    {
+        audio::SourceInfo info;
+        if (InspectScoreSource(root, catalog, sound.Variations[i], info, outReason) == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+bool PrepareScore(std::string_view root,
+                  const QByteArray& json,
+                  std::string_view existingPath,
+                  content::Bytes& outBytes,
+                  QString& outReason)
 {
     audio::content::MusicScore score;
     content::Diagnostic diagnostic;
@@ -170,31 +231,64 @@ bool PrepareScore(const QByteArray& json, const content::Catalog& catalog, conte
         outReason = QStringLiteral("Repair %1 before saving.").arg(QString::fromUtf8(diagnostic.Field));
         return false;
     }
-    const auto hasResource = [&](const content::ResourceId& id, content::Kind kind) {
-        const content::Resource* resourceOrNull = catalog.Find(id.View());
-        if (resourceOrNull == nullptr || resourceOrNull->Type != kind)
-        {
-            outReason =
-                QStringLiteral("Register %1 with the correct resource type or change the reference before saving.")
-                    .arg(Name(id.View()));
-            return false;
-        }
-        return true;
-    };
+    if (std::ranges::find(PREVIEW_BUSES, score.Bus.View()) == std::end(PREVIEW_BUSES))
+    {
+        outReason = QStringLiteral("Replace bus %1 with master, sfx or music.").arg(Name(score.Bus.View()));
+        return false;
+    }
+    content::Catalog catalog;
+    content::Bytes bytes;
+    if (content::ReadFile(root, "catalog.json", content::MAX_DOCUMENT_BYTES, bytes) != content::Status::Ok ||
+        catalog.Read(bytes.String(), diagnostic) != content::Status::Ok)
+    {
+        outReason = QStringLiteral("Restore catalog.json before saving the score.");
+        return false;
+    }
+    const content::Resource* entryOrNull = catalog.Find(score.Id.View());
+    if (existingPath.empty() == true ? entryOrNull != nullptr
+                                     : (entryOrNull == nullptr || entryOrNull->Type != content::Kind::Music ||
+                                        entryOrNull->Path.View() != existingPath))
+    {
+        outReason =
+            QStringLiteral("Check the catalog entry for %1 and refresh the project.").arg(Name(score.Id.View()));
+        return false;
+    }
     for (usize i = 0; i < score.SectionCount; ++i)
     {
         const audio::content::MusicSection& section = score.Sections[i];
+        audio::SourceInfo first;
         for (usize j = 0; j < section.LayerCount; ++j)
         {
-            if (hasResource(section.Layers[j].Source, content::Kind::AudioSource) == false)
+            const content::ResourceId& source = section.Layers[j].Source;
+            audio::SourceInfo info;
+            if (InspectScoreSource(root, catalog, source, info, outReason) == false)
             {
                 return false;
             }
+            if (section.LoopEnd > info.Frames)
+            {
+                outReason = QStringLiteral("Set the loop end in %1 to at most %2 frames or extend %3.")
+                                .arg(Name(section.Id.View()))
+                                .arg(info.Frames)
+                                .arg(Name(source.View()));
+                return false;
+            }
+            if (j != 0 && audio::content::AreMusicLayersAligned(first, info) == false)
+            {
+                outReason =
+                    QStringLiteral("Match %1 to %2 in %3. Export %4 frames at %5 Hz with %6 channels.")
+                        .arg(Name(source.View()), Name(section.Layers[0].Source.View()), Name(section.Id.View()))
+                        .arg(first.Frames)
+                        .arg(first.SampleRate)
+                        .arg(first.Channels);
+                return false;
+            }
+            first = info;
         }
     }
     for (usize i = 0; i < score.StingerCount; ++i)
     {
-        if (hasResource(score.Stingers[i].Sound, content::Kind::Sound) == false)
+        if (ValidateStinger(root, catalog, score.Stingers[i].Sound, outReason) == false)
         {
             return false;
         }
@@ -363,6 +457,7 @@ AudioWorkspace::AudioWorkspace(QWidget* parent) : QWidget(parent)
     playback->addStretch();
     columnLayout->addStretch();
     Message_ = new QLabel(QStringLiteral("Open a project to browse its content/catalog.json."), this);
+    Message_->setObjectName(QStringLiteral("audio-message"));
     Message_->setWordWrap(true);
     layout->addWidget(Message_);
     Preview_ = new AudioPreview(this);
@@ -817,14 +912,11 @@ bool AudioWorkspace::ReadDraft(audio::content::Sound& sound, audio::content::Mus
         Message_->setText(QStringLiteral("Draft failed validation."));
         return false;
     }
-    const std::string_view buses[] = {"master", "sfx", "music"};
-    const std::string_view groups[] = {"default", "impacts", "accents"};
-    const audio::content::Routing routing{buses, groups};
     ludus::content::Diagnostic diagnostic;
     uint32 musicBus = 0;
     audio::app::EventDescriptor descriptor;
-    status = IsMusic_ ? audio::content::ValidateMusic(music, Catalog_, routing, musicBus, diagnostic)
-                      : audio::content::Resolve(sound, Catalog_, routing, descriptor, diagnostic);
+    status = IsMusic_ ? audio::content::ValidateMusic(music, Catalog_, PREVIEW_ROUTING, musicBus, diagnostic)
+                      : audio::content::Resolve(sound, Catalog_, PREVIEW_ROUTING, descriptor, diagnostic);
     if (status != ludus::content::Status::Ok)
     {
         Message_->setText(QStringLiteral("Invalid dependency or preview routing: ") +
@@ -842,7 +934,7 @@ void AudioWorkspace::Save()
         const QByteArray path = Path_.toUtf8();
         content::Bytes bytes;
         QString reason;
-        if (PrepareScore(json, Catalog_, bytes, reason) == false)
+        if (PrepareScore(View(root), json, View(path), bytes, reason) == false)
         {
             Message_->setText(reason);
             return;
@@ -999,7 +1091,7 @@ void ludus::editor::AudioWorkspace::createDefinition(bool isMusic, bool isScore)
         }
         const QByteArray json = ScoreEditor::MakeScore(id, Name(source.View()), end);
         QString reason;
-        if (PrepareScore(json, Catalog_, bytes, reason) == false)
+        if (PrepareScore(View(Root_.toUtf8()), json, {}, bytes, reason) == false)
         {
             Message_->setText(reason);
             return;

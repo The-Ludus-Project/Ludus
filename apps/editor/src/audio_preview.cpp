@@ -26,7 +26,8 @@ constexpr uint32 OFFLINE_UPDATES_PER_SECOND = 60;
 constexpr uint32 OFFLINE_FRAMES = audio::DEFAULT_SAMPLE_RATE / OFFLINE_UPDATES_PER_SECOND;
 constexpr audio::ChannelLayout OFFLINE_LAYOUT = audio::ChannelLayout::Stereo;
 constexpr usize OFFLINE_SAMPLES = static_cast<usize>(OFFLINE_FRAMES) * audio::ChannelCount(OFFLINE_LAYOUT);
-constexpr usize PREVIEW_GROUPS = 3;
+/// Bound retries when even the two steady sections cannot share the stream pool.
+constexpr uint64 HANDOFF_WAIT_TICKS = uint64{10} * OFFLINE_UPDATES_PER_SECOND;
 constexpr uint64 TRANSPORT_INTERVAL_TICKS = 6;
 constexpr uint32 PREVIEW_POLL_INTERVAL_MICROSECONDS = 16667;
 } // namespace
@@ -76,14 +77,11 @@ struct AudioPreview::Impl final
     }
     void Run() noexcept
     {
-        audio::BusConfig buses[3];
+        audio::BusConfig buses[std::size(PREVIEW_BUSES)];
         buses[0].ParentIndex = audio::kNoParent;
         buses[1].ParentIndex = 0;
         buses[2].ParentIndex = 0;
-        StaticArray<audio::GroupConfig, PREVIEW_GROUPS> groups{};
-        const std::string_view busNames[] = {"master", "sfx", "music"};
-        const std::string_view groupNames[] = {"default", "impacts", "accents"};
-        const audio::content::Routing routing{busNames, groupNames};
+        StaticArray<audio::GroupConfig, std::size(PREVIEW_GROUPS)> groups{};
         audio::AudioSystem system;
         audio::SystemConfig config;
         config.SystemMode = audio::Mode::Device;
@@ -105,6 +103,8 @@ struct AudioPreview::Impl final
         UniquePtr<ScoreAudition> playing;
         UniquePtr<ScoreAudition> preparing;
         uint64 preparationEpoch = 0;
+        uint64 retryTick = 0;
+        uint64 firstCapacityTick = 0;
         uint64 tick = 0;
         while (Closing.load(std::memory_order_acquire) == false)
         {
@@ -150,6 +150,7 @@ struct AudioPreview::Impl final
                 else if (request.Run != 0)
                 {
                     preparationEpoch = epoch;
+                    retryTick = 0;
                     if (init == audio::Status::Ok || isOffline == true)
                     {
                         preparing.Reset(new (std::nothrow) ScoreAudition(system, request));
@@ -229,9 +230,10 @@ struct AudioPreview::Impl final
                                                     : QStringLiteral("Draft preparation rejected."));
                 }
             }
-            if (preparing.Get() != nullptr)
+            if (preparing.Get() != nullptr && tick >= retryTick)
             {
-                const content::Status status = preparing->Poll(routing);
+                // A retry already holds the complete score and stinger leases.
+                const content::Status status = retryTick == 0 ? preparing->Poll(PREVIEW_ROUTING) : content::Status::Ok;
                 if (Closing.load(std::memory_order_acquire) == true ||
                     Epoch.load(std::memory_order_acquire) != preparationEpoch)
                 {
@@ -239,7 +241,9 @@ struct AudioPreview::Impl final
                 }
                 else if (status != content::Status::Pending)
                 {
-                    if (status == content::Status::Ok && preparing->Start() == audio::Status::Ok)
+                    const audio::Status start =
+                        status == content::Status::Ok ? preparing->Start() : audio::Status::InvalidArgument;
+                    if (start == audio::Status::Ok)
                     {
                         playing = Move(preparing);
                         if (hasLease == true)
@@ -250,13 +254,30 @@ struct AudioPreview::Impl final
                             voice = {};
                         }
                     }
+                    else if (start == audio::Status::StreamCapacity && playing.Get() != nullptr &&
+                             (retryTick == 0 || tick - firstCapacityTick < HANDOFF_WAIT_TICKS))
+                    {
+                        // Service and render the old transition below, including its outgoing fade.
+                        // Start retires partial preparations, so the candidate can retry intact.
+                        if (retryTick == 0)
+                        {
+                            firstCapacityTick = tick;
+                            Q_EMIT Preview->Transport(preparing->Run(),
+                                                      QStringLiteral("Waiting for streams. Stop the score to cancel."),
+                                                      true);
+                        }
+                        retryTick = tick + TRANSPORT_INTERVAL_TICKS;
+                    }
                     else
                     {
                         Q_EMIT Preview->Transport(
                             preparing->Run(),
-                            QStringLiteral("Cannot play %1. Check the bus, source IDs, aligned loops and non-looping "
-                                           "accents. Stop other streams and retry.")
-                                .arg(preparing->Dependency()));
+                            start == audio::Status::StreamCapacity
+                                ? QStringLiteral("No free streams. Stop the current score and retry the audition.")
+                                : QStringLiteral(
+                                      "Cannot play %1. Check the bus, source IDs, aligned loops and non-looping "
+                                      "accents. Stop other streams and retry.")
+                                      .arg(preparing->Dependency()));
                         Q_EMIT Preview->Rejected(preparing->Run(), playing.Get() != nullptr ? playing->Run() : 0);
                         preparing.Reset();
                     }
@@ -301,7 +322,7 @@ struct AudioPreview::Impl final
             {
                 ludus::content::Diagnostic diagnostic;
                 audio::content::Lease candidate;
-                const auto result = loader.Poll(routing, candidate, diagnostic);
+                const content::Status result = loader.Poll(PREVIEW_ROUTING, candidate, diagnostic);
                 if (result != ludus::content::Status::Pending)
                 {
                     pending = false;

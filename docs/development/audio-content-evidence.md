@@ -70,10 +70,13 @@ out/c7/native/transition "$revision" --accepted
 python3 examples/audio-content/verify_transition_capture.py out/c7/native/transition "$revision" out/c7/bar.wav --accepted bar
 ```
 
-Seven content, seven worker, six score and five package cases passed. These
-include invalid gain edits, missing references, retention of the live score on
-failed preparation, dirty switching, preview shutdown and good and short
-reimports. The two published revisions replayed their respective saved edges.
+Seven content, seven worker, seven score and five package cases passed. The
+replacement test queued a beat audition while a bar transition occupied all
+four streams. It waited for the fade and observed the new beat at frame 24,000.
+Failed preparation retained the live score. Invalid gain curves, missing
+sources, an overlong loop and a looping stinger left the saved score intact.
+Save, reimport and packaging rejected a mono stem beside a stereo peer of
+equal length and rate. The two published revisions replayed their saved edges.
 Each saved-edge WAV contained 192,000 stereo frames. Independent PCM checks
 found the single pulse at frame 24,384 for beat and 96,384 for bar. Checking the
 bar package against a beat expectation failed and preserved the prior beat WAV.

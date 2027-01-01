@@ -10,6 +10,7 @@
 #include <QDialogButtonBox>
 #include <QFile>
 #include <QInputDialog>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
@@ -41,6 +42,12 @@ QByteArray ReadScore(const QString& root)
     QFile file(root + QStringLiteral("/journey.json"));
     REQUIRE(file.open(QIODevice::ReadOnly) == true);
     return file.readAll();
+}
+void WriteFixtureFile(const QString& path, const QByteArray& bytes)
+{
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
+    REQUIRE(file.write(bytes) == bytes.size());
 }
 void ClickScoreButton(QWidget& inoutWidget, const QString& text)
 {
@@ -226,7 +233,47 @@ TEST_CASE("The composer and native mixer agree about the first incoming transien
     CHECK(report.contains(QStringLiteral("observed +%1").arg(expected)) == true);
 }
 
-TEST_CASE("Score properties retain the last saved definition on missing references", "[editor][audio][score]")
+TEST_CASE("A replacement audition waits for a full transition to release its streams", "[editor][audio][score]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = directory.path();
+    GenerateScore(root);
+    QByteArray json = ReadScore(root);
+    json.replace("\"fade_frames\": 0", "\"fade_frames\": 24000");
+    WriteFixtureFile(root + QStringLiteral("/journey.json"), json);
+    AudioWorkspace workspace;
+    workspace.SetRoot(root);
+    REQUIRE(workspace.OpenResource(QStringLiteral("music/journey")) == true);
+    QListWidget* runsOrNull = workspace.findChild<QListWidget*>(QStringLiteral("score-evidence"));
+    QComboBox* choiceOrNull = workspace.findChild<QComboBox*>(QStringLiteral("score-choice"));
+    REQUIRE(runsOrNull != nullptr);
+    REQUIRE(choiceOrNull != nullptr);
+    choiceOrNull->setCurrentIndex(2);
+    ClickScoreButton(workspace, QStringLiteral("Audition transition"));
+    REQUIRE(QTest::qWaitFor(
+                [&]() {
+                    const QString evidence = runsOrNull->item(0)->text();
+                    return evidence.contains(QStringLiteral("accepted +96000")) == true &&
+                           evidence.contains(QStringLiteral("observed —")) == true;
+                },
+                5000) == true);
+    choiceOrNull->setCurrentIndex(0);
+    ClickScoreButton(workspace, QStringLiteral("Audition transition"));
+    REQUIRE(runsOrNull->count() == 2);
+    REQUIRE(
+        QTest::qWaitFor([&]() { return runsOrNull->item(0)->text().contains(QStringLiteral("Waiting for streams")); },
+                        5000) == true);
+    const bool hasTransition =
+        QTest::qWaitFor([&]() { return runsOrNull->item(0)->text().contains(QStringLiteral("observed +24000")); },
+                        8000);
+    INFO(runsOrNull->item(0)->text().toStdString());
+    REQUIRE(hasTransition == true);
+    ClickScoreButton(workspace, QStringLiteral("Stop score"));
+    CHECK(workspace.IsDirty() == false);
+    CHECK(ReadScore(root) == json);
+}
+TEST_CASE("Score properties retain the last saved definition on invalid dependencies", "[editor][audio][score]")
 {
     QTemporaryDir directory;
     REQUIRE(directory.isValid() == true);
@@ -270,7 +317,47 @@ TEST_CASE("Score properties retain the last saved definition on missing referenc
     CHECK(workspace.IsDirty() == true);
     CHECK(ReadScore(root) == original);
     ClickScoreButton(workspace, QStringLiteral("Undo"));
+    QLabel* messageOrNull = workspace.findChild<QLabel*>(QStringLiteral("audio-message"));
+    REQUIRE(messageOrNull != nullptr);
+    const int32 section = propertyOrNull->findText(QStringLiteral("sections · explore"));
+    REQUIRE(section >= 0);
+    propertyOrNull->setCurrentIndex(section);
+    edit(QStringLiteral("loop_end_frame"), QStringLiteral("192001"));
+    REQUIRE(workspace.IsDirty() == true);
+    workspace.Save();
+    CHECK(workspace.IsDirty() == true);
+    CHECK(ReadScore(root) == original);
+    CHECK(messageOrNull->text().contains(QStringLiteral("192000")) == true);
+    ClickScoreButton(workspace, QStringLiteral("Undo"));
+    propertyOrNull->setCurrentIndex(index);
+    edit(QStringLiteral("source"), QStringLiteral("source/arrive"));
+    const Array<uint8> monoStem = audio::test::MakeSineWav(48000, 1, 192000);
+    const QString stem = root + QStringLiteral("/arrive.wav");
+    REQUIRE(QFile::rename(stem, stem + QStringLiteral(".original")) == true);
+    REQUIRE(content::SaveFile(root.toUtf8().constData(), "arrive.wav", MakeSpan(monoStem), nullptr) ==
+            content::Status::Ok);
+    workspace.Save();
+    CHECK(workspace.IsDirty() == true);
+    CHECK(ReadScore(root) == original);
+    CHECK(messageOrNull->text().contains(QStringLiteral("channels")) == true);
+    REQUIRE(QFile::rename(stem, stem + QStringLiteral(".mono")) == true);
+    REQUIRE(QFile::rename(stem + QStringLiteral(".original"), stem) == true);
+    ClickScoreButton(workspace, QStringLiteral("Undo"));
     edit(QStringLiteral("gain_curve"), QStringLiteral("[[0,0.25],[1,1]]"));
+    const QString path = root + QStringLiteral("/accent.json");
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::ReadOnly) == true);
+    const QByteArray sound = file.readAll();
+    file.close();
+    QByteArray looping = sound;
+    looping.replace("\"enabled\": false", "\"enabled\": true").replace("\"end_frame\": 0", "\"end_frame\": 48000");
+    WriteFixtureFile(path, looping);
+    workspace.Save();
+    CHECK(workspace.IsDirty() == true);
+    CHECK(ReadScore(root) == original);
+    CHECK(messageOrNull->text().contains(QStringLiteral("sound/accent")) == true);
+    CHECK(messageOrNull->text().contains(QStringLiteral("looping")) == true);
+    WriteFixtureFile(path, sound);
     REQUIRE(workspace.IsDirty() == true);
     workspace.Save();
     CHECK(workspace.IsDirty() == false);
@@ -315,6 +402,20 @@ TEST_CASE("Reimport checks the saved dynamic score before publishing", "[editor]
     REQUIRE(catalog.open(QIODevice::ReadOnly) == true);
     const QByteArray revision = catalog.readAll();
     catalog.close();
+    QByteArray json = ReadScore(root);
+    const QByteArray source("source/explore");
+    const qsizetype first = json.indexOf(source);
+    REQUIRE(first >= 0);
+    json.replace(first, source.size(), "source/arrive");
+    WriteFixtureFile(root + QStringLiteral("/journey.json"), json);
+    const Array<uint8> monoStem = audio::test::MakeSineWav(48000, 1, 192000);
+    REQUIRE(content::SaveFile(root.toUtf8().constData(), "mono.wav", MakeSpan(monoStem), nullptr) ==
+            content::Status::Ok);
+    ContentImportGate monoGate;
+    const ContentImportResult mismatch =
+        ImportAudioSource({root, root + QStringLiteral("/mono.wav"), QStringLiteral("source/explore")}, monoGate);
+    REQUIRE(mismatch.Status == content::Status::Invalid);
+    CHECK(mismatch.Message.contains(QStringLiteral("2 channels")) == true);
     const Array<uint8> shortStem = audio::test::MakeSineWav(48000, 2, 48000);
     REQUIRE(content::SaveFile(root.toUtf8().constData(), "short.wav", MakeSpan(shortStem), nullptr) ==
             content::Status::Ok);

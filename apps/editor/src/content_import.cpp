@@ -75,12 +75,13 @@ QString CheckScoreReplacement(const audio::content::MusicScore& score,
             {
                 return QStringLiteral("Restore %1 in %2 before replacing this stem.").arg(Text(id), label);
             }
-            if (info.SampleRate != replacement.SampleRate || info.Frames != replacement.Frames)
+            if (audio::content::AreMusicLayersAligned(info, replacement) == false)
             {
-                return QStringLiteral("Match %1 in %2. Export %3 frames at %4 Hz.")
+                return QStringLiteral("Match %1 in %2. Export %3 frames at %4 Hz with %5 channels.")
                     .arg(Text(id), label)
                     .arg(info.Frames)
-                    .arg(info.SampleRate);
+                    .arg(info.SampleRate)
+                    .arg(info.Channels);
             }
             const QString path = Text(peerOrNull->Path.View());
             const content::Digest digest = content::Hash(bytes.Data());

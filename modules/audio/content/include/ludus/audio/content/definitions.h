@@ -5,6 +5,7 @@
 #include <ludus/content/content.h>
 
 #include <ludus/audio/audio_app_adapter.h>
+#include <ludus/audio/audio_source.h>
 
 #include <span>
 #include <string_view>
@@ -57,6 +58,15 @@ struct Routing final
     std::span<const std::string_view> Buses;
     std::span<const std::string_view> Groups;
 };
+/// Inspect a catalog audio source under root using bounded streaming input for WAV or FLAC.
+/// Leave peaks empty for a metadata-only check, or supply bins for a full decode.
+/// This synchronous file operation belongs off the render thread. The inputs are borrowed for this call.
+/// @return Ok with source-frame metadata in outInfo, the file open status, or Invalid for an unsupported
+/// resource type, extension or decoder failure. Use the outputs only on success.
+[[nodiscard]] ContentStatus InspectSourceFile(std::string_view root,
+                                              const ludus::content::Resource& source,
+                                              SourceInfo& outInfo,
+                                              std::span<float32> peaks = {}) noexcept;
 [[nodiscard]] ContentStatus ReadSound(std::string_view json, Sound& output, Diagnostic& diagnostic) noexcept;
 [[nodiscard]] ContentStatus ReadMusic(std::string_view json, Music& output, Diagnostic& diagnostic) noexcept;
 [[nodiscard]] ContentStatus WriteSound(const Sound& sound, Bytes& output) noexcept;

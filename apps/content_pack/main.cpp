@@ -12,8 +12,6 @@
 
 #include <ludus/foundation/containers/static_array.hpp>
 
-#include <new>
-#include <span>
 #include <string_view>
 
 using namespace ludus::foundation;
@@ -21,19 +19,6 @@ namespace content = ludus::content;
 namespace audio = ludus::audio;
 namespace
 {
-class Input final : public audio::StreamInput
-{
-public:
-    content::FileReader File;
-    audio::Status Read(std::span<uint8> bytes, usize& count) noexcept override
-    {
-        return File.Read(bytes, count) == content::Status::Ok ? audio::Status::Ok : audio::Status::IoError;
-    }
-    audio::Status Seek(int64 offset, bool relative) noexcept override
-    {
-        return File.Seek(offset, relative) == content::Status::Ok ? audio::Status::Ok : audio::Status::IoError;
-    }
-};
 content::Text<64> Hex(content::Digest digest) noexcept
 {
     content::Text<64> text;
@@ -58,21 +43,15 @@ bool AddScoreSources(const audio::content::MusicScore& score,
         for (usize j = 0; j < section.LayerCount; ++j)
         {
             const content::Resource* sourceOrNull = catalog.Find(section.Layers[j].Source.View());
-            if (sourceOrNull == nullptr || sourceOrNull->Type != content::Kind::AudioSource)
+            if (sourceOrNull == nullptr)
             {
                 return false;
             }
-            const std::string_view path = sourceOrNull->Path.View();
-            Input input;
             audio::SourceInfo info;
             float32 peak = 0;
-            const audio::SourceFormat format =
-                path.ends_with(".flac") ? audio::SourceFormat::Flac : audio::SourceFormat::Wav;
-            if ((path.ends_with(".wav") == false && path.ends_with(".flac") == false) ||
-                input.File.Open(root, path) != content::Status::Ok ||
-                audio::InspectSource(input, format, info, {&peak, 1}) != audio::Status::Ok ||
+            if (audio::content::InspectSourceFile(root, *sourceOrNull, info, {&peak, 1}) != content::Status::Ok ||
                 section.LoopEnd > info.Frames ||
-                (j != 0 && (first.Frames != info.Frames || first.SampleRate != info.SampleRate)) ||
+                (j != 0 && audio::content::AreMusicLayersAligned(first, info) == false) ||
                 inoutClosure.Put(*sourceOrNull) != content::Status::Ok)
             {
                 return false;
@@ -210,19 +189,9 @@ bool Run(int argc, char** argv) noexcept
             {
                 return false;
             }
-            const auto path = source->Path.View();
-            if (path.ends_with(".wav") == false && path.ends_with(".flac") == false)
-            {
-                return false;
-            }
-            Input input;
             audio::SourceInfo info;
-            float32 peak[1];
-            if (input.File.Open(root, path) != content::Status::Ok ||
-                audio::InspectSource(input,
-                                     path.ends_with(".flac") ? audio::SourceFormat::Flac : audio::SourceFormat::Wav,
-                                     info,
-                                     peak) != audio::Status::Ok)
+            float32 peak = 0;
+            if (audio::content::InspectSourceFile(root, *source, info, {&peak, 1}) != content::Status::Ok)
             {
                 return false;
             }

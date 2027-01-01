@@ -238,8 +238,14 @@ and exclude the end. A gain curve such as `[[0,0],[0.5,0.25],[1,1]]` maps
 increasing intensity to linear gain. Use **Edit score JSON** to add rows or
 rename linked IDs together. Follow the [score grammar](../architecture/audio-authoring.md#dynamic-music-extension).
 Plan for four streams total across the outgoing and incoming layers, including
-muted stems. Use non-looping sounds for stingers. Stop other previews if
-replacement would exceed the stream budget. Reimport under the same ID, then
+muted stems. Use non-looping sounds for stingers. Saving checks the catalog,
+routing, loop ends, stem formats and stinger definitions. Repair a rejected
+dependency and save again with the draft still open.
+
+When a transition occupies all four streams, the next audition waits up to
+ten seconds for streams to become available. If both scores still need more
+than four streams together, stop playback and start the new audition again.
+Reimport under the same ID, then
 replay to load the revision. Repair an incompatible length or layout in the DAW
 before retrying. For save games retain compatible score identity, state and
 intensity and restart at a section boundary. Live handles and sample cursors
