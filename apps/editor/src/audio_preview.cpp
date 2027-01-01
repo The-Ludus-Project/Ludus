@@ -24,6 +24,8 @@ namespace
 {
 constexpr uint32 OFFLINE_UPDATES_PER_SECOND = 60;
 constexpr uint32 OFFLINE_FRAMES = audio::DEFAULT_SAMPLE_RATE / OFFLINE_UPDATES_PER_SECOND;
+constexpr audio::ChannelLayout OFFLINE_LAYOUT = audio::ChannelLayout::Stereo;
+constexpr usize OFFLINE_SAMPLES = static_cast<usize>(OFFLINE_FRAMES) * audio::ChannelCount(OFFLINE_LAYOUT);
 constexpr usize PREVIEW_GROUPS = 3;
 constexpr uint64 TRANSPORT_INTERVAL_TICKS = 6;
 constexpr uint32 PREVIEW_POLL_INTERVAL_MICROSECONDS = 16667;
@@ -262,9 +264,9 @@ struct AudioPreview::Impl final
             }
             if (isOffline == true && (playing.Get() != nullptr || preparing.Get() != nullptr))
             {
-                StaticArray<float32, OFFLINE_FRAMES * 2> output{};
+                StaticArray<float32, OFFLINE_SAMPLES> output{};
                 if (system.RenderOffline(MakeSpan(output),
-                                         audio::ChannelLayout::Stereo,
+                                         OFFLINE_LAYOUT,
                                          audio::BufferLayout::Interleaved,
                                          OFFLINE_FRAMES) != audio::Status::Ok &&
                     playing.Get() != nullptr)
