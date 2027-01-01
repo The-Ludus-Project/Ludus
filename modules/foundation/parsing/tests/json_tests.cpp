@@ -1,5 +1,6 @@
 #include <ludus/foundation/parsing/json.hpp>
 
+#include <bit>
 #include <limits>
 #include <span>
 #include <string>
@@ -108,6 +109,31 @@ TEST_CASE("JSON is strict and never exposes a failed document", "[parsing][json]
     CHECK(integer == 1);
     CHECK(document.Root().Get(std::string_view{}).Null());
     CHECK_FALSE(document.Root().Get(nullptr).Valid());
+}
+
+TEST_CASE("JSON reports an invalid escape at its backslash", "[parsing][json]")
+{
+    struct InvalidEscape final
+    {
+        std::string_view Input;
+        usize Offset;
+    };
+    const InvalidEscape cases[] = {
+        { .Input = R"("ab\q")", .Offset = 3 },
+        { .Input = R"("ab\x41")", .Offset = 3 },
+        { .Input = R"("ab\u12")", .Offset = 3 },
+        { .Input = R"("ab\ud800")", .Offset = 3 },
+        { .Input = R"("ab\ud800\u0041")", .Offset = 3 },
+        { .Input = R"({"key":"\udc00"})", .Offset = 8 },
+    };
+    JsonDocument document;
+    ParseError error;
+    for (const InvalidEscape& invalid : cases)
+    {
+        INFO(invalid.Input);
+        REQUIRE(document.Read(invalid.Input, error) == ParseStatus::InvalidSyntax);
+        CHECK(error.Offset == invalid.Offset);
+    }
 }
 
 TEST_CASE("JSON owns copied input and keeps exact integer conversions", "[parsing][json]")
@@ -321,6 +347,51 @@ TEST_CASE("Bounded JSON writer round-trips and does not publish failed prefixes"
     JsonWriter nonfinite(storage);
     nonfinite.Number(std::numeric_limits<float64>::infinity());
     CHECK(nonfinite.Finish(output) == ParseStatus::InvalidSyntax);
+}
+
+// Cooked and saved files contain these spellings, so a backend update must not change them.
+TEST_CASE("JSON numbers keep their exact spelling and value", "[parsing][json]")
+{
+    struct NumberSpelling final
+    {
+        float64 Value;
+        std::string_view Text;
+    };
+    const NumberSpelling cases[] = {
+        { .Value = 0.0, .Text = "0.0" },
+        { .Value = -0.0, .Text = "-0.0" },
+        { .Value = 1.0, .Text = "1.0" },
+        { .Value = -0.125, .Text = "-0.125" },
+        { .Value = 0.1, .Text = "0.1" },
+        { .Value = 1.0 / 3.0, .Text = "0.3333333333333333" },
+        { .Value = static_cast<float64>(0.1F), .Text = "0.10000000149011612" },
+        { .Value = 1e-6, .Text = "0.000001" },
+        { .Value = 1e-7, .Text = "1e-7" },
+        { .Value = 123456789012345680.0, .Text = "123456789012345680.0" },
+        { .Value = 1e20, .Text = "100000000000000000000.0" },
+        { .Value = 1e21, .Text = "1e21" },
+        { .Value = 1e22, .Text = "1e22" },
+        { .Value = std::numeric_limits<float64>::denorm_min(), .Text = "5e-324" },
+        { .Value = std::numeric_limits<float64>::min(), .Text = "2.2250738585072014e-308" },
+        { .Value = std::numeric_limits<float64>::max(), .Text = "1.7976931348623157e308" },
+    };
+    JsonDocument document;
+    ParseError error;
+    for (const NumberSpelling& number : cases)
+    {
+        INFO(number.Text);
+        uint8 storage[64]{};
+        JsonWriter writer(storage);
+        writer.Number(number.Value);
+        std::span<const uint8> output;
+        REQUIRE(writer.Finish(output) == ParseStatus::Ok);
+        const std::string_view text{reinterpret_cast<const char*>(output.data()), output.size() - 1};
+        CHECK(text == number.Text);
+        REQUIRE(document.Read(text, error) == ParseStatus::Ok);
+        float64 value = 1.5;
+        REQUIRE(document.Root().Number(value) == true);
+        CHECK(std::bit_cast<uint64>(value) == std::bit_cast<uint64>(number.Value));
+    }
 }
 
 TEST_CASE("Truncated documents and byte mutations remain bounded and reusable", "[parsing][json]")
