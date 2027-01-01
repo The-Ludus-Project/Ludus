@@ -55,7 +55,7 @@ struct PoseTests {
         sender.pair(offer)
         wait("Editor approval") { sender.phase == .approved }
         // Let the Editor assert the wait-for-local-Start step before granting.
-        guard readLine() == "start" else { exit(1) }
+        guard let command = readLine(), command == "start" || command == "start-still" else { exit(1) }
         sender.start(hasPermission: true)
         // Model a 60 Hz sensor with 30 ms of fixed capture-to-callback
         // latency. Keep capture timestamps independent of host requests.
@@ -66,7 +66,8 @@ struct PoseTests {
             let frame = (now - start) * 60 / PosePolicy.microseconds
             if frame >= next {
                 let seconds = Double(frame) / 60
-                let x = Float(sin(seconds * .pi / 2))
+                // A replacement grant starts still at a different physical position.
+                let x = command == "start-still" ? 7 : Float(sin(seconds * .pi / 2))
                 let capture = start + frame * PosePolicy.microseconds / 60 - 30_000
                 latest = PoseMeasurement(origin: 1, captureUs: capture, position: [x, 0, 0], rotation: [0, 0, 0, 1])
                 sender.frameReady()
