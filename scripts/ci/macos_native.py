@@ -27,11 +27,6 @@ out/host-tools/bin/clang-tidy -p out/build/macos-clang-development --warnings-as
   out/build/macos-clang-development/apps/editor/ludus_editor.app/Contents/MacOS/ludus_first_person_player \
   "$RUNNER_TEMP/packaged-failure"
 """),
-    Check('packaged-failure-unattended', 'Temporary: run the unattended failure checks', needs=('build',), timeout_minutes=5,
-          run=r"""out/host-tools/bin/clang-tidy -p out/build/macos-clang-development --warnings-as-errors='*' apps/first_person_player/player_failure.mm
-out/host-tools/venv/bin/ctest --preset macos-clang-development --no-tests=error --output-on-failure -V \
-  -R '^ludus_first_person_(packaged_failure|failure_tests)$'
-"""),
     Check('metal-analysis', 'Analyze Metal production and rendering tests', needs=('build',),
           run=r"""out/host-tools/bin/clang-tidy -p out/build/macos-clang-development --warnings-as-errors='*' modules/graphics/rhi/src/rhi_metal.mm
 out/host-tools/bin/clang-tidy -p out/build/macos-clang-development --warnings-as-errors='*' modules/graphics/rhi/tests/metal_tests.mm
@@ -404,11 +399,6 @@ cmake --preset macos-clang-release -B "$build" -DCMAKE_INSTALL_PREFIX="$sdk" \
 cmake --build "$build" --target install
 python3 apps/first_person_player/tests/flashlight_fixture.py \
   "$PWD/out/build/macos-clang-development/apps/editor/ludus_editor.app/Contents/MacOS/ludus_editor" --release-sdk "$sdk"
-"""),
-    Check('release-fixture', 'Temporary: replay release_fixture.py', needs=('flashlight-release',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=30,
-          run=r"""out/host-tools/venv/bin/python apps/first_person_player/tests/release_fixture.py \
-  --editor out/build/macos-clang-development/apps/editor/ludus_editor.app/Contents/MacOS/ludus_editor \
-  --sdk out/install/flashlight-release --workspace "$RUNNER_TEMP/release-fixture"
 """),
     Check('world-release-graph', 'Replay a bound World and its Raster control from the selected Release SDK',
           needs=('flashlight-release',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=10,

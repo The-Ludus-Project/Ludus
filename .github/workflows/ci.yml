@@ -224,7 +224,7 @@ jobs:
       # The runner continues past a failed check, skips only checks that need it, and reports all.
       - name: Run macOS native checks
         id: checks
-        run: out/host-tools/venv/bin/python scripts/python/ci_checks.py scripts/ci/macos_native.py --only build --only packaged-failure --only packaged-failure-unattended --only flashlight-release --only release-fixture
+        run: out/host-tools/venv/bin/python scripts/python/ci_checks.py scripts/ci/macos_native.py
       - name: Preserve the packaged World frame and Raster comparison
         if: always()
         uses: actions/upload-artifact@v4
