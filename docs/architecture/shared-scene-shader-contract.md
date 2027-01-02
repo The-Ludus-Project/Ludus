@@ -13,7 +13,7 @@ This document owns the shared scene shader API proposal. The
 [render graph architecture](render-graph-authoring.md#shared-schemas-and-cpugpu-layout)
 owns composition, schemas and packages; [Renderer](renderer-systems.md) owns
 extraction, materials and sampling; [RHI](rhi-gdi.md) owns device resources and
-submission. See the [current ray profile](../development/render-graph-authoring.md#execute-a-triangle-ray-pipeline)
+submission. See the [current ray profile](../development/render-graph-ray-passes.md)
 for delivered behavior.
 
 ## Decision and author control
@@ -728,7 +728,7 @@ Ray callbacks may also be assigned as a complete set to a scene ComputePipeline.
 The query boundary owns strategy dispatch: callback sources and ScenePayload do not
 change between triangle-loop intersections and native queries. Strategy is part of
 the cooked callback variant, so shared program IDs do not imply shared traversal.
-See the [authoring contract](../development/render-graph-authoring.md#reuse-ray-callbacks-in-compute-pipelines)
+See the [authoring contract](../development/render-graph-ray-passes.md#reuse-ray-callbacks-in-compute-pipelines)
 for defaults, selection and the separate native-query versus ordinary-compute requirements.
 
 The following is author-owned pseudocode. UserEstimateDirect, UserHandleEmission

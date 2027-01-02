@@ -62,6 +62,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Churn review pilot: renderer and Editor seams](development/churn-review-pilot.md)
 - [Code editor](development/code-editor.md)
 - [Continuous integration](development/continuous-integration.md)
+- [Execute a triangle ray pipeline](development/render-graph-ray-passes.md)
 - [Filesystem measurements](development/filesystem-benchmark.md)
 - [Game release setup, packaging and publishing](development/editor-game-releases.md)
 - [Generated public SDK reference](development/api-reference.md)

@@ -354,7 +354,7 @@ To update a project:
 
 1. Commit or back up the package, then save and close its graph in the Editor.
 2. For a copied ReSTIR DI graph, preview
-   [`render-graph update-template`](../../development/render-graph-authoring.md#use-the-built-in-restir-di-template).
+   [`render-graph update-template`](../../development/render-graph-ray-passes.md#use-the-built-in-restir-di-template).
    It replaces the initial-sampling callback if you have not edited it, along
    with the helpers that callback needs. It does not update other shaders.
 3. For any other shader you have not edited, create the same template in an empty
@@ -2389,7 +2389,7 @@ void ShadeMiss(in SceneContext scene, in Ray ray, inout RayQueryContext queries,
 ```
 
 `scene_triangle_queries.luslh` declares the `TriangleQueries` interface that
-[triangle query providers](../../development/render-graph-authoring.md#bind-triangle-query-providers)
+[triangle query providers](../../development/render-graph-ray-passes.md#bind-triangle-query-providers)
 implement, with `Hit`, `QUERY_MISS_TRIANGLE`, `QUERY_FAILED_TRIANGLE` and the
 engine queries `TraceTriangleLoop` and `TraceComputeBvh` in a path-less block.
 The scene ray wrapper defines them before it includes the build's generated
@@ -2398,7 +2398,7 @@ provider passes that argument explicitly. `triangle_loop_queries.luslh` and
 `compute_bvh_queries.luslh` implement the interface with those queries. The SDK
 catalog `query_providers.json` names them `Ludus.TriangleLoop` and
 `Ludus.ComputeBvh` for the
-[Algorithm Library](../../development/render-graph-authoring.md#use-the-algorithm-library).
+[Algorithm Library](../../development/render-graph-ray-passes.md#use-the-algorithm-library).
 
 **Maintaining an import.** Edit the LUSL owner and regenerate the Slang
 module using the [shared helper workflow](../../architecture/shading-language.md#changing-a-shared-helper).
@@ -2568,12 +2568,12 @@ declare an `in <FunctionName>Resources resources` parameter. Connected Buffer
 ports supply the members, with `GetCount()` and `Load(index)` on readable views
 and `Store(index, value)` on writable views. The language server checks the same
 generated declarations as the build. See [access a Buffer by port
-name](../../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name).
+name](../../development/render-graph-ray-passes.md#access-an-ordered-buffer-by-port-name).
 
 Textures marked **Shader read/write** also appear by port name in
 `resources`. Each texture view exposes `GetDimensions()`,
 `Load(positionPixel)`, and `Store(positionPixel, value)`. See
-[write a texture by port name](../../development/render-graph-authoring.md#write-a-texture-by-port-name-from-a-ray-shader).
+[write a texture by port name](../../development/render-graph-ray-passes.md#write-a-texture-by-port-name-from-a-ray-shader).
 
 A render-graph program's `source` may name a `.lusl` file:
 

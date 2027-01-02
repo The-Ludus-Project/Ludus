@@ -238,7 +238,7 @@ rules of the selected estimator. Document any change-of-variables and
 visibility or history decisions for that particular reuse algorithm. A new
 candidate sampler supplies its own draw and probability together. A new
 reuse algorithm changes a pass or estimator and requires its own reference
-evidence. The [ReSTIR DI template](../development/render-graph-authoring.md#use-the-built-in-restir-di-template)
+evidence. The [ReSTIR DI template](../development/render-graph-ray-passes.md#use-the-built-in-restir-di-template)
 is the existing graph consumer. [Bitterli et al., *Spatiotemporal reservoir resampling for real-time
 ray tracing with dynamic direct lighting*, SIGGRAPH 2020](https://research.nvidia.com/publication/2020-07_spatiotemporal-reservoir-resampling-real-time-ray-tracing-dynamic-direct)
 is the reference for that distinction.
@@ -323,7 +323,7 @@ indirect compute pass build the CDF, and each of eight initial candidates is
 drawn with one binary search (slides 25–27). The design follows Jarkko Lempiäinen,
 [*Stochastic Tile-Based Lighting in HypeHype*](https://doi.org/10.1145/3721241.3744991),
 SIGGRAPH 2025 Advances in Real-Time Rendering. Ludus's
-[tiled vbuffer NEE](../development/render-graph-authoring.md#select-emitters-per-screen-tile-tiled-vbuffer-nee)
+[tiled vbuffer NEE](../development/render-graph-ray-passes.md#select-emitters-per-screen-tile-tiled-vbuffer-nee)
 already builds an exact per-tile emitter CDF with support floors, but only its
 own estimator reads it. The per-receiver
 [proposal binding](#bind-restir-dis-initial-candidate-proposal) cannot add
@@ -336,7 +336,7 @@ the conditional triangle-area density.
 
 Other ideas from the talk already have owners. Its LTC importance sampling
 of rectangular lights (slides 28–29) follows the Peters paper behind the
-[polygonal-light comparison template](../development/render-graph-authoring.md#compare-brdf-importance-sampling-for-polygonal-lights).
+[polygonal-light comparison template](../development/render-graph-ray-passes.md#compare-brdf-importance-sampling-for-polygonal-lights).
 For ReSTIR, the same proposal can be supplied as a project provider through
 the binding. Its directional-light visibility guide (slides 30–31) reprojects
 last frame's visibility and averages it across a wave. It belongs to stochastic
@@ -390,7 +390,7 @@ spatial passes consume the reservoir under their own reuse contracts.
 
 ## Project-authored proposals
 
-The [Veach–Guibas MIS template](../development/render-graph-authoring.md#compare-light-and-bsdf-sampling-with-mis)
+The [Veach–Guibas MIS template](../development/render-graph-ray-passes.md#compare-light-and-bsdf-sampling-with-mis)
 ships a binding in `main_shaders/continuation_proposal.slang`. Its LUSL
 integrator imports the binding through `extern slang`. Add a project shader
 include that implements `DirectionProposal` and point the
@@ -482,7 +482,7 @@ providers recovered the Lambertian control of 0.375 scene-linear radiance at
 the center of a diffuse wall under a constant environment. This control
 exercises the cancellation of the sampled cosine with the matching PDF.
 
-The [renderer test suite](../development/render-graph-authoring.md#compare-light-and-bsdf-sampling-with-mis)
+The [renderer test suite](../development/render-graph-ray-passes.md#compare-light-and-bsdf-sampling-with-mis)
 has an opt-in `[.continuation-proposal-benchmark]` case. The table records
 the 96 × 64 glossy Cornell-style room with a ceiling emitter and a gray
 environment. The reference is the stock MIS output at 1,024 samples per
@@ -507,7 +507,7 @@ budgets by 0.004–1.01 ms because they stopped on frame boundaries.
 
 ### Bind ReSTIR DI's initial candidate proposal
 
-The [ReSTIR DI template](../development/render-graph-authoring.md#use-the-built-in-restir-di-template)
+The [ReSTIR DI template](../development/render-graph-ray-passes.md#use-the-built-in-restir-di-template)
 uses `main_shaders/initial_candidate_proposal.luslh` for Default and
 StochasticPairwise. The stock `StandardEmitterProposal` keeps the
 [prepared emitter selector](#prepared-emitter-selection-in-restir-di),

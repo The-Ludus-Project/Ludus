@@ -208,7 +208,7 @@ DEFAULT_LINE_TRAVERSAL = 'ComputeBvh'
 # scene_interface.kernel_linking: Merged links every ray program of a configuration's ordered scene sequence into
 # one compute artifact; PerProgram cooks one artifact per program, so each stays under the 2 MiB artifact bound
 # (MAX_ARTIFACT_BYTES in runtime_package.h) with only its own callbacks.
-# docs/development/render-graph-authoring.md#link-one-kernel-per-ray-program.
+# docs/development/render-graph-ray-passes.md#link-one-kernel-per-ray-program.
 KERNEL_LINKINGS = ('Merged', 'PerProgram')
 DEFAULT_KERNEL_LINKING = 'Merged'
 # scene_interface.scene_query_providers: the representations interface v2 queries serve, in evaluation order. One

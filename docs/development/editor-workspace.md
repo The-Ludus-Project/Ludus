@@ -925,7 +925,7 @@ intensity is candela; directional intensity is lux. Switch the viewport to
 lighting. Renderer profiles retain their existing light support and limits.
 A **Luminaire** is a 0.7 m analytic LED panel two metres above the origin, facing
 down. Only render graphs that read luminaires, such as the
-[slice-sampling-luminaire template](render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling),
+[slice-sampling-luminaire template](render-graph-ray-passes.md#sample-a-directional-luminaire-with-slice-sampling),
 are lit by it; **Lit** and reference capture ignore it. Selecting it outlines the
 panel and its emission direction in the viewport.
 
@@ -1665,7 +1665,7 @@ Even a disabled surface must have a valid construction. A rejected edit or
 reload leaves the accepted World and its mask intact.
 
 To send the remaining edges to a shader,
-[enumerate the boundaries of the screen](render-graph-authoring.md#enumerate-the-boundaries-of-a-screen)
+[enumerate the boundaries of the screen](render-graph-ray-passes.md#enumerate-the-boundaries-of-a-screen)
 in World Data.
 
 #### Cut a rectangle in a screen
@@ -3745,7 +3745,7 @@ types reject. The shipped descriptor is a complete example.
 | renderable | `mesh`, `texture`: asset; `visible`: boolean; `r`, `g`, `b`: number in [0,1], interpreted as linear tint. Empty texture selects flat color; visible renderables require a mapped mesh. Optionally `coverage`: coverage, which opts the project in to [masked coverage and per-draw values](#masked-coverage-and-per-draw-values). |
 | camera | `projection`: enum with supported values `perspective`, `orthographic`, `infinite`; `fov`, `span`, `near`, `far`: number; `follow`: entity. Empty follow is fixed; nonempty follow resolves a transformed target through C0's immediate orthographic XY recipe with zero offset. |
 | light | `kind`: enum (`point`, `spot`, `directional`); `enabled`: boolean; `r`, `g`, `b`: number in [0,1] linear hue; `intensity`: number in [0,1000000], candela for point/spot or lux for directional; `range`: number in [0.01,1000000] metres; `innerAngle`, `outerAngle`: number in degrees, 0 ≤ inner < outer < 90. |
-| luminaire | `enabled`: boolean; `halfExtent`: number in [0.001,1000] metres; `radianceScale`: number in [0,1000000]; `beamWidth`: number in [0.001,1]; `beamSteering`, `beamSpread`, `beamTwist`: number in [0,2]. See the [slice-sampling-luminaire template](render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling) for their meaning. |
+| luminaire | `enabled`: boolean; `halfExtent`: number in [0.001,1000] metres; `radianceScale`: number in [0,1000000]; `beamWidth`: number in [0.001,1]; `beamSteering`, `beamSpread`, `beamTwist`: number in [0,2]. See the [slice-sampling-luminaire template](render-graph-ray-passes.md#sample-a-directional-luminaire-with-slice-sampling) for their meaning. |
 | analyticSurface | `shape`: enum (`sphere`, `plane`, `halfPlane`); `enabled`: boolean; `r`, `g`, `b`: number in [0,1] linear base color; `metallic`: number in [0,1]; `roughness`: number in [0.045,1]. |
 
 Renderable/camera/light/luminaire entities must also have the mapped transform

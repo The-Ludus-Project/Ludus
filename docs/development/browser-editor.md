@@ -338,7 +338,7 @@ an authored ToneMap. Graphs use the current World
 extraction, including the saved material values and the Editor camera. Graphs
 can be edited and saved in the browser. Shader builds and runtime cooking run
 on the host. Native ray stages and OIDN denoising need a desktop device and
-tools. See [device badges on the graph canvas](render-graph-authoring.md#see-which-nodes-cannot-run-here).
+tools. See [device badges on the graph canvas](render-graph-ray-passes.md#see-which-nodes-cannot-run-here).
 
 ### LUSL assistance
 

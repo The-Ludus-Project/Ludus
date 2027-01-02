@@ -79,7 +79,7 @@
 /// Pass::RayProgram k dispatch the kernel in role RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST + k instead of the persistent
 /// compute kernel, or of the record reader kernel when the record reader mask also has bit k; that kernel shares the
 /// replaced kernel's bindings and workgroup. The cooker writes version 50 only for a nonzero mask
-/// (scene_interface.kernel_linking "PerProgram"); see docs/development/render-graph-authoring.md, "Link one kernel
+/// (scene_interface.kernel_linking "PerProgram"); see docs/development/render-graph-ray-passes.md, "Link one kernel
 /// per ray program".
 /// Version 51 adds a length-prefixed, padded program ID to each stage record.
 /// Version 52 appends ResourceCount ColorEncoding words after the program compute mask.

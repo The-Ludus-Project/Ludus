@@ -2,7 +2,7 @@
 // closest and opaque triangle queries of scene_triangle_queries.luslh answered by a scan of every packed
 // World triangle. It reads the Triangles resource. Use it as the reference for another provider, or for
 // small scenes. A package binds it by implementation ID; copy it into a project to change it.
-// See docs/development/render-graph-authoring.md#use-the-algorithm-library.
+// See docs/development/render-graph-ray-passes.md#use-the-algorithm-library.
 #pragma once
 #include "scene_triangle_queries.luslh"
 

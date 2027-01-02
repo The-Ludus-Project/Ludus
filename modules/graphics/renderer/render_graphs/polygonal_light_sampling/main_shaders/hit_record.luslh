@@ -19,7 +19,7 @@
 //
 // Random dimensions: every pass draws from explicit addresses through the RayLaunch overloads, never from the
 // automatic stream, so the four outputs see the same random values. The table is
-// docs/development/render-graph-authoring.md, "Compare BRDF importance sampling for polygonal lights":
+// docs/development/render-graph-ray-passes.md, "Compare BRDF importance sampling for polygonal lights":
 // 0 and 1 jitter the camera ray. Emissive triangle k, in GetEmitter/GetEmitterTriangle order, draws its projected
 // solid angle sample omega_0 at 2 + 4k and 3 + 4k and its LTC sample omega_1 at 4 + 4k and 5 + 4k, for k below
 // MAX_LIGHT_SAMPLE_SLOTS. The single-technique outputs read only their technique's pair, so they share their

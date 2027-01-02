@@ -2,7 +2,7 @@
 
 // Immutable GPU publication of World Data (WD4). The design is in
 // docs/architecture/render-graph-authoring.md#publish-a-consistent-render and the host guide in
-// docs/development/render-graph-authoring.md#publish-world-data-across-frames-in-flight.
+// docs/development/render-graph-ray-passes.md#publish-world-data-across-frames-in-flight.
 
 #include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/base/core.h>

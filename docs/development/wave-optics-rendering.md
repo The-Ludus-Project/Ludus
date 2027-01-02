@@ -653,7 +653,7 @@ the light's propagation direction (the negated direction towards the light).
 To switch modes, change **Light transport** in **Graph settings** (Properties, or
 right-click the canvas and choose **Edit Graph Settings...**), save, and rebuild, or
 let Live Preview rebuild the saved graph. Settings are
-[compile-time](render-graph-authoring.md#use-the-built-in-restir-di-template): each change rebuilds the
+[compile-time](render-graph-ray-passes.md#use-the-built-in-restir-di-template): each change rebuilds the
 shaders and starts a new runtime generation, so accumulated samples restart.
 
 Two other ways to select the mode trade the rebuild for a second configuration:
@@ -1268,7 +1268,7 @@ rebuilt where it is used, so the per-thread table stays small. GPU evidence:
 at first: its merged ray kernel exceeded the runtime package's 2 MiB artifact limit, and
 out-of-line helpers made Metal graph kernels nondeterministic (PR #2460), so the
 combination reported `WaveOperatorSettings`. The template now cooks
-[one kernel per ray program](render-graph-authoring.md#link-one-kernel-per-ray-program), where that combination's
+[one kernel per ray program](render-graph-ray-passes.md#link-one-kernel-per-ray-program), where that combination's
 largest kernel fits, and it compiles and traces light subpaths with the chained operator
 ([issue 2283](https://github.com/The-Ludus-Project/Ludus/issues/2283)). Its current
 per-program sizes are in that section. The merged ray kernel's sizes in bytes when the
@@ -1290,7 +1290,7 @@ The limit is 2,097,152 bytes. Ungated, the bidirectional multiple-edge cook exce
 The UTD cook grows by about 20 KB, because the shared edge driver carries the candidate
 bookkeeping. The largest shipped combination, bidirectional UTD, kept 30,848 bytes of
 headroom in the merged kernel. The table records the merged kernels of that change;
-[Link one kernel per ray program](render-graph-authoring.md#link-one-kernel-per-ray-program) gives the current
+[Link one kernel per ray program](render-graph-ray-passes.md#link-one-kernel-per-ray-program) gives the current
 per-program sizes.
 
 ## Fraunhofer edge diffraction connections
@@ -1945,7 +1945,7 @@ bidirectional cooks from 1,344,124 and 1,884,964 bytes. Distant light subpaths a
 13,452 bytes to each bidirectional cook and nothing to the others. They reuse the light
 vertex's chain, operator call and light ray, so no new operator call site is compiled.
 Bidirectional UTD kept 17,396 bytes of headroom in the merged kernel; with
-[one kernel per ray program](render-graph-authoring.md#link-one-kernel-per-ray-program) its largest kernel keeps
+[one kernel per ray program](render-graph-ray-passes.md#link-one-kernel-per-ray-program) its largest kernel keeps
 578,412.
 
 Each light connection builds one chain and calls the out-of-line operator for

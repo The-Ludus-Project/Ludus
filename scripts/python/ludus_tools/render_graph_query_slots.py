@@ -16,7 +16,7 @@ A provider is either package-owned LUSL (`type`, `source`, `resources`) or a ref
 implementation (`implementation: "Ludus.ComputeBvh"`), which the build completes from the selected SDK's
 catalog (render_graph_query_catalog). render_graph_provider_library reports both to the CLI and Editor.
 
-docs/development/render-graph-authoring.md#bind-triangle-query-providers owns the authoring
+docs/development/render-graph-ray-passes.md#bind-triangle-query-providers owns the authoring
 contract. docs/architecture/rendering-algorithms.md#bind-implementations-at-build-time owns the
 design: thanks to Simon Taylor, "Flexible and Extensible Shader Authoring in Frostbite with Serac",
 SIGGRAPH Advances 2024, slides 29-39, for typed component replacement resolved before compilation.

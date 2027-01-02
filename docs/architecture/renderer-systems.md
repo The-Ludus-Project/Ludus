@@ -3858,7 +3858,7 @@ adapters without the optional profile reject native queries; preferred requests
 preserve raster, required requests fail startup explicitly. Metal additionally exposes
 native ray stage/function-table execution on hardware-ray devices supporting function
 pointers. The logical RT node selects this separately from inline-query compute or
-custom/software compute traversal; see [ray invocation authoring](../development/render-graph-authoring.md).
+custom/software compute traversal; see [ray invocation authoring](../development/render-graph-ray-passes.md).
 The RHI exposes [R16b refits and compaction](../development/fullscreen-rendering.md#acceleration-structure-refit-and-compaction-r16b),
 but the RT0 node does not use them. See [dynamic native ray queries](#dynamic-native-ray-queries). Procedural
 primitives, motion and asynchronous compute remain unavailable.
@@ -5898,7 +5898,7 @@ do not substitute “reuse the last ray” for an estimator. The May 2026 paper
 by Daqi Lin, Markus Kettunen and Chris Wyman identifies contemporary work on
 reconnection, correlation and reuse cost. Its abstract is discovery evidence,
 not a completed algorithm review or a Ludus speedup. Review the full estimator
-and validate it against the independent reference before adopting it. The [Guided ReSTIR FG+ graph template](../development/render-graph-authoring.md#use-the-built-in-guided-restir-fg-template)
+and validate it against the independent reference before adopting it. The [Guided ReSTIR FG+ graph template](../development/render-graph-ray-passes.md#use-the-built-in-guided-restir-fg-template)
 implements a bounded reflective/static-history photon pipeline with separate path
 and caustic reservoirs. Its owning guide states the material, sampling, memory and
 qualification limits; it is not a completed dynamic/transmissive reference pair.
@@ -6647,7 +6647,7 @@ first acceptance covers native Metal; other backends require their own pixel
 qualification. The installed reference-scene sample checks exported authored-emission
 pixels with the software recipe on Vulkan; dense-scene accuracy and performance
 require separate qualification. Triangle graph kernels may also explicitly select
-the software compute ABI described in [render-graph authoring](../development/render-graph-authoring.md);
+the software compute ABI described in [render-graph authoring](../development/render-graph-ray-passes.md#reuse-ray-callbacks-in-compute-pipelines);
 that path creates no native structures and does not use opacity ranges. No automatic
 traversal or CPU transport/readback fallback is selected.
 
@@ -7227,7 +7227,7 @@ existing native-query Staircase2 parity gap remains independent of this path.
 The GPU budget also charges native structure inputs, BLAS/TLAS storage and build
 scratch conservatively until the preview retires. Native ray capability rejection
 preserves ordinary raster rendering. Mixed-hardware projects select an authored
-raster graph on unsupported devices; see [renderer selection](../development/render-graph-authoring.md#support-developers-and-players-without-rt-hardware).
+raster graph on unsupported devices; see [renderer selection](../development/render-graph-ray-passes.md#support-developers-and-players-without-rt-hardware).
 
 Enable-time CPU budget covers retained renderer geometry, preview state, BVH and
 packing/zero-initialization scratch. RHI-retained source texels/registries and
@@ -11640,5 +11640,5 @@ Release app built with the SDK. Confirm that the target graph executes and that
 unsupported hardware follows the app's explicit capability error or its documented
 fallback. The Release package uses the ordinary cooked artifact and the target
 driver. Keep shader dumps with the profiling record.
-[Editor group-size control](../development/render-graph-authoring.md#author-scene-compute-passes) ·
+[Editor group-size control](../development/render-graph-ray-passes.md#author-scene-compute-passes) ·
 [Native release packaging](../development/game-packaging-publishing.md#build-and-inspect-the-package).

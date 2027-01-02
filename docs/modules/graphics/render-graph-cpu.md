@@ -271,7 +271,7 @@ computed from the triangles, UTD against its binary64 reference, the history by 
 counts, and binary64 against closed forms.
 
 Direct3D 12 scene compute needs an
-[ordered structured record](../../development/render-graph-authoring.md) and reads no visibility
+[ordered structured record](../../development/render-graph-ray-passes.md#access-an-ordered-buffer-by-port-name) and reads no visibility
 buffer. Its profile rejects the unchanged starter, UTD and history graphs, so Windows runs
 their host checks only ([#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242)).
 The bounds below were chosen from the arithmetic before the comparison.

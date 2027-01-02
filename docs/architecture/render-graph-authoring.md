@@ -1109,14 +1109,14 @@ while changing its record. An unrelated camera edit changes neither.
 Reuse [graph assignments](#world-and-scene-graph-bindings),
 [variable scheduling](#dependency-tracking),
 [staged writes](../development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work)
-and [named buffer access](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name).
-WD1 resolves queries and WD2 [packs typed host rows](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values).
-WD3 [refreshes host records](../development/render-graph-authoring.md#refresh-world-data-after-world-transforms)
-from committed changes. WD11 [expands one entity into several elements](../development/render-graph-authoring.md#expand-entities-into-elements)
-before packing. WD4 [publishes the records to the GPU](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
-across frames in flight. WD5 [binds published records to named inputs](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input).
-WD6 [maps World fields and inspects live records in the Editor](../development/render-graph-authoring.md#map-world-fields-in-the-editor).
-A host can [bind a snapshot by name](../development/render-graph-authoring.md#bind-a-snapshot-by-name).
+and [named buffer access](../development/render-graph-ray-passes.md#access-an-ordered-buffer-by-port-name).
+WD1 resolves queries and WD2 [packs typed host rows](../development/render-graph-ray-passes.md#pack-world-data-from-typed-host-values).
+WD3 [refreshes host records](../development/render-graph-ray-passes.md#refresh-world-data-after-world-transforms)
+from committed changes. WD11 [expands one entity into several elements](../development/render-graph-ray-passes.md#expand-entities-into-elements)
+before packing. WD4 [publishes the records to the GPU](../development/render-graph-ray-passes.md#publish-world-data-across-frames-in-flight)
+across frames in flight. WD5 [binds published records to named inputs](../development/render-graph-ray-passes.md#publish-world-data-to-a-named-graph-input).
+WD6 [maps World fields and inspects live records in the Editor](../development/render-graph-ray-passes.md#map-world-fields-in-the-editor).
+A host can [bind a snapshot by name](../development/render-graph-ray-passes.md#bind-a-snapshot-by-name).
 A resource grant authorizes access. A variable can name a revision, but it
 cannot carry an RHI handle into project code.
 
@@ -1183,7 +1183,7 @@ and need no separate GPU pass or intermediate buffer per step.
 
 `WorldDataSession` runs all six for host records. Providers implement
 `WorldElementProvider`. `WorldBoundaryProvider` in `Ludus::WorldBoundaries`
-enumerates the [boundaries of evaluated screens](../development/render-graph-authoring.md#enumerate-the-boundaries-of-a-screen).
+enumerates the [boundaries of evaluated screens](../development/render-graph-ray-passes.md#enumerate-the-boundaries-of-a-screen).
 The Editor controls below are [#4207](https://github.com/The-Ludus-Project/Ludus/issues/4207).
 
 1. **Select** entities by component predicate, collection or explicit list.
@@ -1285,7 +1285,7 @@ devices in the [execution plan](#heterogeneous-multi-device-execution).
 #### Publish related projections together
 
 A consumer can require several outputs of one evaluated source. The
-[finite screen provider](../development/render-graph-authoring.md#publish-finite-segments-and-corners)
+[finite screen provider](../development/render-graph-ray-passes.md#publish-finite-segments-and-corners)
 implements this contract for host sessions. For the
 [rectangular aperture](rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl)
 select the screen once logically. Share its immutable
@@ -1320,7 +1320,7 @@ keeps its original bindings until its last reader finishes.
 ### Bind a named read-only input
 
 **Implemented by WD5.** The package declares an external input, and the host
-[publishes its records](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input).
+[publishes its records](../development/render-graph-ray-passes.md#publish-world-data-to-a-named-graph-input).
 A `RenderGraphExternalInput` owns a host upload or shares an immutable snapshot.
 The renderer defines the read-only `RenderGraphExternalInputSnapshot` interface.
 The runtime implements it in `WorldDataSnapshot`, keeping extraction, patching
@@ -1451,7 +1451,7 @@ combine it with an earlier knife or its earlier visibility geometry.
    and diagnostic reads leave it intact.
 
 `WorldDataPublisher` in `Ludus::WorldDataPublication` implements this for
-record buffers. See the [usage guide](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight).
+record buffers. See the [usage guide](../development/render-graph-ray-passes.md#publish-world-data-across-frames-in-flight).
 Accumulation resets and scene input preparation stay with the host. The RHI
 remains the only lifetime ledger.
 
@@ -1486,7 +1486,7 @@ combining revisions or waiting for all streams to settle.
 
 ### Extend the producer
 
-WD9 supplies [native project C++ extraction](../development/render-graph-authoring.md#compute-world-data-in-project-c).
+WD9 supplies [native project C++ extraction](../development/render-graph-ray-passes.md#compute-world-data-in-project-c).
 The generated adapter runs in the preview worker or through the player's static
 registry. The plan copies column metadata and the producer digest. A host owns
 the executor separately. A record producer keeps incremental row selection.
@@ -1496,7 +1496,7 @@ keys so a removed output cannot hide a later source change. Both use the usual
 checked packing plan and publish atomically. Only World columns can be inputs.
 Luau, visual producers and related multi-buffer writes remain future work.
 
-WD10 adds an optional [GPU preparation subgraph](../development/render-graph-authoring.md#prepare-world-collections-on-the-gpu).
+WD10 adds an optional [GPU preparation subgraph](../development/render-graph-ray-passes.md#prepare-world-collections-on-the-gpu).
 One World activation owns the producer. It joins two streams of a frozen
 snapshot by row after checking their ordered owners. First use or a changed
 stream version creates a new persistent output. Views, resize and camera
@@ -1528,10 +1528,10 @@ is the first one.
 | [WD5 · Named ports](https://github.com/The-Ludus-Project/Ludus/issues/4206) | Count and read-only binding in two graphs |
 | [Snapshot imports](https://github.com/The-Ludus-Project/Ludus/issues/4408) | Two graphs, short buffers, activation changes, capture replay and upload bytes during motion |
 | [WD6 · Editor](https://github.com/The-Ludus-Project/Ludus/issues/4207) | Author, inspect, repair and reopen with Properties hidden |
-| [WD7 · Optical geometry](https://github.com/The-Ludus-Project/Ludus/issues/4208) | [Oriented half-plane, source and passive frame](../development/render-graph-authoring.md#resolve-world-optical-geometry) in the SDK and [Editor](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector) |
+| [WD7 · Optical geometry](https://github.com/The-Ludus-Project/Ludus/issues/4208) | [Oriented half-plane, source and passive frame](../development/render-graph-ray-passes.md#resolve-world-optical-geometry) in the SDK and [Editor](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector) |
 | [WD8 · Moving knife](https://github.com/The-Ludus-Project/Ludus/issues/4209) | [Tagged half-planes and a passive detector](rendering-workflows.md#send-tagged-knife-edges-to-lusl) in the native Editor and [installed SDK](rendering-workflows.md#reproduce-the-knife-in-an-installed-project), with raw CPU and GPU comparisons |
 | [WD9 · Custom extraction](https://github.com/The-Ludus-Project/Ludus/issues/4210) | Replace a field mapping without changing consumers |
-| [WD10 · GPU preparation](https://github.com/The-Ludus-Project/Ludus/issues/4211) | [Share a prepared array across graphs and measure its cost](../development/render-graph-authoring.md#prepare-world-collections-on-the-gpu) |
+| [WD10 · GPU preparation](https://github.com/The-Ludus-Project/Ludus/issues/4211) | [Share a prepared array across graphs and measure its cost](../development/render-graph-ray-passes.md#prepare-world-collections-on-the-gpu) |
 | [WD11 · Element extraction](https://github.com/The-Ludus-Project/Ludus/issues/4221) | Expand, transform and filter several elements per source while preserving ownership |
 
 ## Project render scripts and debug text
@@ -2373,7 +2373,7 @@ The current triangle ray profile supports target-derived launch sizing: its
 `invocation.dimensions` may be `"ColorTarget"`, resolving to the connected writable
 color target's `[width, height, 1]` for each graph instance. This derives execution
 coverage without selecting another shader or pipeline configuration. Explicit
-dimensions remain supported as a checked equality contract. See the [authoring guide](../development/render-graph-authoring.md#execute-a-triangle-ray-pipeline)
+dimensions remain supported as a checked equality contract. See the [authoring guide](../development/render-graph-ray-passes.md)
 for the source representation and editor controls.
 
 Version-2 `RenderSize` nodes own graph-only size values: fixed pixel dimensions or
@@ -2396,7 +2396,7 @@ Fresh ray jobs reset any explicitly authored color accumulation. Ordered ray seq
 persistent uint4 buffers. Fixed capacities and their contents survive scene/camera/size
 replacement. Pixel-sized buffers follow a connected RenderSize policy and stage zeroed
 replacements when capacity changes. Their shaders own history validation; external texture/history imports
-remain outside the admitted profile. See the [ordered-ray contract](../development/render-graph-authoring.md#order-ray-passes-and-share-persistent-buffers). The editor supplies pre-render-scale physical viewport pixels,
+remain outside the admitted profile. See the [ordered-ray contract](../development/render-graph-ray-passes.md#order-ray-passes-and-share-persistent-buffers). The editor supplies pre-render-scale physical viewport pixels,
 keeps its last completed image across replacement, and updates inspection metadata
 from the published resource descriptions.
 
@@ -2613,7 +2613,7 @@ record the departures.
 
 ### Typed shader extension points (proposed)
 
-Today the [triangle query binding](../development/render-graph-authoring.md#bind-triangle-query-providers)
+Today the [triangle query binding](../development/render-graph-ray-passes.md#bind-triangle-query-providers)
 implements the exclusive traversal case. The [Stage 2 operation contracts](rendering-algorithms.md#stage-2-operation-contracts)
 extend this design to project sampling policies and per-representation
 collections. Keep graph dependencies visible to the planner even when the
@@ -2670,7 +2670,7 @@ disabled. A replacement must preserve the same holes in depth and color.
 [Check masked coverage in the built-in graph](../development/render-graph-authoring.md#check-masked-coverage-with-zprepass).
 
 The first manifest slot shipped for scene traversal:
-[triangle query providers](../development/render-graph-authoring.md#bind-triangle-query-providers)
+[triangle query providers](../development/render-graph-ray-passes.md#bind-triangle-query-providers)
 bind one of several `TriangleQueries` implementations per pass through a
 generated LUSL entry, with the diagnostics and identity rules above.
 
@@ -3429,7 +3429,7 @@ validated and copied without invoking a runtime graph parser. Version 50 carries
 one compute kernel per ray program when the ray technique sets
 `scene_interface.kernel_linking` to `"PerProgram"`, so each kernel stays under the
 2 MiB artifact limit with only its own callbacks; see
-[Link one kernel per ray program](../development/render-graph-authoring.md#link-one-kernel-per-ray-program).
+[Link one kernel per ray program](../development/render-graph-ray-passes.md#link-one-kernel-per-ray-program).
 The byte layout and limits are owned by `render_graph_format/runtime_package.h`.
 
 RG3b is delivered in the editor's Render Graph document, with its node inspector in
@@ -3565,7 +3565,7 @@ while gaining the launch state required by ReSTIR. Collisions/nonempty destinati
 fail before publication. Source-tree and canvas menus call this same operation.
 The whole-package creator instantiates that same canonical library, avoiding a
 second maintained copy of the three-pass wiring. See the
-[editor workflow and ports](../development/render-graph-authoring.md#use-the-built-in-restir-di-template).
+[editor workflow and ports](../development/render-graph-ray-passes.md#use-the-built-in-restir-di-template).
 
 Numeric plan version 6 and runtime package version 9 append a callback-set index
 and two persistent buffer-resource indices to each pass. Buffer resources use the
@@ -3654,14 +3654,14 @@ backend barriers or native lifetime state. Discarded/failed candidate preparatio
 preserves the current generation and buffers. Encoded shader effects are not a
 transaction that can roll back individual pixels.
 
-The [authoring guide](../development/render-graph-authoring.md#order-ray-passes-and-share-persistent-buffers)
+The [authoring guide](../development/render-graph-ray-passes.md#order-ray-passes-and-share-persistent-buffers)
 owns capacity, reset, ping-pong, editor and scheduling instructions. This change
 provides ordered storage access without qualifying arbitrary authored reservoir
-algorithms. [Scene compute passes](../development/render-graph-authoring.md#author-scene-compute-passes)
+algorithms. [Scene compute passes](../development/render-graph-ray-passes.md#author-scene-compute-passes)
 are members of the same sequence: a Compute Pipeline with a Scene input lowers to an
 ordinary `RayTracing` pass record whose callback set is one authored kernel, so
 package formats and runtime execution are unchanged.
-The renderer-owned [ReSTIR DI template](../development/render-graph-authoring.md#use-the-built-in-restir-di-template)
+The renderer-owned [ReSTIR DI template](../development/render-graph-ray-passes.md#use-the-built-in-restir-di-template)
 uses that storage contract and manifest-owned typed shader constants. Template
 creation uses the shared transactional backend; Properties and canvas controls
 edit the same draft manifest and require Save/rebuild before activation.
@@ -3677,14 +3677,14 @@ shader artifacts and stores the reader callback mask and reflected record
 stride. The renderer binds the same allocation through the two layouts and
 records the reader against the writer's latest resource version. Metal
 hardware ray callbacks can also read the shared record. See
-[Buffer sizing and shader access](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name).
+[Buffer sizing and shader access](../development/render-graph-ray-passes.md#access-an-ordered-buffer-by-port-name).
 
 A graph author can pass `resources.Edges` to a helper taking
 `RWStructuredBuffer<EdgesData>` and write `resources.Edges[0].Weights[edgeIndex]`
 directly. A consumer with a read-only connection receives
 `StructuredBuffer<EdgesData>` and can read the same field. Both passes use the
 same graph-owned allocation. This extends the
-[named Buffer workflow](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name)
+[named Buffer workflow](../development/render-graph-ray-passes.md#access-an-ordered-buffer-by-port-name)
 and builds on [the original named Buffer issue](https://github.com/The-Ludus-Project/Ludus/issues/2131).
 WebGPU cooks the software writer and reader directly to WGSL. The cooker verifies
 the emitted nested members, array strides and storage access against reflection.

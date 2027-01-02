@@ -130,7 +130,7 @@ struct KnifeEdgeData
 ```
 
 Right-click the **edges** Buffer on the graph canvas and choose **Map World Data**.
-Name the declaration `KnifeEdges`. The [World Data window](../development/render-graph-authoring.md#map-world-fields-in-the-editor)
+Name the declaration `KnifeEdges`. The [World Data window](../development/render-graph-ray-passes.md#map-world-fields-in-the-editor)
 also creates inputs for new graphs.
 
 | Tab | Action | Check before applying |
@@ -258,7 +258,7 @@ The independent shadow and coherent-sum checks run with
 ### Visibility and scene optimization
 
 **Today.** Select a compute pass and use
-[Invocation → Ray traversal](../development/render-graph-authoring.md#reuse-ray-callbacks-in-compute-pipelines)
+[Invocation → Ray traversal](../development/render-graph-ray-passes.md#reuse-ray-callbacks-in-compute-pipelines)
 to compare TriangleLoop and ComputeBvh. Record [CPU and GPU profiling](../development/editor-workspace.md#recording-cpu-and-gpu-profiling).
 
 For a raster pass, [inspect camera culling](../development/render-graph-authoring.md#see-how-one-object-takes-part)
@@ -278,7 +278,7 @@ false negatives, peak memory and total frame cost including build and refit.
 and change its opening. This produces finite mesh geometry. For exact spheres
 and unbounded planes, [place analytic surfaces](../development/editor-workspace.md#place-analytic-surfaces)
 and click one to read its normal, distance and source identity. A
-[Custom traversal](../development/render-graph-authoring.md#bind-triangle-query-providers)
+[Custom traversal](../development/render-graph-ray-passes.md#bind-triangle-query-providers)
 still returns only World triangles.
 
 **Proposed.** Register a bounded field of your own, declare
@@ -290,7 +290,7 @@ role list. A field without sharp features can still block light.
 
 ### Light transport
 
-**Today.** Open a [compute ray graph](../development/render-graph-authoring.md#use-the-compute-ray-tracing-template),
+**Today.** Open a [compute ray graph](../development/render-graph-ray-passes.md#use-the-compute-ray-tracing-template),
 edit its shading program and [capture ray paths](../development/render-graph-authoring.md#capture-ray-paths-for-inspection)
 for a pixel. Select a sample and bounce to inspect the graph's recorded
 estimator terms, probabilities, weights and termination. The details identify
@@ -331,8 +331,8 @@ parameter programs and label missing optical responses per consumer.
 ### Sampling and estimation
 
 **Today.** Compare light, BSDF and combined outputs in the
-[MIS template](../development/render-graph-authoring.md#compare-light-and-bsdf-sampling-with-mis).
-Inspect the [slice proposal](../development/render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling)
+[MIS template](../development/render-graph-ray-passes.md#compare-light-and-bsdf-sampling-with-mis).
+Inspect the [slice proposal](../development/render-graph-ray-passes.md#sample-a-directional-luminaire-with-slice-sampling)
 for a directional panel. In the [Detector tab](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector),
 replay the fixed knife-edge crossing map, including the null and failed-solver
 controls. The [qualification fixture](../development/render-graph-diffraction-templates.md#qualify-an-incoherent-source-at-a-knife-edge)
@@ -493,7 +493,7 @@ construction active. Four independent opaque half-planes close the openings.
 
 ### Send the double slit from CSG to LUSL
 
-The [boundary provider](../development/render-graph-authoring.md#enumerate-the-boundaries-of-a-screen)
+The [boundary provider](../development/render-graph-ray-passes.md#enumerate-the-boundaries-of-a-screen)
 supplies one record per surviving line to the Virtual detector graph.
 Use two outputs of the same evaluated screen. The scene provider tests
 the opaque region. The named buffer supplies diffraction candidates.
@@ -830,7 +830,7 @@ probes follow the actual light-to-detector segment.
 - Replace the plane with the 200 × 140 mm plate. Check eight sides and
   eight distinct corners, opposite outer winding and a clear (330, 0)
   probe. Compare the [annotated contours](../development/editor-workspace.md#cut-a-rectangle-in-a-screen).
-- Repeat with the [installed consumer](../development/render-graph-authoring.md#publish-finite-segments-and-corners).
+- Repeat with the [installed consumer](../development/render-graph-ray-passes.md#publish-finite-segments-and-corners).
   It replays the frozen hole after rotating the live cutter and checks
   both views. A failed replacement must retain the last complete pair.
 
@@ -845,8 +845,8 @@ infinite-line result to the endpoints or add implicit corner terms.
 ([#3695](https://github.com/The-Ludus-Project/Ludus/issues/3695)): inspect, bind,
 copy, repair and share providers of a `SceneTraversal` slot from the canvas,
 Details, Code or a tool window. See
-[Use the Algorithm Library](../development/render-graph-authoring.md#use-the-algorithm-library).
-The same chooser supports [direction proposals and their dependencies](../development/render-graph-authoring.md#inspect-and-repair-a-direction-proposal).
+[Use the Algorithm Library](../development/render-graph-ray-passes.md#use-the-algorithm-library).
+The same chooser supports [direction proposals and their dependencies](../development/render-graph-ray-passes.md#inspect-and-repair-a-direction-proposal).
 Adapters and browsing without a pass remain proposed.
 
 The Library is a searchable view of the project package and

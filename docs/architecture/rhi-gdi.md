@@ -244,7 +244,7 @@ workload needs them today, as the following cases show:
 
 - The light-transformer encoder deliberately has no subgroup-width requirement.
 - The tiled-NEE prefix loop accounted for at most 4.9% of a many-emitter frame
-  ([profile](../development/render-graph-authoring.md#profile-tile-preparation)).
+  ([profile](../development/render-graph-ray-passes.md#profile-tile-preparation)).
 - Ray-path capture's per-record atomic append is diagnostic-only.
 
 [Issue 3226](https://github.com/The-Ludus-Project/Ludus/issues/3226) tracks
@@ -1183,7 +1183,7 @@ Metal and Vulkan refit update-enabled geometry and scenes, and compact
 compaction-enabled geometry. Each operation publishes a new incarnation, rejects
 topology changes and retains its source until completion. Metal parity with rebuilt
 structures ran locally. Vulkan parity waits for a ray-capable host. R17b implements
-[dedicated triangle ray stages on Metal](../development/render-graph-authoring.md#qualify-dedicated-ray-stages).
+[dedicated triangle ray stages on Metal](../development/render-graph-ray-passes.md#qualify-dedicated-ray-stages).
 Metal devices must enable hardware ray traversal and function pointers. Vulkan,
 Direct3D 12, WebGPU and WebGL 2 report dedicated stages as unsupported. The R16c/R17c
 [procedural bounds and triangle motion contract](../development/fullscreen-rendering.md#procedural-bounds-and-triangle-motion-r16cr17c)

@@ -9,7 +9,7 @@ Evidence has four separate states: what the declaration states, what luslc accep
 current published generation compiled, and what a recorded run measured. The last two name the source
 revision they apply to, and one from another revision is reported as not current.
 
-The contract is docs/development/render-graph-authoring.md#use-the-algorithm-library.
+The contract is docs/development/render-graph-ray-passes.md#use-the-algorithm-library.
 """
 from __future__ import annotations
 

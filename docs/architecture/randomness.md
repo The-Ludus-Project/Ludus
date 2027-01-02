@@ -1005,7 +1005,7 @@ The library cannot establish unbiasedness alone: the consumer owns valid input
 UCWs, consistent targets, shift Jacobians, forward/inverse support and visibility.
 Renderer owns the storage-independent clipped screen-tile CDF sampler and the
 DI/GI adapters; their workflow and limitations belong to
-[the render-graph guide](../development/render-graph-authoring.md#use-stochastic-pairwise-mis-for-large-spatial-kernels).
+[the render-graph guide](../development/render-graph-ray-passes.md#use-stochastic-pairwise-mis-for-large-spatial-kernels).
 Independent finite-domain enumeration and CPU/GPU/installed-SDK parity cover the
 scalar operations, zero support, non-unit Jacobians and invalid inputs. They do
 not establish the full path-space algorithm or a device performance gain.

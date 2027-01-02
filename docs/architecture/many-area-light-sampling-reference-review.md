@@ -19,8 +19,8 @@ estimation (NEE) for emissive triangles, delivered in two stages:
 
 1. A built-in render graph template, `ris-projected-solid-angle`: single-bounce
    direct lighting beside the existing
-   [MIS](../development/render-graph-authoring.md#compare-light-and-bsdf-sampling-with-mis)
-   and [ReSTIR DI](../development/render-graph-authoring.md#use-the-built-in-restir-di-template)
+   [MIS](../development/render-graph-ray-passes.md#compare-light-and-bsdf-sampling-with-mis)
+   and [ReSTIR DI](../development/render-graph-ray-passes.md#use-the-built-in-restir-di-template)
    templates.
 2. An explicit second light-sampling profile for the RT1 progressive reference,
    delivered in the CPU oracle and the GPU-compute reference in the same change.
@@ -41,7 +41,7 @@ function that both templates share. The polygonal-light template's limit of eigh
 emissive triangles
 stays: lifting it needs a change to the scene-interface contract. Its usage,
 departures, evidence and those options are in the
-[authoring guide](../development/render-graph-authoring.md#compare-brdf-importance-sampling-for-polygonal-lights).
+[authoring guide](../development/render-graph-ray-passes.md#compare-brdf-importance-sampling-for-polygonal-lights).
 
 ## Sources reviewed
 
@@ -246,7 +246,7 @@ library: hits Buffer (32 B/px, RenderSize)
   native ray tracing.
   - Graph passes select it with `"traversal": "ComputeBvh"`, the strategy added
     once at the shared
-    [traversal boundary](../development/render-graph-authoring.md#reuse-ray-callbacks-in-compute-pipelines)
+    [traversal boundary](../development/render-graph-ray-passes.md#reuse-ray-callbacks-in-compute-pipelines)
     rather than inside either template's callbacks. `TriangleLoop` remains a
     linear scan meant for small scenes.
   - A `NativeQuery` configuration can follow later as a separate configuration.
@@ -299,7 +299,7 @@ library: hits Buffer (32 B/px, RenderSize)
 The template ships as
 [`render_graphs/ris_projected_solid_angle`](../../modules/graphics/renderer/render_graphs/ris_projected_solid_angle/main.lurender.json).
 Its usage is in the
-[authoring guide](../development/render-graph-authoring.md#resample-many-area-lights-with-projected-solid-angle-sampling).
+[authoring guide](../development/render-graph-ray-passes.md#resample-many-area-lights-with-projected-solid-angle-sampling).
 It follows the estimator, BSDF-hit decision, settings and random table above, with
 these departures and choices:
 
@@ -369,7 +369,7 @@ Evidence and remaining acceptance work, against [Acceptance](#acceptance) item 3
 The opt-in Catch2 tag `[.ris-projected-solid-angle-benchmark]` in
 `ludus_render_graph_ray_tests` measures Shah et al.'s claim: lower error at equal
 time with many lights. Its
-[usage](../development/render-graph-authoring.md#resample-many-area-lights-with-projected-solid-angle-sampling)
+[usage](../development/render-graph-ray-passes.md#resample-many-area-lights-with-projected-solid-angle-sampling)
 is in the authoring guide.
 
 - **Scene.** The Cornell room has its light replaced by a 40 × 40 field of one-sided
@@ -486,7 +486,7 @@ package, which showed one by sample 256 at another pixel with this seed.
 - the identity lists in the Python and editor template tests;
 - the renderer GPU staging loop;
 - a usage section in the authoring guide beside
-  [Compare light and BSDF sampling with MIS](../development/render-graph-authoring.md#compare-light-and-bsdf-sampling-with-mis),
+  [Compare light and BSDF sampling with MIS](../development/render-graph-ray-passes.md#compare-light-and-bsdf-sampling-with-mis),
   added with the template.
 
 ## RT1 profile split and identity

@@ -12,7 +12,7 @@ that can move behind the camera and still cast a shadow.
 This page owns the composition and planning decisions. Names and examples
 below describe proposed contracts. For shipping syntax use the
 [authoring guide](../development/render-graph-authoring.md#author-scene-aware-ray-shaders).
-The current [custom traversal](../development/render-graph-authoring.md#reuse-ray-callbacks-in-compute-pipelines)
+The current [custom traversal](../development/render-graph-ray-passes.md#reuse-ray-callbacks-in-compute-pipelines)
 still returns a packed World triangle. Adding a new traversal flag alone
 cannot represent this scene.
 
@@ -51,8 +51,8 @@ for the example of integrating light sampling and continuation in one loop.
 **Partly implemented** · [Implementation milestone #4707](https://github.com/The-Ludus-Project/Ludus/issues/4707)
 · [Editor exercise](rendering-workflows.md#follow-a-stage-2-binding-from-the-world-to-lusl)
 
-The [exclusive direction proposal](../development/render-graph-authoring.md#bind-a-direction-proposal)
-supports [nested role and class resolution](../development/render-graph-authoring.md#resolve-proposals-by-scene-role)
+The [exclusive direction proposal](../development/render-graph-ray-passes.md#bind-a-direction-proposal)
+supports [nested role and class resolution](../development/render-graph-ray-passes.md#resolve-proposals-by-scene-role)
 for scene compute. [Mixed query collections](../development/render-graph-authoring.md#reduce-mixed-scene-queries)
 bind the built-in surface and blocker reducers. Editor inspection below remains proposed.
 
@@ -66,7 +66,7 @@ requires a different implementation for each boundary representation.
 
 | Available in the authoring guide | Stage 2 extends it to |
 | --- | --- |
-| [Exclusive triangle traversal slots](../development/render-graph-authoring.md#bind-triangle-query-providers) and their component dependencies | [A project direction proposal with paired density evaluation](../development/render-graph-authoring.md#bind-a-direction-proposal) in shader manifest v2 |
+| [Exclusive triangle traversal slots](../development/render-graph-ray-passes.md#bind-triangle-query-providers) and their component dependencies | [A project direction proposal with paired density evaluation](../development/render-graph-ray-passes.md#bind-a-direction-proposal) in shader manifest v2 |
 | [Scene query v2](../development/render-graph-authoring.md#query-scenes-through-interface-v2) with a finite list of built-in representations | Independently authored providers and reducers over admitted data |
 | [Scene roles](../development/render-graph-authoring.md#declare-scene-domains-per-role) and [empty raster work](../development/render-graph-authoring.md#empty-work) in direct, ordered and merged execution | Effect checks for other operations and custom reducers |
 | [Matched primary visibility](../development/render-graph-authoring.md#share-primary-interactions-between-hybrid-visibility-and-ray-only-paths) and [separate detector power](../development/render-graph-diffraction-templates.md#measure-a-field-on-a-virtual-detector) | Checked composition of estimates of a common measurement |
@@ -276,7 +276,7 @@ and [LUSL constraints](../modules/tooling/shader-language.md#concepts-and-specia
 The package supplies concrete types. The compiler can emit calls for several
 providers in one wrapper. LUSL interface values do not need runtime dispatch.
 
-**Delivered first profile.** [Triangle query providers](../development/render-graph-authoring.md#bind-triangle-query-providers)
+**Delivered first profile.** [Triangle query providers](../development/render-graph-ray-passes.md#bind-triangle-query-providers)
 ([#3683](https://github.com/The-Ludus-Project/Ludus/issues/3683)) implement
 steps 1–5 below for one exclusive `SceneTraversal` slot over packed World
 triangles. A finite explicit tuple, or the slot default, binds one provider and
@@ -597,7 +597,7 @@ one bounded field, a rounded box, that keeps its occlusion role while its edges
 are excluded or reported as unsupported. See
 [Trace bounded distance fields](../development/render-graph-authoring.md#trace-bounded-distance-fields).
 
-For [slice sampling](../development/render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling),
+For [slice sampling](../development/render-graph-ray-passes.md#sample-a-directional-luminaire-with-slice-sampling),
 first choose the random variable and measure. Sampling the emitter point
 for an incoherent extended source can leave all coherent edge terms inside
 one deterministic connection. Sampling one edge and squaring its weighted
@@ -705,7 +705,7 @@ Keep the existing finite scenes available throughout.
 | Viewer | Inspection camera, exposure and displayed quantity | A view of an existing result |
 
 Start with one coherent point light, one wavelength, a thin absorbing mask
-and a passive planar detector. The [World optical queries](../development/render-graph-authoring.md#resolve-world-optical-geometry)
+and a passive planar detector. The [World optical queries](../development/render-graph-ray-passes.md#resolve-world-optical-geometry)
 use the detector control in metres. A source or graph wavelength of zero
 inherits it. Reject a conflicting explicit wavelength before measuring. The
 measured wavelength applies to the incident field and every path and stays

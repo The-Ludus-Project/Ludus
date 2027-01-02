@@ -15,7 +15,7 @@ class RenderGraphDocument;
 struct RenderScene;
 
 /// The World inputs the luminaire check reads, summarised from the viewport's extracted scene. The
-/// slice-sampling-luminaire template lights surfaces with the World's luminaires only (see render-graph-authoring.md,
+/// slice-sampling-luminaire template lights surfaces with the World's luminaires only (see render-graph-ray-passes.md,
 /// "Sample a directional luminaire with slice sampling"); the World's emitters, lights and environment do not.
 struct RenderGraphLuminaireWorld final
 {

@@ -1383,7 +1383,7 @@ out-of-range resource accesses. [Group barrier reference](https://learn.microsof
 
 The [point-neighbor kernel](../../modules/graphics/renderer/shaders/renderer_point_neighbors.lusl)
 shows a 1D bounds check. For a 2D example, the [generated scene compute
-entry point](render-graph-authoring.md#author-scene-compute-passes) handles
+entry point](render-graph-ray-passes.md#author-scene-compute-passes) handles
 dispatch coordinates and edge groups before calling authored shader functions.
 
 Try manual ID arithmetic only for a measured kernel on a named target, with
