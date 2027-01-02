@@ -2534,7 +2534,7 @@ device's compute, storage and attachment capabilities and the package's
 target-specific artifacts. The device selection is independent of authored
 state. Activation reports preparation failures for the selected candidate and
 keeps the previous drawable generation. See
-[Choose a browser raster fallback](../development/render-graph-authoring.md#choose-a-browser-raster-fallback).
+[Choose a browser raster fallback](../development/render-graph-shader-editing.md#choose-a-browser-raster-fallback).
 
 Keep connection policy, compilation choice and effects separate:
 
@@ -3058,7 +3058,7 @@ analysis can produce cascades. Resource lowering remains transactional and
 fail-fast. The editor displays each structured issue once with expected/actual
 values and repair guidance, and navigation rings its port or focuses the shared
 canvas field control without editing the document. See the
-[mapped diagnostics contract](../development/render-graph-authoring.md#mapped-diagnostics)
+[mapped diagnostics contract](../development/render-graph-shader-editing.md#mapped-diagnostics)
 for payload fields and limits. Removing a connected port reports the affected
 links and requires an explicit draft edit rather than silently retargeting them.
 Shader assignments open their source in the existing source editor. Stage
@@ -3270,7 +3270,7 @@ architecture fits Ludus or that current features exist on our pinned tools.
   I3D 2018, slides 58–66, for separating project control of passes from native
   culling and drawing, and illustrating pipelines with different hardware
   requirements. In Ludus, the project can author a compute configuration and
-  [ordered raster alternatives](../development/render-graph-authoring.md#choose-a-browser-raster-fallback)
+  [ordered raster alternatives](../development/render-graph-shader-editing.md#choose-a-browser-raster-fallback)
   over the same World. When WebGL 2 cannot run the request, the renderer selects
   the first compatible alternative or reports the missing capabilities. The
   saved request survives so a later WebGPU launch can use it again.
@@ -3327,7 +3327,7 @@ depth writes and the Renderer’s six-location static instance interface. A fini
 reverse-Z camera draws the mirrored Greater comparison when every pass is a raster
 scene pass outside the visibility codec or an image operation
 (`RenderGraph::CanUseReverseDepth`), and the exactly equivalent conventional camera
-otherwise; see the [World viewport preview](../development/render-graph-canvas.md#preview-a-cooked-generation).
+otherwise; see the [World viewport preview](../development/render-graph-shader-editing.md#preview-a-cooked-generation).
 Within a material family, ColorAndDepth and DepthOnly share the exact geometry stage;
 opaque depth fixtures qualify the authored void coverage function. Transparency,
 deformation, arbitrary vertex layouts, infinite-far cameras, imported images and
@@ -3419,7 +3419,7 @@ boundary and its GPU uses retire through RHI completion; GameHost quiescence
 remains a separate obligation. Parameter migration keeps values only for equal
 field identity and type, requires explicit defaults for added or changed fields
 and reports dropped values; it never writes sources. See
-[RG3 usage and evidence](../development/render-graph-authoring.md#edit-and-reload-graphs-rg3).
+[RG3 usage and evidence](../development/render-graph-shader-editing.md#edit-and-reload-graphs-rg3).
 Version 4 extends each resource with a view scale numerator/denominator; zero
 numerator preserves fixed extents. Versions 2 and 3 decode as fixed-size plans.
 Version 3 appends a bounded UTF-8 name for each executable authored pass, shared

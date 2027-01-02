@@ -109,7 +109,7 @@ runtime state or drawable viewport.
 
 See the existing [project setup](../development/project-sdk-workflow.md),
 [live game editing](../development/project-live-reload.md) and
-[shader authoring](../development/render-graph-authoring.md) owners for shared
+[shader authoring](../development/render-graph-shader-editing.md) owners for shared
 contracts. Windows support must extend those workflows rather than duplicate
 their project model or introduce a separate compiler pipeline per editor.
 

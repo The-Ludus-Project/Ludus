@@ -68,6 +68,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Control rendering from scripts and C++](development/render-scripts.md)
 - [Default clustered deferred lighting](development/default-render-graph.md)
 - [Edit graphs on the canvas](development/render-graph-canvas.md)
+- [Edit, build and preview graph shaders](development/render-graph-shader-editing.md)
 - [Execute a triangle ray pipeline](development/render-graph-ray-passes.md)
 - [Filesystem measurements](development/filesystem-benchmark.md)
 - [Game release setup, packaging and publishing](development/editor-game-releases.md)

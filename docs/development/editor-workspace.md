@@ -829,7 +829,7 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   viewport or cancels a held drag or terrain stroke.
 - **Tools → Options...** edits editor preferences. Its **Render Graph** page
   holds the advanced shader-tool overrides and the native shader worker socket
-  ([build settings](render-graph-authoring.md#build-settings)). Its **General**
+  ([build settings](render-graph-shader-editing.md#build-settings)). Its **General**
   page turns the [startup sound](#startup-sound) on or off.
 
 Layout preferences are local to this computer. The window's tool-window layout
@@ -3819,7 +3819,7 @@ Then set the real values in the inspector. The **Renderable** section shows a
 authored value. Save the World to keep the edit. An old cook whose names file
 lists no uniform fields asks you to recook the graph instead. The renderer side
 of this lookup is
-[`RenderGraphActivation::AdmitNamedUniforms`](render-graph-authoring.md#runtime-generations-and-activation).
+[`RenderGraphActivation::AdmitNamedUniforms`](render-graph-shader-editing.md#runtime-generations-and-activation).
 
 Each of the graph's techniques draws at most 16 distinct combinations of
 per-draw values; objects with equal values share one. When a World uses more,

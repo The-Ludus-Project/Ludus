@@ -18,8 +18,8 @@ tasks without changing projects, permissions or editing modes.
 ## Start with a control
 
 **Today.** Save a World and choose a graph configuration and output. Use
-[Open Source and Shader API](../development/render-graph-canvas.md#edit-shader-sources-inside-ludus)
-to inspect the selected program. [Validate or build the draft](../development/render-graph-authoring.md#validate-build-and-cook-a-draft)
+[Open Source and Shader API](../development/render-graph-shader-editing.md#edit-shader-sources-inside-ludus)
+to inspect the selected program. [Validate or build the draft](../development/render-graph-shader-editing.md#validate-build-and-cook-a-draft)
 without replacing the saved sources. Save and preview the intended version
 before [comparing graph outputs](../development/editor-workspace.md#compare-several-render-graphs).
 Keep the baseline, camera and original result.

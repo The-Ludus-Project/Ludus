@@ -6,7 +6,7 @@
 // SDK and the editor's prepared tools. These settings are the advanced manual overrides
 // and the optional native shader worker, edited in Tools > Options and applied by
 // RendererWorkspace to the next build. See
-// docs/development/render-graph-authoring.md#build-settings.
+// docs/development/render-graph-shader-editing.md#build-settings.
 
 #include <QString>
 

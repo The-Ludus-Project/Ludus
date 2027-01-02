@@ -5,7 +5,7 @@
 // Like Visual Studio's Options dialog: a page list beside the selected page. It edits a
 // copy of editor-wide preferences; the shell applies the result only when the dialog is
 // accepted. The Render Graph page holds the build settings that used to be the Renderer
-// document's Build Settings tab (docs/development/render-graph-authoring.md#build-settings);
+// document's Build Settings tab (docs/development/render-graph-shader-editing.md#build-settings);
 // the native editor's General page holds the startup sound
 // (docs/development/editor-workspace.md#startup-sound).
 

@@ -2095,8 +2095,8 @@ generated `.lusl.slang` module stays Slang):
   formatter in process as one undoable edit. Every cursor, selection and fold
   stays with its code, in each view of the file. A source that does not lex is
   retained, with the reason in the status bar. See
-  [Format shader source](../../development/render-graph-canvas.md#format-shader-source).
-- **[Automatic formatting](../../development/render-graph-canvas.md#automatic-shader-formatting)**
+  [Format shader source](../../development/render-graph-shader-editing.md#format-shader-source).
+- **[Automatic formatting](../../development/render-graph-shader-editing.md#automatic-shader-formatting)**
   in the desktop editor can restrict a save to changed shader units and format
   completed statements and blocks while typing. Choose these options separately
   for LUSL and Slang in the source context menu.

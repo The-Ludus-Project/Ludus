@@ -133,7 +133,7 @@ class WorldDataWorld;
 // commands call its operations. Its node inspector and preview are panels the shell
 // moves into the Properties and Render Preview tool windows (TakeInspectorPanel and
 // TakePreviewPanel), and Tools > Options edits its build settings.
-// See docs/development/render-graph-authoring.md#edit-and-reload-graphs-rg3,
+// See docs/development/render-graph-shader-editing.md#edit-and-reload-graphs-rg3,
 // docs/development/render-graph-canvas.md#node-canvas-and-preview-rg3b,
 // docs/development/render-graph-authoring.md#start-customizing-the-renderer and
 // docs/development/editor-workspace.md#workspace-layout.

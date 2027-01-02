@@ -29,8 +29,8 @@ Next, open a World viewport and choose **Build & Preview**. The result appears i
 **Render Preview** tool window. The editor detects the
 selected project's SDK shader helper and prepared shader compiler automatically;
 SPIR-V/GLSL dependencies are detected only when the graph declares those targets. See
-[editing and building](render-graph-authoring.md#edit-and-reload-graphs-rg3) and the
-[preview's supported rendering profile](render-graph-canvas.md#preview-a-cooked-generation).
+[editing and building](render-graph-shader-editing.md#edit-and-reload-graphs-rg3) and the
+[preview's supported rendering profile](render-graph-shader-editing.md#preview-a-cooked-generation).
 Creation and building do not change the game's selected runtime renderer.
 
 From a checkout, use `./scripts/ludus`; after installation use `ludus`:
@@ -1201,7 +1201,7 @@ Local qualification uses warning-clean Clang 18 production code, pinned Slang
 Metal/WGSL and Metal pixel regressions. CI additionally compiles/renders the
 SPIR-V/Vulkan profile and qualifies installed SPIR-V/WGSL/GLSL headers. WGSL
 stage admission alone does not establish browser runtime graph execution. The
-installed RG3 runtime fixture (see [RG3 acceptance evidence](render-graph-authoring.md#rg3-acceptance-evidence))
+installed RG3 runtime fixture (see [RG3 acceptance evidence](render-graph-shader-editing.md#rg3-acceptance-evidence))
 also executes a compiled-header graph on WebGPU in the browser CI job. The RG2
 Renderer unit suite also passes UBSan locally; ASan still stalls before
 main in an empty control executable on this host. RG2 WGSL stages pass pinned
