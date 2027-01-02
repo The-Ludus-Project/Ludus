@@ -1,4 +1,5 @@
 #include "internal/builtin_world.h"
+#include "internal/playable_world.h"
 #include "internal/preview_viewport.h"
 #include "internal/render_graph_extraction.h"
 #include "internal/render_preview.h"
@@ -19,6 +20,7 @@
 #include <ludus/content/sequence_content/sequence_edit.h>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/transform.hpp>
+#include <ludus/gameplay/playable_world/playable_snapshot.h>
 #include <ludus/gameplay/sequencer/scene_extraction.hpp>
 
 #include <ludus/graphics/rhi/rhi.h>
@@ -34,11 +36,14 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
 #include <QInputDialog>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -48,6 +53,8 @@
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QSlider>
+#include <QSpinBox>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -1116,6 +1123,381 @@ TEST_CASE("Proof framing separates size, angle and screen direction", "[editor][
     CHECK(MeasureSequenceFraming(box, projection, {0, 0, -2}).HasBounds == false);
 }
 #endif
+
+namespace
+{
+constexpr uint64 TAKE_SAMPLE_US = 20000;
+constexpr double TAKE_SHAKE_METRES = 0.01;
+
+/// Write a two-second synthetic slide of one metre with 5 Hz shake, lost tracking and two reference marks.
+QString WriteCameraTake(const QString& root, double trackingScale = 1)
+{
+    constexpr int SAMPLES = 101;
+    constexpr int LOST_FIRST = 60;
+    constexpr int LOST_END = 70;
+    constexpr double SHAKE_RADIANS_PER_SAMPLE = 2 * 3.14159265358979 * 5 * 0.02;
+    QJsonArray samples;
+    for (int index = 0; index < SAMPLES; ++index)
+    {
+        QJsonObject sample{{"capture_us"_L1, static_cast<qint64>(index * TAKE_SAMPLE_US)}};
+        if (index >= LOST_FIRST && index < LOST_END)
+        {
+            sample.insert("lost"_L1, true);
+        }
+        else
+        {
+            sample.insert("origin"_L1, 1);
+            sample.insert("position"_L1,
+                          QJsonArray{index * 0.01 * trackingScale,
+                                     TAKE_SHAKE_METRES * std::sin(SHAKE_RADIANS_PER_SAMPLE * index) * trackingScale,
+                                     0});
+            sample.insert("rotation"_L1, QJsonArray{0, 0, 0, 1});
+        }
+        samples.append(sample);
+    }
+    const auto mark = [](const char* label, int index) {
+        return QJsonObject{{"label"_L1, QString::fromLatin1(label)},
+                           {"capture_us"_L1, static_cast<qint64>(index * TAKE_SAMPLE_US)},
+                           {"position"_L1, QJsonArray{index * 0.01, 0, 0}},
+                           {"rotation"_L1, QJsonArray{0, 0, 0, 1}}};
+    };
+    const QJsonObject identityPose{{"position"_L1, QJsonArray{0, 0, 0}}, {"rotation"_L1, QJsonArray{0, 0, 0, 1}}};
+    const QJsonObject take{
+        {"format"_L1, "ludus.camera-take"_L1},
+        {"version"_L1, 1},
+        {"device"_L1,
+         QJsonObject{{"name"_L1, "Synthetic tracker"_L1},
+                     {"method"_L1, "Analytic slide"_L1},
+                     {"synthetic"_L1, true},
+                     {"maximum_gap_us"_L1, 100000},
+                     {"timing_uncertainty_us"_L1, 0}}},
+        {"lens"_L1, QJsonObject{{"policy"_L1, "sequence"_L1}}},
+        {"subject"_L1, QJsonArray{0, 0, -5}},
+        {"calibrations"_L1, QJsonArray{QJsonObject{{"origin"_L1, 1}, {"lens_to_device"_L1, identityPose}}}},
+        {"samples"_L1, samples},
+        {"marks"_L1, QJsonArray{mark("Crest", 22), mark("End", SAMPLES - 1)}},
+    };
+    const QString path = QDir(root).filePath(QStringLiteral("slide.camera-take.json"));
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    REQUIRE(file.write(QJsonDocument(take).toJson()) > 0);
+    return path;
+}
+} // namespace
+
+TEST_CASE("A handheld take is compared raw and stabilized, then added as one undoable camera",
+          "[editor][world][sequence-timeline][camera-take]")
+{
+    TimelineFixture fixture;
+    fixture.Open({});
+    fixture.Timeline.CreateSequence();
+    fixture.Trigger("worldSequenceAddCamera");
+    const QString path = WriteCameraTake(fixture.Root);
+    const sequence::SequenceDocument before = fixture.Save();
+    const ludus::gameplay::camera::CameraSample view = fixture.Preview().GetVisibleCameraSample();
+    const auto shownY = [&fixture]() { return fixture.Preview().GetVisibleCameraSample().Pose.Position.Y; };
+    const auto shownX = [&fixture]() { return fixture.Preview().GetVisibleCameraSample().Pose.Position.X; };
+
+    bool hasDialog = false;
+    bool isRejectedInPlace = false;
+    bool isViewKept = false;
+    double rawShake = 0;
+    double stabilizedShake = 1;
+    double originalShift = 1;
+    double soughtShift = 0;
+    QString report;
+    QString crest;
+    QStringList events;
+    QTimer::singleShot(0, &fixture.Timeline, [&]() {
+        QWidget* dialogOrNull = QApplication::activeModalWidget();
+        if (dialogOrNull == nullptr)
+        {
+            return;
+        }
+        hasDialog = true;
+        QComboBox& shown = fixture.Find<QComboBox>("cameraTakeView");
+        QSlider& time = fixture.Find<QSlider>("cameraTakeTime");
+        QPushButton& import = fixture.Find<QPushButton>("cameraTakeImport");
+        QPushButton& preview = fixture.Find<QPushButton>("cameraTakePreview");
+        report = fixture.Find<QLabel>("cameraTakeReport").text();
+        QTableWidget& table = fixture.Find<QTableWidget>("cameraTakeEvents");
+        for (int row = 0; row < table.rowCount(); ++row)
+        {
+            events.append(table.item(row, 1)->text());
+            crest = table.item(row, 1)->text() == QStringLiteral("Crest")
+                        ? table.item(row, 2)->text() + " / "_L1 + table.item(row, 3)->text()
+                        : crest;
+        }
+        // Raw, stabilized and original views of one time, a shake peak at 0.45 s of the two-second slide.
+        constexpr int PEAK = 225;
+        time.setValue(PEAK);
+        stabilizedShake = std::abs(shownY() - view.Pose.Position.Y);
+        shown.setCurrentIndex(1);
+        rawShake = std::abs(shownY() - view.Pose.Position.Y);
+        soughtShift = shownX() - view.Pose.Position.X;
+        shown.setCurrentIndex(0);
+        originalShift = std::abs(shownX() - view.Pose.Position.X);
+        CHECK(import.isEnabled() == false);
+        shown.setCurrentIndex(2);
+
+        // A budget the move cannot meet is refused here and keeps the last comparison visible.
+        QSpinBox& budget = fixture.Find<QSpinBox>("cameraTakeBudget");
+        const int accepted = budget.value();
+        const double shiftBefore = shownX();
+        budget.setValue(budget.minimum());
+        preview.click();
+        isRejectedInPlace =
+            import.isEnabled() == false && fixture.Find<QLabel>("cameraTakeReport").text().contains("keys"_L1) == true;
+        isViewKept = shownX() == shiftBefore;
+        budget.setValue(accepted);
+        preview.click();
+        if (import.isEnabled() == true)
+        {
+            import.click();
+        }
+        else
+        {
+            dialogOrNull->close();
+        }
+    });
+    fixture.Timeline.ImportCameraTake(path);
+    INFO(report.toStdString() << '\n' << events.join('\n'_L1).toStdString() << '\n' << crest.toStdString());
+    REQUIRE(hasDialog == true);
+    CHECK(rawShake > TAKE_SHAKE_METRES * 0.8);
+    CHECK(stabilizedShake < TAKE_SHAKE_METRES / 2);
+    CHECK(soughtShift == Catch::Approx(0.225).margin(0.01));
+    CHECK(originalShift < 1e-6);
+    CHECK(isRejectedInPlace == true);
+    CHECK(isViewKept == true);
+    REQUIRE(events.size() == 3);
+    CHECK(events[1].startsWith("Tracking lost"_L1) == true);
+    CHECK(crest.contains("mm"_L1) == true);
+    CHECK(crest.contains("of frame"_L1) == true);
+
+    const sequence::SequenceDocument imported = fixture.Save();
+    REQUIRE(imported.Bindings.GetSize() == before.Bindings.GetSize() + 1);
+    CHECK(imported.Bindings[0].BindingId == before.Bindings[0].BindingId);
+    CHECK(imported.Bindings[0].Camera == before.Bindings[0].Camera);
+    CHECK(TrackOf(imported, sequencer::SequenceChannel::CameraPosition).KeyCount > 2);
+    fixture.Trigger("worldSequenceUndoKey");
+    CHECK(fixture.Save().Bindings.GetSize() == before.Bindings.GetSize());
+}
+
+TEST_CASE("A scaled take offers the scale its marks measure, and a cancelled or broken take changes nothing",
+          "[editor][world][sequence-timeline][camera-take]")
+{
+    TimelineFixture fixture;
+    fixture.Open({});
+    fixture.Timeline.CreateSequence();
+    fixture.Trigger("worldSequenceAddCamera");
+    fixture.Save();
+    const QString clip = QDir(fixture.Root).filePath(QStringLiteral("clip.luseq.json"));
+    const QByteArray before = TimelineFixture::ReadBytes(clip);
+    const QString path = WriteCameraTake(fixture.Root, 0.8);
+    double fitted = 0;
+    QTimer::singleShot(0, &fixture.Timeline, [&]() {
+        QWidget* dialogOrNull = QApplication::activeModalWidget();
+        if (dialogOrNull != nullptr)
+        {
+            fixture.Find<QPushButton>("cameraTakeFitScale").click();
+            fitted = fixture.Find<QDoubleSpinBox>("cameraTakeScale").value();
+            dialogOrNull->close();
+        }
+    });
+    fixture.Timeline.ImportCameraTake(path);
+    CHECK(fitted == Catch::Approx(1.25).margin(0.02));
+    fixture.Save();
+    CHECK(TimelineFixture::ReadBytes(clip) == before);
+
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    REQUIRE(file.write("{\"format\": \"ludus.camera-take\", \"version\": 9}") > 0);
+    file.close();
+    fixture.Timeline.ImportCameraTake(path);
+    CHECK(fixture.ProblemText().contains("not imported"_L1) == true);
+    fixture.Save();
+    CHECK(TimelineFixture::ReadBytes(clip) == before);
+}
+
+TEST_CASE("The handheld fixture replays in the viewport and is packaged as the same camera clip",
+          "[editor][world][sequence-timeline][camera-take][gpu]")
+{
+    constexpr int WIDTH = 640;
+    // The toolbar takes 38 pixels, so the picture is 640 by 360 like the packaged one.
+    constexpr int HEIGHT = 398;
+    constexpr int TIMEOUT_MILLISECONDS = 120'000;
+    // Set LUDUS_EDITOR_CAMERA_TAKE_CAPTURE to keep the images and the prepared snapshot.
+    const QString capture = qEnvironmentVariable("LUDUS_EDITOR_CAMERA_TAKE_CAPTURE");
+    const ludus::editor::tests::ScopedViewportMode mode(QByteArrayLiteral("offscreen"));
+    ludus::graphics::rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            ludus::graphics::rhi::Shutdown();
+        }
+    } guard;
+    TimelineFixture fixture(true);
+    const QDir repository(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT));
+    QJsonObject room = QJsonDocument::fromJson(TimelineFixture::ReadBytes(repository.filePath(
+                                                   "examples/locked-door-room/worlds/locked-door.world.json"_L1)))
+                           .object();
+    QJsonArray entities = room.value("entities"_L1).toArray();
+    for (QJsonValueRef value : entities)
+    {
+        QJsonObject entity = value.toObject();
+        QJsonObject components = entity.value("components"_L1).toObject();
+        if (components.contains("interactBehavior"_L1) == true)
+        {
+            // The door panel starts the handheld shot instead of opening the door.
+            components.remove("interactBehavior"_L1);
+            components.insert("interactSequence"_L1, QJsonObject{{"clip"_L1, "clip.luseq.json"_L1}, {"reach"_L1, 2}});
+            entity.insert("components"_L1, components);
+            value = entity;
+        }
+    }
+    room.insert("entities"_L1, entities);
+    QString error;
+    const bool isLoaded = fixture.World.Load(QJsonDocument(room).toJson(), error);
+    INFO(error.toStdString());
+    REQUIRE(isLoaded == true);
+    fixture.Open({});
+
+    PreviewViewport& viewport = fixture.Viewport();
+    RenderPreview& preview = fixture.Preview();
+    viewport.resize(WIDTH, HEIGHT);
+    viewport.show();
+    preview.SetShading(PreviewShading::Lit);
+    REQUIRE(preview.Start() == true);
+    static_cast<void>(QTest::qWaitFor([&]() { return viewport.PresentedFrames() >= 2 || preview.Running() == false; },
+                                      TIMEOUT_MILLISECONDS));
+    const bool hasImages = preview.HasDevice() == true && viewport.PresentedFrames() >= 2;
+    QWidget* canvasOrNull = viewport.findChild<QWidget*>(QStringLiteral("LudusOffscreenViewport"));
+    const auto save = [&](QWidget* widget, const QString& name) {
+        if (capture.isEmpty() == false)
+        {
+            CHECK(widget->grab().save(QDir(capture).filePath(name + ".png"_L1)) == true);
+        }
+    };
+    const auto saveViewport = [&](const QString& name) {
+        if (hasImages == true && canvasOrNull != nullptr)
+        {
+            CHECK(QTest::qWaitFor(
+                      [&]() {
+                          return viewport.GetPresentedWorldLightingFrame().SequenceRevision ==
+                                 preview.GetSequencePreviewRevision();
+                      },
+                      TIMEOUT_MILLISECONDS) == true);
+            save(canvasOrNull, name);
+        }
+    };
+
+    fixture.Timeline.CreateSequence();
+    bool isImported = false;
+    QString report;
+    QTimer::singleShot(0, &fixture.Timeline, [&]() {
+        QWidget* dialogOrNull = QApplication::activeModalWidget();
+        if (dialogOrNull == nullptr)
+        {
+            return;
+        }
+        // The tracker measured 1.5 % short. Its marks recover the scale.
+        fixture.Find<QPushButton>("cameraTakeFitScale").click();
+        CHECK(fixture.Find<QDoubleSpinBox>("cameraTakeScale").value() == Catch::Approx(1 / 0.985).margin(0.002));
+        fixture.Find<QPushButton>("cameraTakePreview").click();
+        // Mark D, 2.4 s into the six-second take, has the largest shake of the eight marks.
+        constexpr int MARK_D = 400;
+        fixture.Find<QSlider>("cameraTakeTime").setValue(MARK_D);
+        QComboBox& shown = fixture.Find<QComboBox>("cameraTakeView");
+        shown.setCurrentIndex(1);
+        saveViewport(QStringLiteral("raw"));
+        shown.setCurrentIndex(2);
+        saveViewport(QStringLiteral("stabilized"));
+        report = fixture.Find<QLabel>("cameraTakeReport").text();
+        save(dialogOrNull, QStringLiteral("dialog"));
+        if (capture.isEmpty() == false)
+        {
+            // The path each view actually shows, for the documentation's chart.
+            QFile path(QDir(capture).filePath("path.csv"_L1));
+            REQUIRE(path.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
+            for (const int view : {1, 2})
+            {
+                shown.setCurrentIndex(view);
+                for (int step = 0; step <= fixture.Find<QSlider>("cameraTakeTime").maximum(); ++step)
+                {
+                    fixture.Find<QSlider>("cameraTakeTime").setValue(step);
+                    const math::Vector3d position = preview.GetVisibleCameraSample().Pose.Position;
+                    path.write(QStringLiteral("%1,%2,%3,%4,%5\n")
+                                   .arg(view)
+                                   .arg(step)
+                                   .arg(position.X, 0, 'f', 6)
+                                   .arg(position.Y, 0, 'f', 6)
+                                   .arg(position.Z, 0, 'f', 6)
+                                   .toUtf8());
+                }
+            }
+        }
+        QPushButton& import = fixture.Find<QPushButton>("cameraTakeImport");
+        isImported = import.isEnabled();
+        isImported == true ? import.click() : static_cast<void>(dialogOrNull->close());
+    });
+    fixture.Timeline.ImportCameraTake(
+        repository.filePath("tests/fixtures/camera_take/handheld-dolly.camera-take.json"_L1));
+    INFO(report.toStdString() << fixture.ProblemText().toStdString());
+    REQUIRE(isImported == true);
+    const sequence::SequenceDocument saved = fixture.Save();
+    REQUIRE(saved.Bindings.GetSize() == 1);
+    // The viewport keeps looking through the imported camera, back at the playhead.
+    const math::Vector3d start = preview.GetVisibleCameraSample().Pose.Position;
+    CHECK(start.X == Catch::Approx(-1.1));
+    CHECK(start.Y == Catch::Approx(1.5));
+    CHECK(start.Z == Catch::Approx(0.7));
+
+    // Play receives the saved camera keys alone: no take, tracker or animated object.
+    const QString output = QDir(fixture.Root).filePath(QStringLiteral("room.luplay"));
+    const bool isPrepared = PrepareSavedPlayableWorld(fixture.Root, "room.world.json"_L1, "raster"_L1, output, error);
+    INFO(error.toStdString());
+    REQUIRE(isPrepared == true);
+    const QByteArray bytes = TimelineFixture::ReadBytes(output);
+    ludus::first_person::PlayableSnapshot snapshot;
+    REQUIRE(
+        ludus::first_person::DecodePlayableSnapshot(
+            {reinterpret_cast<const ludus::foundation::uint8*>(bytes.constData()), static_cast<usize>(bytes.size())},
+            snapshot) == true);
+    REQUIRE(snapshot.Sequences.GetSize() == 1);
+    CHECK(snapshot.Sequences[0].Objects.IsEmpty() == true);
+    // The panel is a built-in cube. Interact reaches it at its own transform.
+    CHECK(snapshot.Sequences[0].PivotToWorld.Translation.X == Catch::Approx(1.2));
+    CHECK(snapshot.Sequences[0].PivotToWorld.Translation.Z == Catch::Approx(-4.8));
+    ludus::content::Bytes cooked;
+    sequence::SequenceContentError problem;
+    REQUIRE(sequence::TryCookSequence(saved, cooked, problem) == sequence::SequenceContentStatus::Success);
+    const QByteArray savedClip(reinterpret_cast<const char*>(cooked.Data().data()),
+                               static_cast<qsizetype>(cooked.Data().size()));
+    const QByteArray playedClip(reinterpret_cast<const char*>(snapshot.Sequences[0].Clip.GetData()),
+                                static_cast<qsizetype>(snapshot.Sequences[0].Clip.GetSize()));
+    const bool isSameClip = savedClip == playedClip;
+    CHECK(isSameClip == true);
+    if (capture.isEmpty() == false)
+    {
+        QFile::remove(QDir(capture).filePath("room.luplay"_L1));
+        CHECK(QFile::copy(output, QDir(capture).filePath("room.luplay"_L1)) == true);
+    }
+    for (const QString& seconds : {QStringLiteral("0"),
+                                   QStringLiteral("1.6"),
+                                   QStringLiteral("3.2"),
+                                   QStringLiteral("4"),
+                                   QStringLiteral("5.2")})
+    {
+        fixture.Seek(seconds + " s"_L1);
+        saveViewport(QStringLiteral("editor-") + seconds);
+    }
+    fixture.CheckWorldUnchanged();
+    if (hasImages == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No Vulkan device (install lavapipe for the viewport images)");
+    }
+}
 
 TEST_CASE("Two objects and a camera animate together while one track is edited, muted and undone",
           "[editor][world][sequence-timeline]")

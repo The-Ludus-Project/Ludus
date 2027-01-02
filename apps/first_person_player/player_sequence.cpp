@@ -237,6 +237,11 @@ bool PlayerSequences::Open(const PlayableSnapshot& snapshot, const PlayerScene& 
     }
     for (const PlayerSequenceBinding& binding : snapshot.Sequences)
     {
+        if (binding.Objects.IsEmpty() == true)
+        {
+            // PlayerCameraShots owns clips that move only the camera.
+            continue;
+        }
         sequence::SequenceDocument document;
         sequence::SequenceContentError error;
         if (sequence::TryDecodeSequence({binding.Clip.GetData(), binding.Clip.GetSize()}, document, error) !=

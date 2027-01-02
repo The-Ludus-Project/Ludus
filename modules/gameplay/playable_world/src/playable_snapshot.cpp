@@ -765,11 +765,16 @@ bool ReadSequenceBinding(JsonValue value,
     binding.Entity = entity;
     uint64 target = 0;
     const JsonValue objects = value.Get("objects");
+    // A clip without objects moves only the camera, so its entity needs no rendered target.
+    const bool isCamera = objects.Array() == true && objects.Count() == 0;
     std::string_view owner;
-    if (value.Fields({"clip", "target", "reach", "objects", "pivotToWorld", "worldToRest"}) == false ||
-        value.Get("target").Integer(target) == false || target >= sceneObjects.Count() ||
-        sceneObjects.At(static_cast<usize>(target)).Get("entity").String(owner) == false || owner != entity ||
-        ReadScalar(value.Get("reach"), binding.ReachMetres) == false ||
+    const bool hasOwner =
+        isCamera == true
+            ? value.Fields({"clip", "reach", "objects", "pivotToWorld", "worldToRest"}) == true
+            : value.Fields({"clip", "target", "reach", "objects", "pivotToWorld", "worldToRest"}) == true &&
+                  value.Get("target").Integer(target) == true && target < sceneObjects.Count() &&
+                  sceneObjects.At(static_cast<usize>(target)).Get("entity").String(owner) == true && owner == entity;
+    if (hasOwner == false || ReadScalar(value.Get("reach"), binding.ReachMetres) == false ||
         binding.ReachMetres < format::MIN_PLAYABLE_INTERACT_REACH_METRES ||
         binding.ReachMetres > format::MAX_PLAYABLE_INTERACT_REACH_METRES ||
         ReadAffineFrame(value.Get("pivotToWorld"), binding.PivotToWorld) == false ||
@@ -780,7 +785,7 @@ bool ReadSequenceBinding(JsonValue value,
     {
         return false;
     }
-    bool hasTarget = false;
+    bool hasTarget = isCamera;
     for (usize index = 0; index < objects.Count(); ++index)
     {
         uint64 object = 0;

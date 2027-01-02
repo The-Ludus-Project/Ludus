@@ -117,7 +117,7 @@ bool PlayerRenderer::MeasureRaster(rhi::SurfaceHandle surface,
         }
     }
     Array<uint8> pixels;
-    if (readTrialFrame(pixels) == false)
+    if (ReadTrialFrame(pixels) == false)
     {
         return false;
     }
@@ -155,7 +155,7 @@ bool PlayerRenderer::MeasureRaster(rhi::SurfaceHandle surface,
         }
         Array<uint8> retained;
         if (status != Status::InvalidDescription || mGraph.GetDrawableSceneRevision() != revision ||
-            Present(surface) != Status::Ready || readTrialFrame(retained) == false || (retained == pixels) == false)
+            Present(surface) != Status::Ready || ReadTrialFrame(retained) == false || (retained == pixels) == false)
         {
             return false;
         }
@@ -179,56 +179,5 @@ bool PlayerRenderer::MeasureRaster(rhi::SurfaceHandle surface,
     };
     return destination.Publish("frame.rgba", {pixels.GetData(), pixels.GetSize()}, options).Published == true &&
            destination.Publish("timings.json", report, options).Published == true;
-}
-
-bool PlayerRenderer::readTrialFrame(Array<uint8>& outPixels) noexcept
-{
-    rhi::TextureHandle output;
-    rhi::TextureAspect aspect;
-    const usize rowBytes = static_cast<usize>(mWidth) * content::scene_format::TEXEL_BYTES;
-    if (outPixels.TryResize(rowBytes * mHeight) == false ||
-        mGraph.GetExport(mColorResource, output, aspect) != Status::Ready)
-    {
-        return false;
-    }
-    rhi::LifetimeCapabilities capabilities;
-    constexpr usize STAGING_ROW_ALIGNMENT = 256;
-    const usize pitch = (rowBytes + STAGING_ROW_ALIGNMENT - 1) / STAGING_ROW_ALIGNMENT * STAGING_ROW_ALIGNMENT;
-    if (rhi::GetLifetimeCapabilities(mDevice, capabilities) != Status::Ready || capabilities.TransferBytes < pitch)
-    {
-        return false;
-    }
-    const usize rowsPerSlice = capabilities.TransferBytes / pitch;
-    for (usize y = 0; y < mHeight; y += rowsPerSlice)
-    {
-        const usize rows = mHeight - y < rowsPerSlice ? mHeight - y : rowsPerSlice;
-        rhi::ReadbackTicket ticket;
-        const rhi::TextureRegion region
-        {
-            .Y = static_cast<uint32>(y),
-            .Width = mWidth,
-            .Height = static_cast<uint32>(rows),
-        };
-        Status status = rhi::RequestTextureReadback(mDevice, output, region, rowBytes, ticket);
-        if (status != Status::Ready && status != Status::Pending)
-        {
-            return false;
-        }
-        const uint64 start = time::NowTicks();
-        while (status == Status::Pending && time::NowTicks() - start < TIMEOUT)
-        {
-            static_cast<void>(rhi::PollLifetime(mDevice));
-            status = rhi::GetStatus(mDevice, ticket);
-            threading::YieldThread();
-        }
-        const bool isRead =
-            status == Status::Ready &&
-            rhi::CopyReadback(mDevice, ticket, outPixels.GetData() + y * rowBytes, rows * rowBytes) == Status::Ready;
-        if (rhi::Release(mDevice, ticket) != Status::Ready || isRead == false)
-        {
-            return false;
-        }
-    }
-    return true;
 }
 } // namespace ludus::first_person

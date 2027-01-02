@@ -4,13 +4,11 @@
 #include <ludus/gameplay/playable_world/playable_rain.h>
 
 #include "player_file.h"
-#include "player_view.h"
 
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/logging/log.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/math/matrix.hpp>
-#include <ludus/foundation/math/projection.hpp>
 #include <ludus/foundation/math/quaternion.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/gameplay/weather/weather_simulation.h>
@@ -206,7 +204,8 @@ bool PlayerWorld::Open(rhi::DeviceHandle device,
     if (Scene.Build(Snapshot) == false || Simulation.Fluids.Open(Snapshot, Scene.Meshes, Scene.Items) == false ||
         Simulation.Voxels.Open(Snapshot.VoxelGrids.AsView(), Scene) == false ||
         Behavior.Open(Snapshot, Scene) == false || Sequences.Open(Snapshot, Scene) == false ||
-        Switches.Open(Snapshot, Scene) == false || Flashlight.Open(Snapshot, Spawn, previous, Scene) == false ||
+        CameraShots.Open(Snapshot) == false || Switches.Open(Snapshot, Scene) == false ||
+        Flashlight.Open(Snapshot, Spawn, previous, Scene) == false ||
         Pickups.Open(routeOrNull != nullptr ? routeOrNull->GetPickups() : BorrowedView<WorldPickup>{},
                      Snapshot,
                      Scene,
@@ -247,31 +246,25 @@ bool PlayerWorld::SampleEarthSky(float64 utcDays) noexcept
 bool PlayerWorld::BuildView(const rhi::FrameTarget& target, float64 elapsed, rr::ViewDescription& outView) noexcept
 {
     rr::ViewDescription view;
-    math::Quaternion orientation;
-    if (camera::TryComputeControlOrientation(Aim, orientation) != camera::CameraStatus::Success)
+    camera::CameraPose pose{ .Position = EyeWorld };
+    if (camera::TryComputeControlOrientation(Aim, pose.Orientation) != camera::CameraStatus::Success)
     {
         return false;
     }
-    view.CameraForward = math::Rotate(orientation, {0, 0, -1});
-    view.CameraPosition = {static_cast<float32>(EyeWorld.X),
-                           static_cast<float32>(EyeWorld.Y),
-                           static_cast<float32>(EyeWorld.Z)};
-    Flashlight.Mount(view.CameraPosition, orientation, Scene);
-    math::Matrix4 worldToView;
-    math::Matrix4 viewToClip;
-    constexpr float32 NEAR_METRES = 0.05F;
-    constexpr float32 FAR_METRES = 10000.0F;
-    if (TryBuildPlayerWorldToView(view.CameraPosition, orientation, worldToView) != math::MathStatus::Success ||
-        math::TryPerspectiveReverseZ(Snapshot.Scene.VerticalFov,
-                                     static_cast<float32>(target.Width) / static_cast<float32>(target.Height),
-                                     NEAR_METRES,
-                                     FAR_METRES,
-                                     viewToClip) != math::MathStatus::Success)
+    // The player keeps holding the flashlight while a saved shot shows the World from elsewhere.
+    Flashlight.Mount(
+        {static_cast<float32>(EyeWorld.X), static_cast<float32>(EyeWorld.Y), static_cast<float32>(EyeWorld.Z)},
+        pose.Orientation,
+        Scene);
+    const camera::CameraSample* shotOrNull = CameraShots.GetViewOrNull();
+    const float32 verticalFov = shotOrNull != nullptr ? shotOrNull->Lens.VerticalFov : Snapshot.Scene.VerticalFov;
+    if (TryAimPlayerView(shotOrNull != nullptr ? shotOrNull->Pose : pose,
+                         verticalFov,
+                         static_cast<float32>(target.Width) / static_cast<float32>(target.Height),
+                         view) == false)
     {
         return false;
     }
-    view.Depth = rr::DepthConvention::ReverseZ;
-    view.WorldToClip = viewToClip * worldToView;
     view.Atmosphere = mAtmosphere;
     view.Rain = MakePlayableRain(Snapshot.Rain, Simulation.Weather);
     view.ShouldRenderRasterWater = Scene.HasProceduralWater;

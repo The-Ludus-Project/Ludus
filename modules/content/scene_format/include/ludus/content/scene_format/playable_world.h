@@ -102,7 +102,7 @@ inline constexpr std::string_view PLAYABLE_FLASHLIGHT_ACTION = "Flashlight (F)";
 inline constexpr std::string_view PLAYABLE_LANTERN_ACTION = "Lantern (L)";
 /// Optional Interact Behavior field naming the entity its script may open. Absent for a light-only behavior.
 inline constexpr std::string_view PLAYABLE_BEHAVIOR_DOOR = "door";
-/// Built-in World component that starts a saved rotation clip on a reachable fresh Interact press.
+/// Built-in World component that starts a saved rotation or camera clip on a reachable fresh Interact press.
 inline constexpr std::string_view PLAYABLE_INTERACT_SEQUENCE = "interactSequence";
 /// Authored and cooked entity field for an On Interact rule.
 inline constexpr std::string_view PLAYABLE_ON_INTERACT = "onInteract";

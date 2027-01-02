@@ -958,6 +958,17 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 motion = sample.Look;
                 controls.ShouldJump = false;
             }
+            constexpr float64 SHOT_SEEK_RATE = 4;
+            const bool isShotPlaying = world.CameraShots.IsPlaying();
+            const float32 shotSeek = sample.Right;
+            if (isShotPlaying == true)
+            {
+                // The player stands still behind a saved shot. Left and right scrub it instead.
+                motion = {};
+                sample.Forward = 0;
+                sample.Right = 0;
+                controls.ShouldJump = false;
+            }
             if (camera::TryAdvanceControlView(world.Aim,
                                               {{motion.Horizontal, motion.Vertical}, {}},
                                               LOOK_SETTINGS,
@@ -991,17 +1002,18 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             {
                 return false;
             }
-            const WorldDoorway* doorwayOrNull = routeOrNull != nullptr && hasPresented == true
+            const WorldDoorway* doorwayOrNull = routeOrNull != nullptr && hasPresented == true && isShotPlaying == false
                                                     ? routeOrNull->FindDoorway(world.GetIdentity(), world.EyeWorld)
                                                     : nullptr;
-            PickupBinding* pickupOrNull =
-                hasPresented == true && doorwayOrNull == nullptr && transition.IsActive() == false
-                    ? world.Pickups.FindReachableOrNull(world.EyeWorld, world.Walk)
-                    : nullptr;
+            PickupBinding* pickupOrNull = hasPresented == true && doorwayOrNull == nullptr &&
+                                                  transition.IsActive() == false && isShotPlaying == false
+                                              ? world.Pickups.FindReachableOrNull(world.EyeWorld, world.Walk)
+                                              : nullptr;
             const SwitchProbe switchProbe =
                 hasPresented == true ? world.Switches.Probe(world.EyeWorld, world.Walk) : SwitchProbe{};
             const bool hasInteractionEdge = hasPresented == true && interact.Pressed == true &&
-                                            doorwayOrNull == nullptr && transition.IsActive() == false;
+                                            doorwayOrNull == nullptr && transition.IsActive() == false &&
+                                            isShotPlaying == false;
             const bool hasUnclaimedEntityPress = hasInteractionEdge == true && pickupOrNull == nullptr;
             constexpr float64 MAX_INTERACT_REACH =
                 static_cast<float64>(content::scene_format::MAX_PLAYABLE_INTERACT_REACH_METRES);
@@ -1107,15 +1119,29 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 stagedPickupOrNull->SetExcluded(true, world.Scene);
                 hasFlashlightChange = world.Flashlight.StagePickup(*stagedPickupOrNull, world.Scene);
             }
-            const bool hasSequenceInteraction =
-                hasUnclaimedEntityPress == true &&
-                world.Sequences.Interact(
+            if (isShotPlaying == true && interact.Pressed == true)
+            {
+                world.CameraShots.Stop();
+            }
+            else if (isShotPlaying == true)
+            {
+                world.CameraShots.Seek(static_cast<float64>(shotSeek) * SHOT_SEEK_RATE * elapsed, simulationSeconds);
+            }
+            const float64 otherDistanceSquared =
+                isSwitchReachable == true ? switchProbe.DistanceSquared : behaviorDistanceSquared;
+            const float64 shotDistanceSquared =
+                world.CameraShots.GetReachableDistanceSquared(world.EyeWorld, otherDistanceSquared);
+            const bool hasObjectInteraction =
+                hasUnclaimedEntityPress == true && world.Sequences.Interact(
                 {
                     .EyeWorld = world.EyeWorld,
                     .SimulationSeconds = simulationSeconds,
-                    .OtherDistanceSquared =
-                        isSwitchReachable == true ? switchProbe.DistanceSquared : behaviorDistanceSquared,
+                    .OtherDistanceSquared = shotDistanceSquared,
                 }) == true;
+            const bool hasSequenceInteraction =
+                hasObjectInteraction == true ||
+                (hasUnclaimedEntityPress == true && shotDistanceSquared < otherDistanceSquared &&
+                 world.CameraShots.Start(world.EyeWorld, simulationSeconds) == true);
             const bool hasUnclaimedPress = hasUnclaimedEntityPress == true && hasSequenceInteraction == false;
             hasSwitchChange = hasUnclaimedPress == true && (isSwitchReachable == true || hasProjectBehavior == false) &&
                               world.Switches.Stage(switchProbe, inputStep, world.Scene) == true;
@@ -1135,6 +1161,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             }
             hasSequenceChange = world.Sequences.Stage(simulationSeconds, world.Scene, world.Walk);
         }
+        const bool hasShotChange =
+            world.CameraShots.Stage(simulationSeconds, static_cast<float32>(width) / static_cast<float32>(height));
         const bool hasInteractionLightChange =
             hasSwitchChange == true || behaviorStage.HasLightChange == true || hasFlashlightChange == true;
         const float64 utcDays = world.SkyClock.GetUtcDays(simulationSeconds);
@@ -1152,7 +1180,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         const bool hasInstanceChange = stagedPickupOrNull != nullptr || hasSequenceChange == true ||
                                        behaviorStage.HasDoorChange == true || hasBoxChange == true ||
                                        previousVoxelRevision != world.Simulation.Voxels.GetRevision();
-        const bool hasCameraChange = isResized == true || hasPresented == false || world.EyeWorld != priorEyeWorld ||
+        const bool hasCameraChange = isResized == true || hasPresented == false || hasShotChange == true ||
+                                     world.EyeWorld != priorEyeWorld ||
                                      (shouldSimulate == true && (motion.Horizontal != 0 || motion.Vertical != 0));
         const bool hasLightChange =
             hasInteractionLightChange == true || hasFlickerChange == true || hasSkyChange == true ||
@@ -1173,7 +1202,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         rr::ViewDescription view;
         if (hasRenderLogicChange == true || hasInstanceChange == true || hasInteractionLightChange == true ||
             hasFlickerChange == true || hasGeometryChange == true || isResized == true || hasPresented == false ||
-            world.EyeWorld != priorEyeWorld ||
+            hasShotChange == true || world.EyeWorld != priorEyeWorld ||
             (shouldSimulate == true &&
              (motion.Horizontal != 0 || motion.Vertical != 0 || world.HasAnimatedAtmosphere() == true)) ||
             hasSkyChange == true)
@@ -1206,6 +1235,15 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             {
                 world.Sequences.Finish(updated == rhi::RasterStatus::Ready, world.Scene, world.Walk);
             }
+            if (hasShotChange == true)
+            {
+                world.CameraShots.Finish(updated == rhi::RasterStatus::Ready);
+                if (updated != rhi::RasterStatus::Ready &&
+                    world.BuildView({ .Width = width, .Height = height }, 0, view) == false)
+                {
+                    return false;
+                }
+            }
             if (stagedPickupOrNull != nullptr)
             {
                 stagedPickupOrNull->Finish(updated == rhi::RasterStatus::Ready, world.Scene);
@@ -1219,7 +1257,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     }
                 }
             }
-            if ((hasInteractionLightChange == true || hasInstanceChange == true) && updated != rhi::RasterStatus::Ready)
+            if ((hasInteractionLightChange == true || hasInstanceChange == true || hasShotChange == true) &&
+                updated != rhi::RasterStatus::Ready)
             {
                 if (hasSkyChange == true && (world.SampleEarthSky(utcDays) == false ||
                                              world.BuildView({ .Width = width, .Height = height }, 0, view) == false))
@@ -1412,7 +1451,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         else if (shouldVerifySequence == true)
         {
-            if (world.Sequences.HasCompletedClip() == true)
+            if (world.Sequences.HasCompletedClip() == true || world.CameraShots.HasCompletedShot() == true)
             {
                 LUDUS_LOG_INFO(LOG_PLAYER, "Interact Sequence presented its final pose at fixture frame {}.", frames);
                 return true;

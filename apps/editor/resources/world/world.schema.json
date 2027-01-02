@@ -188,7 +188,7 @@
     {
       "id": "interactSequence",
       "label": "Interact Sequence",
-      "help": "Play a saved Sequencer rotation once when the player presses Interact in reach of this entity.",
+      "help": "Play a saved Sequencer rotation once, or a saved camera shot, when the player presses Interact in reach of this entity.",
       "required": false,
       "properties": [
         {
@@ -197,7 +197,7 @@
           "type": "string",
           "default": "",
           "unit": "",
-          "help": "Project-relative .luseq.json path. The enabled rotation track must bind this imported mesh."
+          "help": "Project-relative .luseq.json path. Use one enabled rotation track of this imported mesh, or only sequence cameras."
         },
         {
           "id": "reach",
@@ -207,7 +207,7 @@
           "min": 0.1,
           "max": 10,
           "unit": "m",
-          "help": "Distance from the player's eye to the hinge."
+          "help": "Distance from the player's eye to this entity's pivot."
         }
       ]
     },

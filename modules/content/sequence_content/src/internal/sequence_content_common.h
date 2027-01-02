@@ -43,4 +43,8 @@ SequenceContentStatus FailWithReason(SequenceContentError& outError,
 /// Validate a document after reading or decoding it, filling outError on failure.
 [[nodiscard]] SequenceContentStatus ValidateDocument(const SequenceDocument& document,
                                                      SequenceContentError& outError) noexcept;
+
+/// Copy a valid document into an empty one, for a command made of several edits that must succeed together.
+[[nodiscard]] SequenceContentStatus
+CopyDocument(const SequenceDocument& document, SequenceDocument& outCopy, SequenceContentError& outError) noexcept;
 } // namespace ludus::content::sequence_content::internal

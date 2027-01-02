@@ -1,17 +1,22 @@
 #include "internal/tracker_controls.h"
 
 #include "internal/render_preview.h"
+#include "internal/sequence_time_text.h"
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/gameplay/camera/tracking.hpp>
 
 #include <QClipboard>
+#include <QFileDialog>
 #include <QFont>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPixmap>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QSizePolicy>
 #include <QVBoxLayout>
 
@@ -221,6 +226,23 @@ TrackerControls::TrackerControls(QWidget& inoutParent, RenderPreview& inoutPrevi
     buttons->addWidget(mEndCheck);
     buttons->addWidget(mDetails);
     buttons->addWidget(mRevoke);
+    mRecording = new QLabel(this);
+    mRecording->setObjectName(QStringLiteral("trackerRecording"));
+    mRecording->setTextFormat(Qt::PlainText);
+    mRecording->setWordWrap(true);
+    layout->addWidget(mRecording);
+    QHBoxLayout* recording = new QHBoxLayout();
+    layout->addLayout(recording);
+    mRecord = new QPushButton(this);
+    mRecord->setObjectName(QStringLiteral("trackerRecord"));
+    recording->addWidget(mRecord);
+    mRecordMark = new QPushButton(tr("Add known position…"), this);
+    mRecordMark->setObjectName(QStringLiteral("trackerRecordMark"));
+    mRecordMark->setToolTip(tr("Hold the lens at a measured position, then enter its offset from the start."));
+    recording->addWidget(mRecordMark);
+    recording->addStretch(1);
+    connect(mRecord, &QPushButton::clicked, this, &TrackerControls::toggleRecording);
+    connect(mRecordMark, &QPushButton::clicked, this, &TrackerControls::addRecordingMark);
     connect(mMovement, &QPushButton::clicked, this, [this]() { beginCheck(false); });
     connect(mTravel, &QPushButton::clicked, this, [this]() { beginCheck(true); });
     connect(mSetMark, &QPushButton::clicked, this, [this]() {
@@ -279,8 +301,112 @@ void TrackerControls::hold()
     if (mCamera.IsTracking() == true)
     {
         mCamera.Hold();
+        mRecorder.Lose();
         ++mEpoch;
     }
+}
+
+void TrackerControls::toggleRecording()
+{
+    if (mRecorder.IsRecording() == true || mHasUnsavedTake == true)
+    {
+        finishRecording();
+        return;
+    }
+    mRecordingProblem.clear();
+    if (mCamera.IsTracking() == true && mRecorder.Start("iPad with Ludus Tracker", "ARKit world tracking") == true)
+    {
+        mHasUnsavedTake = mRecorder.Calibrate(mCamera.GetLensToDevice());
+    }
+    refreshRecording();
+}
+
+void TrackerControls::finishRecording()
+{
+    mRecorder.Stop();
+    content::Bytes bytes;
+    content::sequence_content::SequenceContentError error;
+    if (content::sequence_content::TryWriteCameraTake(mRecorder.GetTake(), bytes, error) !=
+        content::sequence_content::SequenceContentStatus::Success)
+    {
+        // Nothing usable was measured, so there is no take to keep.
+        mHasUnsavedTake = false;
+        const std::string_view reason = error.Reason.View();
+        mRecordingProblem = tr("The take has no usable move. %1 Record again.")
+                                .arg(QString::fromUtf8(reason.data(), static_cast<qsizetype>(reason.size())));
+        refreshRecording();
+        return;
+    }
+    const QString path = QFileDialog::getSaveFileName(this,
+                                                      tr("Save camera take"),
+                                                      QStringLiteral("handheld.camera-take.json"),
+                                                      tr("Camera takes (*.json)"));
+    if (path.isEmpty() == false)
+    {
+        QSaveFile file(path);
+        const qint64 size = static_cast<qint64>(bytes.Data().size());
+        if (file.open(QIODevice::WriteOnly) == true &&
+            file.write(reinterpret_cast<const char*>(bytes.Data().data()), size) == size && file.commit() == true)
+        {
+            mHasUnsavedTake = false;
+            mRecordingProblem = tr("Saved. In Sequencer, choose Edit > Import camera take.");
+        }
+        else
+        {
+            mRecordingProblem = tr("The take was not saved: %1").arg(file.errorString());
+        }
+    }
+    refreshRecording();
+}
+
+void TrackerControls::addRecordingMark()
+{
+    // Keep the time of the press. Typing takes longer than the camera stays still.
+    const uint64 captureUs = mRecorder.GetLastCaptureUs();
+    bool isAccepted = false;
+    const QString text = QInputDialog::getText(this,
+                                               tr("Add known position"),
+                                               tr("Measured lens offset from the start in metres: right, up, back"),
+                                               QLineEdit::Normal,
+                                               QStringLiteral("0, 0, 0"),
+                                               &isAccepted);
+    if (isAccepted == false)
+    {
+        return;
+    }
+    foundation::math::Vector3d offset;
+    const bool isAdded = TryParseSequenceVector(text, offset) == true && mRecorder.Mark(captureUs, offset) == true;
+    mRecordingProblem = isAdded == true
+                            ? tr("Known position added.")
+                            : tr("The position was not added. Enter three distances in metres, after the last one.");
+    refreshRecording();
+}
+
+void TrackerControls::refreshRecording()
+{
+    const bool isRecording = mRecorder.IsRecording();
+    const content::sequence_content::CameraTake& take = mRecorder.GetTake();
+    mRecord->setVisible(isRecording == true || mHasUnsavedTake == true || mCamera.IsTracking() == true);
+    mRecord->setText(isRecording == true       ? tr("Stop and save take…")
+                     : mHasUnsavedTake == true ? tr("Save take…")
+                                               : tr("Record take"));
+    mRecordMark->setVisible(isRecording);
+    QString message = mRecordingProblem;
+    if (isRecording == true && take.Samples.IsEmpty() == false)
+    {
+        constexpr float64 MICROSECONDS_PER_SECOND = 1.0e6;
+        const QString progress =
+            tr("Recording · %1 s · %2 samples")
+                .arg(static_cast<float64>(mRecorder.GetLastCaptureUs() - take.Samples[0].CaptureUs) /
+                         MICROSECONDS_PER_SECOND,
+                     0,
+                     'f',
+                     1)
+                .arg(take.Samples.GetSize());
+        message = message.isEmpty() == true ? progress : progress + QStringLiteral("\n") + message;
+    }
+    mRecording->setText(message);
+    mRecording->setVisible(message.isEmpty() == false);
 }
 
 void TrackerControls::clearOffer()
@@ -337,6 +463,7 @@ void TrackerControls::revoke()
     mApprove->hide();
     mCalibrate->hide();
     mResume->hide();
+    refreshRecording();
 }
 
 void TrackerControls::Stop()
@@ -395,6 +522,17 @@ void TrackerControls::calibrate(bool shouldResume)
         return;
     }
     mCalibrationFailure.clear();
+    if (shouldResume == false && mRecorder.IsRecording() == true)
+    {
+        // A new framing starts another shot. The take so far stays ready to save.
+        mRecorder.Stop();
+        mRecordingProblem = tr("Recording stopped because you reframed the shot. Save this take, then record again.");
+    }
+    else if (mRecorder.Calibrate(mCamera.GetLensToDevice()) == false)
+    {
+        mRecordingProblem = tr("Recording stopped: a take holds at most %1 calibrations. Save it, then record again.")
+                                .arg(content::sequence_content::MAX_CAMERA_TAKE_CALIBRATIONS);
+    }
     mOffset->hide();
     LudusMarkPoseHost(mHostOrNull);
     armNotification();
@@ -512,10 +650,19 @@ gameplay::camera::CameraSample TrackerControls::Sample()
 {
     Refresh(mCamera.IsTracking());
     gameplay::camera::CameraSample shot = mPublished;
-    if (mCamera.IsTracking() == true && mCamera.Present(mLatest, mWorldId, shot) == false)
+    if (mCamera.IsTracking() == true)
     {
-        ++mEpoch;
+        if (mCamera.Present(mLatest, mWorldId, shot) == false)
+        {
+            mRecorder.Lose();
+            ++mEpoch;
+        }
+        else if (mRecorder.Record(mLatest, shot) == false)
+        {
+            mRecordingProblem = tr("Recording stopped: the take is full. Save it, then record again.");
+        }
     }
+    refreshRecording();
     return shot;
 }
 

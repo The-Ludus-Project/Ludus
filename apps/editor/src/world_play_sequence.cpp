@@ -76,18 +76,37 @@ bool TryParseUuid(const QString& text, identity::Uuid& outUuid)
                                   outUuid) == identity::UuidStatus::Success;
 }
 
-bool ResolveRotation(const QByteArray& source,
-                     const QByteArray& digest,
-                     const WorldDocument& world,
-                     const QString& entity,
-                     sequence::SequenceDocument& outClip)
+/// Whether a clip holds only sequence cameras the player can show.
+bool IsCameraClip(const sequence::SequenceDocument& clip) noexcept
+{
+    for (const sequence::SequenceBindingRecord& binding : clip.Bindings)
+    {
+        if (binding.Kind != sequencer::SequenceBindingKind::SequenceCamera ||
+            binding.Camera.Lens.Projection == gameplay::camera::CameraProjection::OrthographicFinite)
+        {
+            return false;
+        }
+    }
+    return clip.Bindings.IsEmpty() == false;
+}
+
+/// Read a clip with one rotation track of the entity or with cameras alone, saved for this World revision.
+bool ResolveClip(const QByteArray& source,
+                 const QByteArray& digest,
+                 const WorldDocument& world,
+                 const QString& entity,
+                 sequence::SequenceDocument& outClip)
 {
     sequence::SequenceContentError error;
     sequence::SequenceDocument clip;
     if (sequence::TryReadSequenceSource({source.constData(), static_cast<usize>(source.size())}, clip, error) !=
-            sequence::SequenceContentStatus::Success ||
-        clip.Tracks.GetSize() != 1 || clip.Bindings.GetSize() != 1 ||
-        clip.Tracks[0].Channel != sequencer::SequenceChannel::Rotation || clip.Tracks[0].IsEnabled == false)
+        sequence::SequenceContentStatus::Success)
+    {
+        return false;
+    }
+    if (IsCameraClip(clip) == false &&
+        (clip.Tracks.GetSize() != 1 || clip.Bindings.GetSize() != 1 ||
+         clip.Tracks[0].Channel != sequencer::SequenceChannel::Rotation || clip.Tracks[0].IsEnabled == false))
     {
         return false;
     }
@@ -200,20 +219,26 @@ bool EncodeWorldPlaySequences(const QString& root,
             worldDigest = QCryptographicHash::hash(savedWorld, QCryptographicHash::Sha256);
         }
         sequence::SequenceDocument clip;
-        if (ResolveRotation(source, worldDigest, world, entity, clip) == false)
+        if (ResolveClip(source, worldDigest, world, entity, clip) == false)
         {
-            outError = prefix + QStringLiteral("Choose a clip with one enabled rotation track bound to this entity. "
-                                               "For a stale legacy binding, save the World and reopen %1 in "
-                                               "Sequencer to review and rebind the original target.")
+            outError = prefix + QStringLiteral(
+                                    "Choose a clip with one enabled rotation track bound to this entity, or with only "
+                                    "perspective sequence cameras. "
+                                    "For a stale legacy binding, save the World and reopen %1 in "
+                                    "Sequencer to review and rebind the original target.")
                                     .arg(clipPath);
             return false;
         }
 
+        // A camera clip moves no object, so any entity can start it. Its transform marks where the player presses.
+        const bool isCamera = IsCameraClip(clip);
         QJsonObject placement = world.ScenePlacement(authored);
+        const bool isImportedMesh = placement.isEmpty() == false;
         const qsizetype target = objectIndices.value(entity, -1);
         const QString parent = placement.value("parent"_L1).toString();
         const qsizetype parentIndex = objectIndices.value(parent, -1);
-        if (target < 0 || placement.isEmpty() == true || (parent.isEmpty() == false && parentIndex < 0))
+        if ((isCamera == false && (target < 0 || isImportedMesh == false)) ||
+            (parent.isEmpty() == false && parentIndex < 0))
         {
             outError = prefix + QStringLiteral("Attach this component to a visible imported mesh in the World.");
             return false;
@@ -222,10 +247,14 @@ bool EncodeWorldPlaySequences(const QString& root,
             parentIndex >= 0 ? scene.Objects.at(parentIndex).Transform : math::Affine3{};
         // Remove scale from both pivot frames. The sampled delta then carries all existing object scales.
         placement.insert("scale"_L1, QJsonArray{1, 1, 1});
+        const math::Affine3 entityToWorld = math::ToAffine3(world.GetHingeToWorld(entity));
         const math::Affine3 restFrameToWorld =
-            math::Compose(parentToWorld, WorldDocument::MakeSceneMeshToParent(placement));
+            isImportedMesh == true ? math::Compose(parentToWorld, WorldDocument::MakeSceneMeshToParent(placement))
+                                   : entityToWorld;
         const math::Affine3 pivotToWorld =
-            math::Compose(parentToWorld, WorldDocument::MakeSceneMeshToParent(placement, math::Quaternion{}));
+            isImportedMesh == true
+                ? math::Compose(parentToWorld, WorldDocument::MakeSceneMeshToParent(placement, math::Quaternion{}))
+                : entityToWorld;
         math::Affine3 worldToRest;
         if (math::TryInverse(restFrameToWorld, worldToRest) != math::MathStatus::Success)
         {
@@ -233,7 +262,8 @@ bool EncodeWorldPlaySequences(const QString& root,
             return false;
         }
         QJsonArray objects;
-        for (qsizetype objectIndex = 0; objectIndex < scene.Objects.size(); ++objectIndex)
+        const qsizetype objectCount = isCamera == true ? 0 : scene.Objects.size();
+        for (qsizetype objectIndex = 0; objectIndex < objectCount; ++objectIndex)
         {
             QString ancestor = scene.Objects.at(objectIndex).Id;
             while (ancestor.isEmpty() == false && ancestor != entity)
@@ -274,7 +304,7 @@ bool EncodeWorldPlaySequences(const QString& root,
         sequence::SequenceContentError error;
         if (sequence::TryCookSequence(clip, cooked, error) != sequence::SequenceContentStatus::Success)
         {
-            outError = prefix + QStringLiteral("Save a valid rotation clip before preparing Play.");
+            outError = prefix + QStringLiteral("Save a valid clip before preparing Play.");
             return false;
         }
         const QByteArray bytes(reinterpret_cast<const char*>(cooked.Data().data()),
@@ -282,13 +312,16 @@ bool EncodeWorldPlaySequences(const QString& root,
         const QJsonObject payload{
             {"bytes"_L1, QString::fromLatin1(bytes.toHex())},
             {"sha256"_L1, QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex())}};
-        record.insert(component,
-                      QJsonObject{{"clip"_L1, payload},
-                                  {"target"_L1, static_cast<qint64>(target)},
-                                  {"reach"_L1, settings.value("reach"_L1)},
-                                  {"objects"_L1, objects},
-                                  {"pivotToWorld"_L1, EncodeFrame(pivotToWorld)},
-                                  {"worldToRest"_L1, EncodeFrame(worldToRest)}});
+        QJsonObject encoded{{"clip"_L1, payload},
+                            {"reach"_L1, settings.value("reach"_L1)},
+                            {"objects"_L1, objects},
+                            {"pivotToWorld"_L1, EncodeFrame(pivotToWorld)},
+                            {"worldToRest"_L1, EncodeFrame(worldToRest)}};
+        if (isCamera == false)
+        {
+            encoded.insert("target"_L1, static_cast<qint64>(target));
+        }
+        record.insert(component, encoded);
         inoutEntities[index] = record;
     }
     return true;

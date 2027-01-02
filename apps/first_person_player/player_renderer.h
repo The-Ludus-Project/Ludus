@@ -62,8 +62,10 @@ public:
     [[nodiscard]] graphics::renderer::RenderGraphReport GetReport() const noexcept;
     [[nodiscard]] graphics::renderer::SkyVisibilityReport GetSkyVisibility() const noexcept;
 
+    /// Trial only. Wait for the presented frame and copy its sRGB pixels as tightly packed RGBA8 rows.
+    [[nodiscard]] bool ReadTrialFrame(foundation::Array<foundation::uint8>& outPixels) noexcept;
+
 private:
-    [[nodiscard]] bool readTrialFrame(foundation::Array<foundation::uint8>& outPixels) noexcept;
     [[nodiscard]] bool preparePresentation() noexcept;
     [[nodiscard]] bool prepareFade(foundation::float32 opacity,
                                    graphics::renderer::PreparedOverlay& outOverlay) noexcept;

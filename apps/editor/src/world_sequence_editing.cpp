@@ -1350,6 +1350,9 @@ void WorldSequenceTimeline::fillKeyMenu(QMenu& inoutMenu)
     QAction* generate = inoutMenu.addAction(tr("Generate editable keys…"), this, &WorldSequenceTimeline::generateKeys);
     generate->setObjectName(QStringLiteral("worldSequenceGenerate"));
     generate->setEnabled(mCanEdit == true && mIsPreviewing == true);
+    QAction* take = inoutMenu.addAction(tr("Import camera take…"), this, &WorldSequenceTimeline::chooseCameraTake);
+    take->setObjectName(QStringLiteral("worldSequenceImportTake"));
+    take->setEnabled(mCanEdit == true && mIsPreviewing == true);
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     QAction* render = inoutMenu.addAction(tr("Render image sequence…"), this, &WorldSequenceTimeline::exportSequence);
     render->setObjectName(QStringLiteral("worldSequenceRender"));

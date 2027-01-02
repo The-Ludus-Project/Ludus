@@ -13,6 +13,7 @@
 #include <initializer_list>
 
 #include "internal/sequence_content_common.h"
+#include "internal/source_writer.h"
 
 namespace ludus::content::sequence_content
 {
@@ -23,6 +24,7 @@ namespace math = foundation::math;
 namespace parsing = foundation::parsing;
 using internal::Fail;
 using internal::FieldPath;
+using internal::SourceWriter;
 using parsing::JsonValue;
 
 namespace
@@ -45,8 +47,6 @@ constexpr usize INTERPOLATION_COUNT = 2;
 constexpr usize PROJECTION_COUNT = 3;
 constexpr usize NIBBLE_BITS = 4;
 constexpr foundation::uint8 NIBBLE_MASK = 0x0F;
-/// Deepest writer nesting; MAX_SOURCE_DEPTH plus inline value arrays.
-constexpr usize MAX_WRITER_DEPTH = 8;
 constexpr std::string_view HEX_DIGITS = "0123456789abcdef";
 /// Value of a focus-distance key at infinity, as in a camera's physical block.
 constexpr std::string_view INFINITE_FOCUS = "infinity";
@@ -938,100 +938,6 @@ SequenceContentStatus SourceReader::ReadRoot(JsonValue root) noexcept
 // ---------------------------------------------------------------------------
 // Writing
 // ---------------------------------------------------------------------------
-
-/// Canonical JSON: two-space indentation and one member or element per line,
-/// except inline containers (numeric vectors and keys), which stay on one line.
-class SourceWriter final
-{
-public:
-    explicit SourceWriter(std::span<foundation::uint8> scratch) noexcept : mWriter(scratch) {}
-
-    void Open(char bracket, bool isInline = false) noexcept
-    {
-        mWriter.Raw({&bracket, 1});
-        ++mDepth;
-        LUDUS_ASSERT(mDepth < MAX_WRITER_DEPTH);
-        mIsFirst[mDepth] = true;
-        mIsInline[mDepth] = isInline == true || mIsInline[mDepth - 1] == true;
-    }
-    void Close(char bracket) noexcept
-    {
-        const bool isInline = mIsInline[mDepth];
-        const bool isEmpty = mIsFirst[mDepth];
-        --mDepth;
-        if (isInline == false && isEmpty == false)
-        {
-            newline();
-        }
-        mWriter.Raw({&bracket, 1});
-    }
-    void Member(std::string_view key) noexcept
-    {
-        separate();
-        mWriter.String(key);
-        mWriter.Raw(": ");
-    }
-    void Element() noexcept
-    {
-        separate();
-    }
-    void String(std::string_view value) noexcept
-    {
-        mWriter.String(value);
-    }
-    /// Write one complete JSON value produced by another canonical writer.
-    void Raw(std::string_view json) noexcept
-    {
-        mWriter.Raw(json);
-    }
-    void Integer(uint64 value) noexcept
-    {
-        mWriter.Integer(value);
-    }
-    void Number(foundation::float64 value) noexcept
-    {
-        mWriter.Number(value);
-    }
-    void Boolean(bool isTrue) noexcept
-    {
-        mWriter.Boolean(isTrue);
-    }
-    [[nodiscard]] parsing::ParseStatus Finish(std::span<const foundation::uint8>& outText) noexcept
-    {
-        return mWriter.Finish(outText);
-    }
-
-private:
-    void separate() noexcept
-    {
-        if (mIsFirst[mDepth] == false)
-        {
-            mWriter.Raw(",");
-            if (mIsInline[mDepth] == true)
-            {
-                mWriter.Raw(" ");
-            }
-        }
-        mIsFirst[mDepth] = false;
-        if (mIsInline[mDepth] == false)
-        {
-            newline();
-        }
-    }
-    void newline() noexcept
-    {
-        mWriter.Raw("\n");
-        for (usize level = 0; level < mDepth; ++level)
-        {
-            mWriter.Raw("  ");
-        }
-    }
-
-    parsing::JsonWriter mWriter;
-    usize mDepth = 0;
-    foundation::StaticArray<bool, MAX_WRITER_DEPTH> mIsFirst{};
-    foundation::StaticArray<bool, MAX_WRITER_DEPTH> mIsInline{};
-};
 
 void WriteUuid(SourceWriter& inoutWriter, const identity::Uuid& value) noexcept
 {

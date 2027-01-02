@@ -58,7 +58,7 @@ target_link_libraries(ludus_player_walk_trial
     PRIVATE ludus_player_simulation Ludus::SceneFormat Ludus::FoundationParsingJson Ludus::GameplayCamera)
 ludus_apply_project_defaults(ludus_player_walk_trial)
 
-add_library(ludus_player_sequences STATIC player_sequence.cpp)
+add_library(ludus_player_sequences STATIC player_sequence.cpp player_camera_shot.cpp)
 target_include_directories(ludus_player_sequences PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_player_sequences
     PUBLIC Ludus::GameplayPlayableWorld Ludus::GameplayTraversal "$<COMPILE_ONLY:Ludus::GraphicsRenderer>"
@@ -191,7 +191,7 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME ludus_player_earth_sky_tests COMMAND ludus_player_earth_sky_tests)
     set_tests_properties(ludus_player_earth_sky_tests PROPERTIES LABELS "unit;world")
 
-    add_executable(ludus_player_sequence_tests tests/player_sequence_tests.cpp)
+    add_executable(ludus_player_sequence_tests tests/player_sequence_tests.cpp tests/player_camera_shot_tests.cpp)
     target_link_libraries(ludus_player_sequence_tests PRIVATE ludus_player_sequences Ludus::SequenceContent
         Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_player_sequence_tests)
@@ -516,4 +516,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_BUILD_EDITOR AND LUDUS_BUILD_TES
         Ludus::FoundationLogging Ludus::FoundationThreading Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_terrain_player_trial)
     target_link_libraries(ludus_terrain_player_trial PRIVATE ludus_player_renderer)
+
+    # Replay an Editor-prepared camera clip from its snapshot alone, by playing and by seeking.
+    add_executable(ludus_camera_shot_player_trial EXCLUDE_FROM_ALL
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/camera_shot/main.cpp")
+    target_include_directories(ludus_camera_shot_player_trial PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(ludus_camera_shot_player_trial PRIVATE ludus_player_renderer ludus_player_sequences
+        ludus_player_simulation Ludus::GameplayPlayableWorld Ludus::GraphicsRenderer Ludus::FoundationFilesystem
+        Ludus::FoundationLogging)
+    ludus_apply_project_defaults(ludus_camera_shot_player_trial)
 endif()

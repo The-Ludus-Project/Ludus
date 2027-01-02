@@ -33,6 +33,11 @@ public:
     /// Displacement of the published shot in the starting camera frame (+X right, +Y up, -Z forward).
     [[nodiscard]] foundation::math::Vector3 GetShotOffset(const gameplay::camera::CameraSample& shot) const noexcept;
     void Hold() noexcept;
+    /// Device-to-camera mount chosen by the last calibration, for recording.
+    [[nodiscard]] LUDUS_INLINE const gameplay::camera::CameraPose& GetLensToDevice() const noexcept
+    {
+        return mLensToDevice;
+    }
     [[nodiscard]] LUDUS_INLINE bool IsTracking() const noexcept
     {
         return mIsTracking;
@@ -42,6 +47,7 @@ private:
     gameplay::camera::TrackedCamera mCamera;
     LiveMeasurement mLast;
     gameplay::camera::CameraPose mAnchor;
+    gameplay::camera::CameraPose mLensToDevice;
     foundation::uint64 mPrimaryOutputId = 0;
     bool mIsTracking = false;
 };

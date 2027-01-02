@@ -20,6 +20,7 @@
 
 #include <ludus/content/scene_format/cooked_world_lighting.h>
 #include <ludus/content/scene_format/playable_world.h>
+#include <ludus/content/sequence_content/camera_take.h>
 #include <ludus/content/sequence_content/sequence_content.h>
 #include <ludus/gameplay/weather/cloud_deck.h>
 #include <ludus/graphics/renderer/atmosphere.hpp>
@@ -1672,5 +1673,77 @@ TEST_CASE("Interact Sequence validates moving Static Collider parent scale and p
     const bool isVisualOnlyPrepared = prepare();
     INFO(error.toStdString());
     REQUIRE(isVisualOnlyPrepared == true);
+
+    // A handheld take beside the rotation is refused: one clip moves either this entity or the camera.
+    namespace sequence = content::sequence_content;
+    sequence::CameraTake take;
+    REQUIRE(take.Device.Set("Synthetic") == true);
+    REQUIRE(take.Method.Set("Analytic slide") == true);
+    take.IsSynthetic = true;
+    REQUIRE(take.Calibrations.TryAdd({1, {}}) == true);
+    for (const foundation::uint64 time : {0, 50000, 100000})
+    {
+        sequence::CameraTakeSample pose{ .CaptureUs = time, .Origin = 1 };
+        pose.DeviceToTracking.Position.X = static_cast<foundation::float64>(time) / 100000;
+        REQUIRE(take.Samples.TryAdd(pose) == true);
+    }
+    sequence::CameraTakeImport settings;
+    settings.Camera.Camera.Lens.Projection = gameplay::camera::CameraProjection::PerspectiveInfinite;
+    settings.Camera.Camera.Lens.NearPlane = 0.1F;
+    settings.PositionError = 0.001;
+    settings.RotationError = 0.001;
+    settings.MaxKeys = 100;
+    const QString clipPath = QDir(root).filePath("door.luseq.json"_L1);
+    const auto editClip = [&clipPath](const auto& edit) {
+        const QByteArray bytes = ReadBytes(clipPath);
+        sequence::SequenceDocument clip;
+        sequence::SequenceContentError problem;
+        REQUIRE(sequence::TryReadSequenceSource({bytes.constData(), static_cast<foundation::usize>(bytes.size())},
+                                                clip,
+                                                problem) == sequence::SequenceContentStatus::Success);
+        REQUIRE(edit(clip, problem) == sequence::SequenceContentStatus::Success);
+        content::Bytes encoded;
+        REQUIRE(sequence::TryWriteSequenceSource(clip, encoded, problem) == sequence::SequenceContentStatus::Success);
+        QFile file(clipPath);
+        REQUIRE(file.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
+        REQUIRE(file.write(reinterpret_cast<const char*>(encoded.Data().data()),
+                           static_cast<qint64>(encoded.Data().size())) == static_cast<qint64>(encoded.Data().size()));
+    };
+    const QByteArray rotationOnly = ReadBytes(output);
+    editClip([&](sequence::SequenceDocument& inoutClip, sequence::SequenceContentError& outProblem) {
+        sequence::CameraTakeReport report;
+        return sequence::TryImportCameraTake(take, settings, inoutClip, report, outProblem);
+    });
+    CHECK(prepare() == false);
+    CHECK(error.contains("only perspective sequence cameras"_L1) == true);
+    CHECK(ReadBytes(output) == rotationOnly);
+
+    // The camera alone is packaged without any animated object.
+    editClip([&](sequence::SequenceDocument& inoutClip, sequence::SequenceContentError& outProblem) {
+        sequence::SequenceDocument camera;
+        camera.Sequence = inoutClip.Sequence;
+        camera.World = inoutClip.World;
+        camera.TicksPerSecond = inoutClip.TicksPerSecond;
+        camera.PlaybackEndTick = inoutClip.PlaybackEndTick;
+        sequence::CameraTakeReport report;
+        const sequence::SequenceContentStatus status =
+            sequence::TryImportCameraTake(take, settings, camera, report, outProblem);
+        inoutClip = foundation::Move(camera);
+        return status;
+    });
+    const bool isCameraPrepared = prepare();
+    INFO(error.toStdString());
+    REQUIRE(isCameraPrepared == true);
+    first_person::PlayableSnapshot shot;
+    REQUIRE(Decode(ReadBytes(output), shot) == true);
+    REQUIRE(shot.Sequences.GetSize() == 1);
+    CHECK(shot.Sequences[0].Objects.IsEmpty() == true);
+    sequence::SequenceDocument packaged;
+    sequence::SequenceContentError problem;
+    REQUIRE(sequence::TryDecodeSequence({shot.Sequences[0].Clip.GetData(), shot.Sequences[0].Clip.GetSize()},
+                                        packaged,
+                                        problem) == sequence::SequenceContentStatus::Success);
+    REQUIRE(packaged.Bindings.GetSize() == 1);
+    CHECK(packaged.Bindings[0].Kind == gameplay::sequencer::SequenceBindingKind::SequenceCamera);
 }
 } // namespace ludus::editor::tests

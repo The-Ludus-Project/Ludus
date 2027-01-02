@@ -1,6 +1,7 @@
 #pragma once
 
 #include "player_behavior.h"
+#include "player_camera_shot.h"
 #include "player_flashlight.h"
 #include "player_pickup.h"
 #include "player_render_results.h"
@@ -49,6 +50,7 @@ public:
     PlayerScene Scene;
     PlayerBehavior Behavior;
     PlayerSequences Sequences;
+    PlayerCameraShots CameraShots;
     PlayerSwitches Switches;
     PlayerFlashlight Flashlight;
     PlayerPickups Pickups;

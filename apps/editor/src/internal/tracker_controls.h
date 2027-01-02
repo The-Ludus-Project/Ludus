@@ -1,5 +1,6 @@
 #pragma once
 
+#include "internal/camera_take_recorder.h"
 #include "internal/live_camera.h"
 
 #include <ludus/foundation/base/core.h>
@@ -56,6 +57,11 @@ private:
     void calibrate(bool shouldResume);
     void hold();
     void beginCheck(bool shouldMeasure);
+    void toggleRecording();
+    /// Stop recording and offer to save the take. A cancelled or failed save keeps the take for another attempt.
+    void finishRecording();
+    void addRecordingMark();
+    void refreshRecording();
     void showGuidance(const QString& message, const QString& prompt, bool canSetMark);
 
     QPointer<RenderPreview> mPreview;
@@ -63,6 +69,7 @@ private:
     foundation::uint64 mEpoch = 0;
     void* mHostOrNull = nullptr;
     LiveCamera mCamera;
+    CameraTakeRecorder mRecorder;
     LiveMeasurement mLatest;
     gameplay::camera::CameraSample mPublished;
     QString mOffer;
@@ -80,6 +87,10 @@ private:
     QPushButton* mSetMark;
     QPushButton* mEndCheck;
     QPushButton* mDetails;
+    QPushButton* mRecord;
+    QPushButton* mRecordMark;
+    QLabel* mRecording;
+    QString mRecordingProblem;
     QString mCalibrationFailure;
     QPushButton* mPair;
     QPushButton* mApprove;
@@ -88,5 +99,6 @@ private:
     QPushButton* mRevoke;
     bool mIsSelected = false;
     bool mHasShot = false;
+    bool mHasUnsavedTake = false;
 };
 } // namespace ludus::editor

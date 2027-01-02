@@ -79,12 +79,13 @@ struct PlayerSwitchBinding final
 /// A cooked Interact Sequence and the object assembly resolved by World preparation.
 struct PlayerSequenceBinding final
 {
-    std::string_view Entity;                      ///< Authored entity identifier, borrowed from the manifest.
-    foundation::float32 ReachMetres = 0;          ///< Largest eye distance that can interact, in metres.
-    foundation::math::Affine3 PivotToWorld;       ///< Sequence pivot frame in World space.
-    foundation::math::Affine3 WorldToRest;        ///< Inverse of the assembly's rest pose.
-    foundation::Array<foundation::usize> Objects; ///< Indices into the decoded scene's objects.
-    foundation::Array<foundation::uint8> Clip;    ///< Cooked sequence clip bytes.
+    std::string_view Entity;                ///< Authored entity identifier, borrowed from the manifest.
+    foundation::float32 ReachMetres = 0;    ///< Largest eye distance that can interact, in metres.
+    foundation::math::Affine3 PivotToWorld; ///< Sequence pivot frame in World space.
+    foundation::math::Affine3 WorldToRest;  ///< Inverse of the assembly's rest pose.
+    /// Indices into the decoded scene's objects that the clip rotates. Empty for a clip that moves only the camera.
+    foundation::Array<foundation::usize> Objects;
+    foundation::Array<foundation::uint8> Clip; ///< Cooked sequence clip bytes.
 };
 
 /// Enabled flicker for an enabled authored light, addressed by the cooked scene's stable source ID.

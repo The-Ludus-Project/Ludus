@@ -75,6 +75,9 @@ public:
     [[nodiscard]] bool OpenSequence(const QString& path, const EditorSequenceSource& source);
     void CreateSequence();
     [[nodiscard]] bool SaveSequence(const QString& path);
+    /// Compare a recorded handheld camera take with the open sequence and add the accepted camera as one undo step.
+    /// A rejected or cancelled take leaves the sequence and its cameras unchanged.
+    void ImportCameraTake(const QString& path);
     /// Keep a gizmo placement as an uncommitted pose at the playhead, for Set Key or Apply Pose to World.
     void StagePlacement(const QString& entity, const QJsonObject& placement);
     /// Show a live gizmo drag at the playhead; an empty placement ends it. Playback pauses at the drag's start.
@@ -130,6 +133,7 @@ private:
                        void (WorldSequenceTimeline::*slot)());
     void fillKeyMenu(QMenu& inoutMenu);
     void generateKeys();
+    void chooseCameraTake();
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     void exportSequence();
     QPointer<RendererWorkspace> mCaptureWorkspaceOrNull;

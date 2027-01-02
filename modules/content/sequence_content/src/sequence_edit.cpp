@@ -520,6 +520,13 @@ usize FindSequenceKey(const SequenceDocument& document, usize trackIndex, uint64
     return first;
 }
 
+SequenceContentStatus internal::CopyDocument(const SequenceDocument& document,
+                                             SequenceDocument& outCopy,
+                                             SequenceContentError& outError) noexcept
+{
+    return MakeCandidate(document, outCopy, outError);
+}
+
 SequenceContentStatus TryAddSequenceBinding(const SequenceBindingRecord& binding,
                                             SequenceDocument& inoutDocument,
                                             SequenceContentError& outError) noexcept

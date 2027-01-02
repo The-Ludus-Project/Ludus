@@ -1341,6 +1341,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_sequence_timeline.cpp
     src/world_sequence_editing.cpp
     src/sequence_generator.cpp
+    src/camera_take_dialog.cpp
+    src/internal/camera_take_dialog.h
     src/sequence_document_session.cpp
     src/sequence_scene_adapter.cpp
     src/sequence_time_text.cpp
@@ -1579,6 +1581,7 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
     target_compile_definitions(ludus_editor_application PUBLIC LUDUS_EDITOR_NATIVE_PREVIEW=1 LUDUS_EDITOR_GPU_PREVIEW=1)
     target_sources(ludus_editor_application PRIVATE
         src/internal/live_camera.h src/live_camera.cpp
+        src/internal/camera_take_recorder.h src/camera_take_recorder.cpp
         src/internal/virtual_camera.h src/virtual_camera.cpp src/virtual_camera_window.cpp
         src/sequence_export.cpp
         src/celestial_time_lapse_window.cpp
@@ -2601,7 +2604,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # path editor_renderer_static_RUNTIME_PACKAGE names) and reference queries come with
         # ludus_editor_application.
         target_sources(ludus_editor_tests PRIVATE tests/preview_shader_reload_tests.cpp)
-        target_sources(ludus_editor_tests PRIVATE tests/live_camera_tests.cpp tests/virtual_camera_tests.cpp tests/viewport_reference_capture_tests.cpp
+        target_sources(ludus_editor_tests PRIVATE tests/live_camera_tests.cpp tests/camera_take_recorder_tests.cpp tests/virtual_camera_tests.cpp tests/viewport_reference_capture_tests.cpp
             tests/static_groom_tests.cpp
             tests/reference_comparison_tests.cpp
             tests/rendering_experiment_tests.cpp

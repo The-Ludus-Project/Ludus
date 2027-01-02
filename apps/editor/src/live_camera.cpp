@@ -63,6 +63,7 @@ bool LiveCamera::Calibrate(const camera::CameraSample& primary,
     mLast = measurement;
     mPrimaryOutputId = primary.OutputId;
     mAnchor = primary.Pose;
+    mLensToDevice = binding.LensToDevice;
     mIsTracking = true;
     return true;
 }
