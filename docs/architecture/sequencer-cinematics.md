@@ -757,6 +757,48 @@ both clipped heights, including between frames. Use the reported tick interval
 and waypoint to repair the crossing. This check assumes a fixed lower extent
 and uses the track's coordinates throughout.
 
+### Import a handheld camera take
+
+A camera take records timestamped poses of a tracked device. Importing one adds
+an ordinary sequence camera with editable position and rotation keys. The saved
+sequence never reads the take again.
+
+1. Start **Preview** on a saved or new sequence and put the playhead where the
+   move begins. Look through the shot it should start from.
+2. Choose **Edit → Import camera take…** and select a `.camera-take.json` file.
+3. Set the calibration. **Starting shot** places the first tracked pose at the
+   current view, or at the shot previewed while recording. **Tracking scale**
+   corrects the device's metres. **Fit to marks** computes it from known
+   positions in the take. **World units per metre** enlarges the move on purpose.
+4. Choose **Preview**, then compare **Before import**, **Raw** and
+   **Stabilized** at any time in the take. Select a row in the table to seek to
+   that mark or gap.
+5. Choose **Add stabilized camera** or **Add raw camera**. One undo removes it.
+   The viewport stays in the sequence camera. Choose **Editor camera** to leave it.
+
+**Stabilize over ±** sets the half window of a local quadratic fit. It removes
+shake without flattening steady acceleration. **Position error** and **Rotation
+error** bound the distance between the keys and that path. If the move needs
+more than **Max keys**, the dialog reports the required count. Allow more keys
+or a larger error.
+
+![Import dialog with two gaps, eight known positions and raw and stabilized errors](../assets/editor/camera-take-import.png)
+
+*The synthetic take after **Fit to marks**. Compare the two error columns. The
+lost interval at 2.6 s and the recentering at 4.5 s have their own rows.*
+
+A gap is never bridged silently:
+
+| In the take | In the sequence |
+| --- | --- |
+| Tracking reported lost | Hold the last pose, then cut to the next one in the same tracking frame. |
+| No pose for longer than the take's limit | Hold, then cut. |
+| Recentered or recalibrated | Hold, then continue from the held shot. The true offset is unknown, so later marks measure the drift. |
+
+An invalid file or an import that exceeds a limit leaves the sequence and its
+cameras unchanged and names the value to repair. [Direct a virtual camera](phone-performance-capture.md#direct-a-virtual-camera)
+covers recording, the file format and measured accuracy.
+
 ## Preview and editor interaction
 
 ### Author a sequence in the World viewport
@@ -908,6 +950,23 @@ render pose and collision pause together until the path clears. A pose rejected
 by Raster preserves both. Preparing a collider under a non-uniformly scaled or
 sheared parent fails with a repair naming the collider and its parent scale.
 Sound and screen fade use separate actions.
+
+### Play a saved camera shot on Interact
+
+**Interact Sequence** also accepts a clip that contains only perspective
+sequence cameras, such as an [imported take](#import-a-handheld-camera-take).
+Add it to any entity. The player presses **Interact** within **Reach** of that
+entity's pivot.
+
+The shot plays on the Play clock while the player stands still. Hold left or
+right to scrub at four times normal speed. Press **Interact** again to leave.
+The walking view returns at the end, and the shot can be replayed. Cuts, lenses
+and keys come from the prepared snapshot. Play needs neither the source clip
+nor the recording device. If Raster rejects a shot view, that view is never
+shown. The shot stops and the walking view returns.
+
+A clip that mixes cameras with an animated entity is rejected during
+preparation. Save them as two clips.
 
 ### Preview contract
 
