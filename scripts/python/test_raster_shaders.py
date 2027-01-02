@@ -725,8 +725,10 @@ class NativeStorageRecordTests(unittest.TestCase):
         from compile_raster import verify_storage_record_strides
         def instruction(opcode, *operands):
             return [((len(operands) + 1) << 16) | opcode, *operands]
-        def binary(stride):
+        def binary(stride, integer=None):
             words = [0x07230203, 0x00010300, 0, 10, 0]
+            if integer is not None:
+                words += instruction(21, 1, *integer)  # OpTypeInt
             words += instruction(71, 5, 33, 6)  # variable binding
             words += instruction(71, 5, 34, 0)  # group zero
             words += instruction(71, 2, 6, stride)  # runtime array stride
@@ -739,6 +741,12 @@ class NativeStorageRecordTests(unittest.TestCase):
         verify_storage_record_strides(binary(32), interface)
         for invalid in (binary(16), binary(32)[:-1], b''):
             with self.assertRaises(RuntimeError):
+                verify_storage_record_strides(invalid, interface)
+
+        interface['entries'][0].update(byte_address=True, fields=[{'name': 'Field', 'offset': 0}])
+        verify_storage_record_strides(binary(4, (32, 0)), interface)
+        for invalid in (binary(32, (32, 0)), binary(4, (32, 1)), binary(4, (16, 0)), binary(4)):
+            with self.assertRaisesRegex(RuntimeError, 'packed uint32'):
                 verify_storage_record_strides(invalid, interface)
 
 

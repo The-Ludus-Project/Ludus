@@ -613,6 +613,26 @@ class HybridShadowsTemplateTests(unittest.TestCase):
         shade = root.with_name('main_shaders') / 'shade.lusl'
         self.assertIn(f"MAXIMUM_SHADOW_RAYS = {interface['visibility_queries']};", shade.read_text())
 
+    def test_dxil_hybrids_select_compute_bvh_and_preserve_visibility(self):
+        for identity in ('hybrid-shadows', 'hybrid-reflections'):
+            with self.subTest(template=identity):
+                root = graph.new_workspace(Path(self.directory.name) / identity, output='offscreen',
+                                           renderer_static=True, profiles=('dxil',), template=identity)
+                plan = graph.compile_graph(root)
+                self.assertFalse(ray.requires_native_queries(plan))
+                passes = [op for op in plan['passes'] if op['kind'] == 'RayTracing']
+                self.assertEqual(1, len(passes))
+                self.assertIn('visibility_depth', passes[0])
+                self.assertEqual('ComputeBvh', ray.get_traversal(ray.program_tuple(passes[0]['pipeline'])))
+                manifest = json.loads(root.with_name('main.lushader.json').read_text())
+                technique = next(t for t in manifest['techniques'] if t['id'] == ray.TECHNIQUE)
+                profile, = ray.group_profiles([plan], technique, build)
+                self.assertTrue(ray.supports_records('dxil', profile))
+                self.assertFalse(ray.supports_records('wgsl', profile))
+                self.assertFalse(ray.supports_records('dxil', dict(profile, native_ray_queries=True)))
+                self.assertFalse(ray.supports_records('dxil', dict(profile, storage_texture=True)))
+                self.assertFalse(ray.supports_records('dxil', dict(profile, named_texture_count=1)))
+
     def test_shadow_rays_require_a_native_target_and_create_nothing_otherwise(self):
         with self.assertRaises(ToolingError):
             self.create(('wgsl',))

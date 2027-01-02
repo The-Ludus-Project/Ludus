@@ -178,7 +178,11 @@ WaveQuery WalkWaveRegion(SceneContext scene, EllipticalCone cone, WaveRegionWalk
     return WaveQuery::Ready;
 }
 #line 208 "wave_scene_queries.lusl"
+#if !defined(LUDUS_DXIL)
 [noinline]
+#elif LUDUS_DXIL == 0
+[noinline]
+#endif
 WaveQuery TestWaveInteraction(SceneContext scene, EllipticalCone cone, out bool outHasHit)
 {
 #line 210 "wave_scene_queries.lusl"
@@ -194,7 +198,11 @@ WaveQuery TestWaveInteraction(SceneContext scene, EllipticalCone cone, out bool 
     return status;
 }
 #line 222 "wave_scene_queries.lusl"
+#if !defined(LUDUS_DXIL)
 [noinline]
+#elif LUDUS_DXIL == 0
+[noinline]
+#endif
 WaveQuery FindWaveInteractionRegion(SceneContext scene, EllipticalCone cone, inout WaveInteractionRegion inoutRegion)
 {
     if (IsValidEllipticalCone(cone) == false)

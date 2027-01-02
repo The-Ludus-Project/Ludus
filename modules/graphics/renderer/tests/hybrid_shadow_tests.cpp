@@ -329,6 +329,11 @@ struct Device final
     rhi::DeviceHandle Handle{};
     rhi::SurfaceHandle Surface{};
     bool HasRays = false;
+#if defined(LUDUS_TEST_DXIL)
+    static constexpr bool IS_COMPUTE_BVH = true;
+#else
+    static constexpr bool IS_COMPUTE_BVH = false;
+#endif
     explicit Device(bool shouldRequestRays = true, bool shouldEnableGpuTiming = false)
     {
         rhi::DeviceDescription description;
@@ -342,7 +347,11 @@ struct Device final
             rhi::CreateDevice({}, { .Width = WIDTH, .Height = HEIGHT }, description, Handle, Surface, &failure);
         if (started != rhi::DeviceStatus::Ready && failure.Error == rhi::StartupError::AdapterUnavailable)
         {
-            SKIP("No GPU adapter on this host");
+            SKIP("[capability-unavailable:compute-storage] No GPU adapter on this host");
+        }
+        if (failure.Error == rhi::StartupError::RequirementsUnsatisfied)
+        {
+            SKIP("[capability-unavailable:compute-storage] Portable raster and compute storage are required");
         }
         REQUIRE(started == rhi::DeviceStatus::Ready);
         rhi::RayCapabilities capabilities;
@@ -617,7 +626,14 @@ void RenderReferenceImages(const Device& device,
         REQUIRE((status == S::Ready || status == S::Pending));
         beginning = time::NowTicks();
         status = S::Pending;
-        while (status == S::Pending && time::NowTicks() - beginning < TIMEOUT_NANOSECONDS)
+        uint64 captureTimeout = TIMEOUT_NANOSECONDS;
+#if defined(LUDUS_RENDERER_TEST_WARP_TRACE_TIMEOUT_SECONDS)
+        if (traversal == renderer::ReferenceTraversal::GpuCompute && image == &outBlockerVisible)
+        {
+            captureTimeout = LUDUS_RENDERER_TEST_WARP_TRACE_TIMEOUT_SECONDS * time::NANOSECONDS_PER_SECOND;
+        }
+#endif
+        while (status == S::Pending && time::NowTicks() - beginning < captureTimeout)
         {
             threading::SleepFor(time::Milliseconds(1));
             status = reference.AdvanceReferenceCapture(handle, device.Surface);
@@ -707,11 +723,16 @@ TEST_CASE("Camera traversal preserves a moving offscreen blocker and its raster 
     }
 }
 
+#if defined(LUDUS_TEST_DXIL)
+TEST_CASE("Hybrid shadows keep an offscreen blocker's shadow and match the RT1 direct output",
+          "[gpu][hybrid-shadows][compute-ray-tracing][reference-compute]")
+#else
 TEST_CASE("Hybrid shadows keep an offscreen blocker's shadow and match the RT1 direct output",
           "[gpu][hybrid-shadows][native-ray-queries][reference-compute]")
+#endif
 {
     Device device;
-    if (device.HasRays == false)
+    if (device.HasRays == false && Device::IS_COMPUTE_BVH == false)
     {
         SKIP("[capability-unavailable:inline-ray-queries] Native ray queries are unavailable; the portable shadow test "
              "covers raster and RT1");
@@ -725,11 +746,17 @@ TEST_CASE("Hybrid shadows keep an offscreen blocker's shadow and match the RT1 d
     // Hybrid shadows: raster first hits, one shadow ray per light.
     LinearImage hybridVisible{};
     LinearImage hybridOffscreen{};
-    REQUIRE(RenderGraphImages(device,
-                              {LUDUS_RG3_HYBRID_SHADOWS_LINEAR_DIRECTORY, "rg2_hybrid_shadows_linear.lurgrt"},
-                              ColorSource::RayPassColor,
-                              hybridVisible,
-                              hybridOffscreen) == true);
+    const bool isReady =
+        RenderGraphImages(device,
+                          {LUDUS_RG3_HYBRID_SHADOWS_LINEAR_DIRECTORY, "rg2_hybrid_shadows_linear.lurgrt"},
+                          ColorSource::RayPassColor,
+                          hybridVisible,
+                          hybridOffscreen);
+    if (isReady == false && Device::IS_COMPUTE_BVH == true)
+    {
+        SKIP("[capability-unavailable:compute-storage] Hybrid scene compute is unavailable");
+    }
+    REQUIRE(isReady == true);
     for (const LinearImage* image : {&hybridVisible, &hybridOffscreen})
     {
         const bool isVisibleWindow = image == &hybridVisible;
@@ -821,7 +848,7 @@ struct CurvedShadowScene final
     // therefore tests the exact triangles, including self-occlusion by a different strip.
     PixelClass Classify(float64 column, usize row) const
     {
-        math::Vector3d pointWorld = GetReceiverPointWorld(column, row, 0);
+        math::Vector3d pointWorld = GetReceiverPointWorld(column, static_cast<float64>(row), 0);
         const math::Vector3d minimumWorld = Widen(CONTACT_MINIMUM_WORLD);
         const math::Vector3d maximumWorld = Widen(CONTACT_MAXIMUM_WORLD);
         if (DoesRayHitBlocker({pointWorld.X, pointWorld.Y, 0}, {0, 0, 1}, minimumWorld, maximumWorld) == true)
@@ -871,7 +898,7 @@ void RenderCurvedShadowImages(const Device& device,
                                   shaders::renderer_composite::Vertex(),
                                   shaders::renderer_composite::Fragment()) == S::Ready);
     REQUIRE(activation.Resize(WIDTH, HEIGHT) == S::Ready);
-    const renderer::RenderGraphPreference preference = device.HasRays == true
+    const renderer::RenderGraphPreference preference = device.HasRays == true || Device::IS_COMPUTE_BVH == true
                                                            ? renderer::RenderGraphPreference::ForceRaster
                                                            : renderer::RenderGraphPreference::Automatic;
     S status = shouldSelectFallback == true
@@ -1048,7 +1075,7 @@ TEST_CASE("RT2 raster fallback retains curved-receiver shadow bias and contact v
     // Vulkan can run the actual automatic fallback with native queries unrequested. Metal may still
     // expose them, so exercise the documented ForceRaster selection on that backend.
     const Device device(false);
-    const bool isAutomatic = device.HasRays == false;
+    const bool isAutomatic = device.HasRays == false && Device::IS_COMPUTE_BVH == false;
     constexpr math::Vector3 STEEP_LIGHT_TRAVEL_WORLD{.5F, 0, 1};
     constexpr math::Vector3 GRAZING_LIGHT_TRAVEL_WORLD{2.6F, 0, 1};
     for (const math::Vector3 travelWorld : {STEEP_LIGHT_TRAVEL_WORLD, GRAZING_LIGHT_TRAVEL_WORLD})
@@ -1098,13 +1125,13 @@ void ReportShadowTimings(std::string_view phase, TimingSamples& inoutSamples)
 TEST_CASE("Measure RT2 punctual shadow scene preparation and ray latency", "[.benchmark][hybrid-shadows]")
 {
     const Device device(/*shouldRequestRays=*/true, /*shouldEnableGpuTiming=*/true);
-    if (device.HasRays == false)
+    if (device.HasRays == false && Device::IS_COMPUTE_BVH == false)
     {
         SKIP("[capability-unavailable:inline-ray-queries] Native inline ray queries unavailable");
     }
     const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(HYBRID_PACKAGE);
     const renderer::RenderGraphPlan plan = package->GetPlan();
-    REQUIRE(renderer::RequiresHardwareRayTracing(plan) == true);
+    REQUIRE(renderer::RequiresHardwareRayTracing(plan) == (Device::IS_COMPUTE_BVH == false));
     REQUIRE(plan.Passes.GetSize() == HYBRID_RAY_PASS_INDEX + 1);
     const renderer::RenderGraphPrograms programs =
         package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());

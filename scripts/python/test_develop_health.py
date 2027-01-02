@@ -736,6 +736,8 @@ class WorkflowContractTests(unittest.TestCase):
                          "gh workflow run webgpu-probe.yml --ref codex/fix")
         self.assertEqual(command("windows", "MSVC host and D3D12 / Editor ASan"),
                          "gh workflow run windows-direct3d12.yml --ref codex/fix -f editor_only=true")
+        self.assertEqual(command("windows", "MSVC host and D3D12 / Reference"),
+                         "gh workflow run windows-direct3d12.yml --ref codex/fix -f reference_only=true")
         self.assertEqual(command("windows", "MSVC host and D3D12 / Ninja"),
                          "gh workflow run windows-direct3d12.yml --ref codex/fix -f ninja_only=true")
         self.assertEqual(command("windows", "MSVC host and D3D12 / MSVC ASan"),

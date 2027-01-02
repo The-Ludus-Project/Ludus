@@ -7,6 +7,7 @@
 #include "internal/renderer_workspace.h"
 #include "internal/world_document.h"
 
+#include <QColor>
 #include <QComboBox>
 #include <QDir>
 #include <QElapsedTimer>
@@ -65,6 +66,47 @@ template <typename Predicate>
         QTest::qWait(POLL_MILLISECONDS);
     }
     return isReady();
+}
+
+enum class CubeAppearance
+{
+    Textured,
+    White,
+};
+
+void CheckViewportImage(CubeAppearance expected, const QString& fileName)
+{
+    // Qt may still be compositing the previous graph after its replacement publishes.
+    // Probe the moved cube's front face, away from the axes and the silhouette, at either scale.
+    QImage frame;
+    REQUIRE(WaitForPresentation([&frame, expected]() {
+                // UseProjectGraph stops the built-in preview and replaces its Qt window.
+                QQuickWindow* surfaceOrNull = FindGpuWindowOrNull();
+                if (surfaceOrNull == nullptr)
+                {
+                    return false;
+                }
+                frame = surfaceOrNull->grabWindow();
+                if (frame.isNull() == true)
+                {
+                    return false;
+                }
+                constexpr int32 FACE_X_FIFTHS = 2;
+                constexpr int32 FIFTHS_PER_WIDTH = 5;
+                const QRgb pixel = frame.pixel(frame.width() * FACE_X_FIFTHS / FIFTHS_PER_WIDTH, frame.height() / 2);
+                if (expected == CubeAppearance::White)
+                {
+                    return pixel == QColor(Qt::white).rgba();
+                }
+                return qGreen(pixel) > qRed(pixel) && qBlue(pixel) > qRed(pixel);
+            }) == true);
+
+    const QString directory = qEnvironmentVariable("LUDUS_VIEWPORT_DEBUG_SHOTS");
+    if (directory.isEmpty() == true)
+    {
+        return;
+    }
+    REQUIRE(frame.save(QDir(directory).filePath(fileName)) == true);
 }
 
 void MoveCube(WorldDocument& inoutWorld)
@@ -132,15 +174,17 @@ TEST_CASE("Windows viewport presents the authored World and retains its frame th
     REQUIRE(preview.SetScene(scene) == true);
     preview.SetShading(PreviewShading::Solid);
     REQUIRE(preview.Start() == true);
+    // Start requests a Qt device. Traversal availability depends on its asynchronous admission.
+    REQUIRE(WaitForPresentation([&viewport]() { return viewport.PresentedFrames() > 0; }) == true);
+    REQUIRE(preview.HasDevice() == true);
     QComboBox traversal;
     PopulateReferenceTraversalChoices(traversal, ludus::graphics::renderer::ReferenceTraversal::CpuOracle);
     UpdateReferenceTraversalAvailability(traversal, &preview, true);
     const QStandardItemModel* choicesOrNull = qobject_cast<QStandardItemModel*>(traversal.model());
     REQUIRE(choicesOrNull != nullptr);
     CHECK(choicesOrNull->item(static_cast<int32>(ludus::graphics::renderer::ReferenceTraversal::GpuCompute))
-              ->isEnabled() == false);
-    CHECK(traversal.currentIndex() == static_cast<int32>(ludus::graphics::renderer::ReferenceTraversal::CpuOracle));
-    REQUIRE(WaitForPresentation([&viewport]() { return viewport.PresentedFrames() > 0; }) == true);
+              ->isEnabled() == true);
+    CHECK(traversal.currentIndex() == static_cast<int32>(ludus::graphics::renderer::ReferenceTraversal::GpuCompute));
 
     QQuickWindow* surfaceOrNull = FindGpuWindowOrNull();
     REQUIRE(surfaceOrNull != nullptr);
@@ -208,6 +252,25 @@ TEST_CASE("Windows viewport presents the authored World and retains its frame th
                        viewport.GetPresentedGraphFrameSerial() > previousSerial;
             }) == true);
     CHECK(viewport.HasRetainedGraphFrame() == true);
+    const QString hybrid = QStringLiteral(LUDUS_EDITOR_HYBRID_FIXTURE);
+    const auto loadAndPresent = [graphOrNull, &fixture, &viewport](const QString& path) {
+        const uint64 generationBeforeLoad = graphOrNull->GetPresentedGeneration();
+        const uint64 serialBeforeLoad = viewport.GetPresentedGraphFrameSerial();
+        REQUIRE(graphOrNull->Load(path, fixture) == RenderGraphPreviewLoad::Staged);
+        REQUIRE(WaitForPresentation([graphOrNull, &viewport, generationBeforeLoad, serialBeforeLoad]() {
+                    return graphOrNull->GetPresentedGeneration() > generationBeforeLoad &&
+                           viewport.GetPresentedGraphFrameSerial() > serialBeforeLoad;
+                }) == true);
+    };
+    loadAndPresent(hybrid);
+    CHECK(graphOrNull->GetActivePackagePath() == hybrid);
+    CHECK(graphOrNull->GetStatus().contains(QStringLiteral("shader traversal")) == true);
+    CheckViewportImage(CubeAppearance::Textured, QStringLiteral("hybrid-compute-bvh.png"));
+
+    loadAndPresent(QStringLiteral(LUDUS_EDITOR_NATIVE_SELECTION_FIXTURE));
+    CHECK(graphOrNull->GetActivePackagePath() == fixture);
+    CHECK(graphOrNull->GetStatus().contains(QStringLiteral("NativeQuery requires inline ray queries")) == true);
+    CheckViewportImage(CubeAppearance::White, QStringLiteral("native-query-raster-fallback.png"));
     preview.Stop();
     CHECK(FindGpuWindowOrNull() == nullptr);
 }

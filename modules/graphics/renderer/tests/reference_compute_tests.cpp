@@ -165,18 +165,15 @@ enum class TraceKernels : uint8
 /// every other backend, adapter and uninstrumented run still prepares the kernel.
 void SkipOpticalKernelsOnInstrumentedLavapipe(rhi::DeviceHandle device)
 {
-#if defined(LUDUS_IS_SANITIZED_BUILD)
-    constexpr bool IS_SANITIZED_BUILD = true;
-#else
-    constexpr bool IS_SANITIZED_BUILD = false;
-#endif
+#if !defined(LUDUS_IS_SANITIZED_BUILD)
     const char* layersOrNull = std::getenv("VK_INSTANCE_LAYERS");
     const bool hasValidationLayer =
         layersOrNull != nullptr && std::strstr(layersOrNull, "VK_LAYER_KHRONOS_validation") != nullptr;
-    if (IS_SANITIZED_BUILD == false && hasValidationLayer == false)
+    if (hasValidationLayer == false)
     {
         return;
     }
+#endif
     rhi::DeviceInfo info;
     if (rhi::GetDeviceInfo(device, info) != rhi::DeviceStatus::Ready)
     {
@@ -769,35 +766,48 @@ usize CountDifferingPixels(const Array<rr::ReferencePixel>& left, const Array<rr
     return differing;
 }
 
-void CheckReferenceRawAovs(const ReferenceRawAovCase& test)
+// One isolated WARP process runs the production raw cases in declaration order. Its three
+// renderers keep the same L6 snapshot and pipelines. Each capture still starts at sample zero,
+// and its pixels, environment, settings and counters are owned by that case.
+struct RawAovSessions final
 {
-    constexpr uint32 CAPTURE_WIDTH_PIXELS = 16;
-    constexpr uint32 CAPTURE_HEIGHT_PIXELS = 12;
-    constexpr uint32 CAPTURE_SAMPLE_COUNT = 64;
-    CAPTURE(test.Name);
-
-    rhi::Shutdown();
-    struct Guard final
+    struct DeviceLifetime final
     {
-        ~Guard()
+        bool HasDevice = false;
+        ~DeviceLifetime()
         {
-            rhi::Shutdown();
+            if (HasDevice == true)
+            {
+                rhi::Shutdown();
+            }
         }
-    } guard;
-    rhi::DeviceHandle device;
-    rhi::SurfaceHandle surface;
+    } Lifetime;
+    rhi::DeviceHandle Device{};
+    rhi::SurfaceHandle Surface{};
+    TraceKernels Kernels = TraceKernels::Geometric;
+    Session Cpu;
+    Session Gpu;
+    Session Slang;
+    bool IsPrepared = false;
+    bool IsSlangPrepared = false;
+};
+
+void PrepareRawAovSessions(RawAovSessions& inoutSessions, ReferenceDiagnostic diagnostic)
+{
+    rhi::Shutdown();
+    rhi::DeviceHandle& device = inoutSessions.Device;
+    rhi::SurfaceHandle& surface = inoutSessions.Surface;
     rhi::DeviceDescription description;
     description.Required.PortableRaster = true;
     description.Required.Compute = true;
     const rhi::DeviceStatus started = rhi::CreateDevice({}, { .Width = 8, .Height = 8 }, description, device, surface);
-#if defined(LUDUS_TEST_METAL)
-    if (started != rhi::DeviceStatus::Ready && rhi::GetStartup().Error == rhi::StartupError::AdapterUnavailable)
+    if (started != rhi::DeviceStatus::Ready && (rhi::GetStartup().Error == rhi::StartupError::AdapterUnavailable ||
+                                                rhi::GetStartup().Error == rhi::StartupError::RequirementsUnsatisfied))
     {
-        SKIP("No Metal adapter");
+        SKIP("[capability-unavailable:compute-storage] Portable raster and compute storage are required");
     }
-#endif
     REQUIRE(started == rhi::DeviceStatus::Ready);
-    Session gpu;
+    inoutSessions.Lifetime.HasDevice = true;
     {
         rr::Renderer rejected;
         REQUIRE(rejected.Initialize(device, shaders::renderer_flat::Vertex(), shaders::renderer_flat::Fragment()) ==
@@ -828,21 +838,53 @@ void CheckReferenceRawAovs(const ReferenceRawAovCase& test)
                                                 shaders::renderer_reference_reduce::Compute(),
                                                 unbudgeted) == S::InvalidDescription);
     }
-    const TraceKernels traceKernels =
-        test.OpticalWavelengthWorld > 0 ? TraceKernels::WithOptical : TraceKernels::Geometric;
+    const TraceKernels traceKernels = inoutSessions.Kernels;
     const S enabled = Prepare(device,
                               rr::ReferenceTraversal::GpuCompute,
-                              gpu,
+                              inoutSessions.Gpu,
                               true,
                               traceKernels,
-                              GetReferenceKernels(KernelSource::Lusl, test.Diagnostic));
+                              GetReferenceKernels(KernelSource::Lusl, diagnostic));
     if (enabled == S::Unsupported)
     {
         SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
     }
     REQUIRE(enabled == S::Ready);
-    Session cpu;
-    REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, cpu, true) == S::Ready);
+    REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, inoutSessions.Cpu, true) == S::Ready);
+
+    inoutSessions.IsPrepared = true;
+}
+
+void CheckReferenceRawAovs(const ReferenceRawAovCase& test)
+{
+    constexpr uint32 CAPTURE_WIDTH_PIXELS = 16;
+    constexpr uint32 CAPTURE_HEIGHT_PIXELS = 12;
+    constexpr uint32 CAPTURE_SAMPLE_COUNT = 64;
+    CAPTURE(test.Name);
+
+    RawAovSessions individual;
+    individual.Kernels = test.OpticalWavelengthWorld > 0 ? TraceKernels::WithOptical : TraceKernels::Geometric;
+#if defined(LUDUS_TEST_DXIL)
+    // Other invocations (including each diagnostic kernel) retain per-case device isolation.
+    static RawAovSessions shared;
+    const bool shouldReuse = std::getenv("LUDUS_TEST_REUSE_RT1") != nullptr;
+    RawAovSessions& sessions = shouldReuse == true ? shared : individual;
+    if (shouldReuse == true)
+    {
+        REQUIRE(test.Diagnostic == ReferenceDiagnostic::None);
+        sessions.Kernels = TraceKernels::WithOptical;
+    }
+#else
+    RawAovSessions& sessions = individual;
+#endif
+    if (sessions.IsPrepared == false)
+    {
+        PrepareRawAovSessions(sessions, test.Diagnostic);
+    }
+    const rhi::DeviceHandle device = sessions.Device;
+    const rhi::SurfaceHandle surface = sessions.Surface;
+    Session& cpu = sessions.Cpu;
+    Session& gpu = sessions.Gpu;
 
     constexpr usize ENVIRONMENT_PIXEL_COUNT = 4;
     // Reconstruct a factored import's radiance before either reference implementation
@@ -1093,13 +1135,17 @@ void CheckReferenceRawAovs(const ReferenceRawAovCase& test)
 
     // LUSL L5d wave 2: the kernels' Slang original (shaders/renderer_reference.slang) commits the same bytes and
     // counts the same path events on this device.
-    Session slang;
-    REQUIRE(Prepare(device,
-                    rr::ReferenceTraversal::GpuCompute,
-                    slang,
-                    true,
-                    traceKernels,
-                    GetReferenceKernels(KernelSource::SlangOriginal, test.Diagnostic)) == S::Ready);
+    Session& slang = sessions.Slang;
+    if (sessions.IsSlangPrepared == false)
+    {
+        REQUIRE(Prepare(device,
+                        rr::ReferenceTraversal::GpuCompute,
+                        slang,
+                        true,
+                        sessions.Kernels,
+                        GetReferenceKernels(KernelSource::SlangOriginal, test.Diagnostic)) == S::Ready);
+        sessions.IsSlangPrepared = true;
+    }
     Array<rr::ReferencePixel> original;
     rr::ReferenceCaptureInfo originalInfo;
     Capture(slang, capture, surface, original, originalInfo);
@@ -1186,7 +1232,7 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: perspective analytic light
 }
 
 TEST_CASE("GPU-compute raw AOVs match the CPU oracle: repeated closest traversals diagnostic",
-          "[renderer][gpu][reference-compute][lusl]")
+          "[renderer][gpu][reference-compute][lusl][rt1-diagnostic]")
 {
     // The wavefront hit-shading diagnostic keeps the production transport, so it matches the oracle and its original.
     CheckReferenceRawAovs(
@@ -1205,7 +1251,7 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: repeated closest traversal
 }
 
 TEST_CASE("GPU-compute raw AOVs match the CPU oracle: repeated visibility traversals diagnostic",
-          "[renderer][gpu][reference-compute][lusl]")
+          "[renderer][gpu][reference-compute][lusl][rt1-diagnostic]")
 {
     // The wavefront hit-shading diagnostic keeps the production transport, so it matches the oracle and its original.
     CheckReferenceRawAovs(
@@ -1224,7 +1270,7 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: repeated visibility traver
 }
 
 TEST_CASE("GPU-compute raw AOVs match the CPU oracle: permuted pixels diagnostic",
-          "[renderer][gpu][reference-compute][lusl]")
+          "[renderer][gpu][reference-compute][lusl][rt1-diagnostic]")
 {
     // The wavefront hit-shading diagnostic keeps the production transport, so it matches the oracle and its original.
     CheckReferenceRawAovs(
@@ -10804,6 +10850,8 @@ float64 SumEnclosureOrders(float64 reflectance, uint32 depth)
     return sum;
 }
 
+using RadianceChannel = decltype(&math::Vector3::X);
+
 struct EnclosureEstimate final
 {
     float64 Mean;
@@ -10815,7 +10863,7 @@ struct EnclosureEstimate final
 // Algorithms", SIGGRAPH '94, pp. 75-84, https://doi.org/10.1145/192161.192179, for comparing distinct errors
 // to a theoretical solution.
 EnclosureEstimate
-MeasureEnclosureChannel(const SeedRadiances& values, const SeedRadiances& baseline, float32 math::Vector3::* channel)
+MeasureEnclosureChannel(const SeedRadiances& values, const SeedRadiances& baseline, RadianceChannel channel)
 {
     const float64 emission = Widen(ENCLOSURE_EMISSION.*channel);
     StaticArray<float64, REFERENCE_SEED_COUNT> observations{};
@@ -10838,7 +10886,7 @@ void CheckEnclosureEstimate(const SeedRadiances& values,
                             const char* quantity,
                             float64 expectedInEmissionUnits)
 {
-    for (float32 math::Vector3::* channel : {&math::Vector3::X, &math::Vector3::Y, &math::Vector3::Z})
+    for (RadianceChannel channel : {&math::Vector3::X, &math::Vector3::Y, &math::Vector3::Z})
     {
         const EnclosureEstimate estimate = MeasureEnclosureChannel(values, baseline, channel);
         // Even the smallest fourth-order term is 0.5^4. Cap the tolerance to resolve a missing order.
@@ -11450,7 +11498,7 @@ void CaptureSkinSeeds(MediumDevice& inoutDevice,
     CHECK(MeasureSeparation(cpuMeans.Radiance, gpuMeans.Radiance) <= RESAMPLED_STANDARD_ERRORS);
 }
 constexpr usize SLAB_CHANNEL_COUNT = 3;
-constexpr StaticArray<float32 math::Vector3::*, SLAB_CHANNEL_COUNT> SLAB_CHANNELS{
+constexpr StaticArray<RadianceChannel, SLAB_CHANNEL_COUNT> SLAB_CHANNELS{
     {&math::Vector3::X, &math::Vector3::Y, &math::Vector3::Z}};
 using SlabChannels = StaticArray<SlabRadiance, SLAB_CHANNEL_COUNT>;
 
@@ -11805,7 +11853,7 @@ EnclosureEstimate MeasureSkinSpotEnergy(const SkinSpotSeedEnergies& energies)
 
 void CheckSkinSpotEnergyPair(uint32 firstColumn,
                              uint32 lastColumn,
-                             float32 math::Vector3::* channel,
+                             RadianceChannel channel,
                              const SkinSpotSeedEnergies& cpu,
                              const SkinSpotSeedEnergies& gpu)
 {
@@ -11832,7 +11880,7 @@ void CheckSkinSpotEnergy(const SkinSeedImages& cpu,
 {
     const float64 incidentPower = GetSkinSpotIncidentPower();
     const float64 exitancePerRadiance = GetSkinSpotExitancePerNormalRadiance();
-    for (float32 math::Vector3::* channel : {&math::Vector3::X, &math::Vector3::Y, &math::Vector3::Z})
+    for (RadianceChannel channel : {&math::Vector3::X, &math::Vector3::Y, &math::Vector3::Z})
     {
         uint32 firstColumn = 0;
         SkinSpotSeedEnergies cpuTotal{};
@@ -11977,7 +12025,7 @@ struct SkinSpotDirectionalMoments final
 SkinSpotDirectionalMoments MeasureSkinSpotDirectionalMoments(const SkinSpotProbes& probes,
                                                              const SkinSeedImages& images,
                                                              const Array<rr::ReferencePixel>& specular,
-                                                             float32 math::Vector3::* channel)
+                                                             RadianceChannel channel)
 {
     SkinSpotDirectionalMoments moments;
     for (usize probe = 0; probe < probes.GetSize(); ++probe)

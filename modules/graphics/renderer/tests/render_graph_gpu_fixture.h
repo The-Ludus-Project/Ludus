@@ -76,7 +76,15 @@ struct GraphGpuFixture final
         const rhi::DeviceStatus started = rhi::CreateDevice({}, window, description, Device, Surface, &failure);
         if (started != rhi::DeviceStatus::Ready && failure.Error == rhi::StartupError::AdapterUnavailable)
         {
+            if (shouldRequireCompute == true)
+            {
+                SKIP("[capability-unavailable:compute-storage] No GPU adapter on this host");
+            }
             SKIP("No GPU adapter on this host");
+        }
+        if (shouldRequireCompute == true && failure.Error == rhi::StartupError::RequirementsUnsatisfied)
+        {
+            SKIP("[capability-unavailable:compute-storage] Portable raster and compute storage are required");
         }
         REQUIRE(started == rhi::DeviceStatus::Ready);
         Meshes[0].Geometry = {Positions.GetData(), Positions.GetSize(), Indices.GetData(), Indices.GetSize()};

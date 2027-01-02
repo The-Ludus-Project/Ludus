@@ -5,7 +5,7 @@ import json
 
 
 # Directory, label and the editor template registry's requirement (render_graph_templates.json):
-# None for portable templates, otherwise a requirement that needs a Metal or Vulkan profile.
+# None for portable templates. DXIL hybrid templates use software traversal at creation.
 TEMPLATES = {
     'raster': ('default', 'Raster', None),
     'forward-lit': ('forward_lit', 'Forward lit', None),
@@ -14,8 +14,8 @@ TEMPLATES = {
     'opaque-material-resolve': ('visibility_buffer', 'Opaque material resolve', 'compute-ray-tracing'),
     'secondary-ray-starter': ('visibility_buffer', 'Secondary ray starter', 'compute-ray-tracing'),
     'visibility-secondary-rays': ('visibility_secondary_rays', 'Visibility + secondary rays', 'native-ray-tracing'),
-    'hybrid-shadows': ('hybrid_shadows', 'Hybrid shadows', 'native-ray-tracing'),
-    'hybrid-reflections': ('hybrid_reflections', 'Hybrid reflections', 'native-ray-tracing'),
+    'hybrid-shadows': ('hybrid_shadows', 'Hybrid shadows', 'hybrid-ray-tracing'),
+    'hybrid-reflections': ('hybrid_reflections', 'Hybrid reflections', 'hybrid-ray-tracing'),
     'hybrid-indirect-diffuse': ('hybrid_indirect_diffuse', 'Hybrid indirect diffuse', 'native-ray-tracing'),
     'tiled-vbuffer-nee': ('tiled_vbuffer_nee', 'Tiled visibility-buffer NEE', 'native-ray-tracing'),
     'mixed-geometry': ('mixed_geometry', 'Mixed geometry', 'compute-ray-tracing'),
@@ -43,6 +43,7 @@ TEMPLATES = {
 }
 # What each requirement needs, as the capability repair names it.
 REQUIREMENT_REPAIRS = {
+    'hybrid-ray-tracing': 'Direct3D 12 compute or native ray tracing',
     'native-ray-tracing': 'native ray tracing',
     'compute-ray-tracing': 'Metal or Vulkan compute',
 }
@@ -52,9 +53,12 @@ def template_files(identity, profiles, graph):
     """Load one canonical source/installed template and validate its complete editable closure."""
     from . import render_graph_build as build
     directory, label, requirement = TEMPLATES[identity]
-    graph._require(requirement is None or any(target in ('metal', 'spirv') for target in profiles),
+    # Only creation selects a default. Never rewrite traversal during a cook.
+    use_compute_bvh = 'dxil' in profiles and requirement == 'hybrid-ray-tracing'
+    targets = 'Direct3D 12, Metal or Vulkan' if requirement == 'hybrid-ray-tracing' else 'Metal or Vulkan'
+    graph._require(requirement is None or use_compute_bvh or any(target in ('metal', 'spirv') for target in profiles),
                    'Capability', label,
-                   f'select Metal or Vulkan; this template requires {REQUIREMENT_REPAIRS.get(requirement)}')
+                   f'select {targets}; this template requires {REQUIREMENT_REPAIRS.get(requirement)}')
     # A checkout, an installed SDK, or an installed ludus-tools package (scripts/python/setup.py).
     module = Path(__file__).resolve()
     candidates = (module.parents[3] / 'modules/graphics/renderer/render_graphs' / directory,
@@ -96,4 +100,13 @@ def template_files(identity, profiles, graph):
     for relative, data in sorted(snapshot.files.items()):
         if relative != root_manifest:
             files['main.lurender.json' if relative == root_graph else relative] = data.decode('utf-8')
+    if use_compute_bvh:
+        for path, source in files.items():
+            if path.endswith('.lurender.json'):
+                asset = json.loads(source)
+                for configuration in asset['configurations']:
+                    for node in configuration['nodes']:
+                        if node['kind'] == 'RayTracingPipeline':
+                            node['invocation'].update(type='Compute', traversal='ComputeBvh')
+                files[path] = json.dumps(asset, indent=2) + '\n'
     return files

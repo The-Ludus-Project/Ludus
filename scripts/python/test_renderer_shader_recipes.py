@@ -33,12 +33,12 @@ class RendererShaderRecipesTests(unittest.TestCase):
                 ' if(NOT EXISTS "${path}")\n message(FATAL_ERROR "Missing ${path}")\n endif()\n'
                 "endfunction()\n"
                 "function(ludus_compile_shader)\n"
-                ' cmake_parse_arguments(SH "RASTER;NATIVE_RAY_QUERIES;SOFTWARE_RAY_QUERIES;FRAGMENT_STORAGE;RASTER_STORAGE" "TARGET;NAME;SOURCE;VERTEX;FRAGMENT;COMPUTE" "INCLUDES;DEFINES;DEPENDS" ${ARGN})\n'
+                ' cmake_parse_arguments(SH "RASTER;DXIL_OUT_OF_LINE;NATIVE_RAY_QUERIES;SOFTWARE_RAY_QUERIES;FRAGMENT_STORAGE;RASTER_STORAGE" "TARGET;NAME;SOURCE;VERTEX;FRAGMENT;COMPUTE" "INCLUDES;DEFINES;DEPENDS" ${ARGN})\n'
                 ' if(NOT EXISTS "${SH_SOURCE}")\n message(FATAL_ERROR "Missing source")\n endif()\n'
                 " foreach(path IN LISTS SH_INCLUDES)\n"
                 '  if(NOT IS_DIRECTORY "${path}")\n message(FATAL_ERROR "Missing include")\n endif()\n'
                 " endforeach()\n"
-                ' file(APPEND "${CMAKE_BINARY_DIR}/calls.txt" "${SH_NAME}|${SH_SOURCE}|${SH_VERTEX}|${SH_FRAGMENT}|${SH_COMPUTE}|${SH_DEPENDS}|${SH_NATIVE_RAY_QUERIES}|${SH_SOFTWARE_RAY_QUERIES}|${SH_FRAGMENT_STORAGE}|${SH_RASTER_STORAGE}|${SH_DEFINES}\\n")\n'
+                ' file(APPEND "${CMAKE_BINARY_DIR}/calls.txt" "${SH_NAME}|${SH_SOURCE}|${SH_VERTEX}|${SH_FRAGMENT}|${SH_COMPUTE}|${SH_DEPENDS}|${SH_NATIVE_RAY_QUERIES}|${SH_SOFTWARE_RAY_QUERIES}|${SH_FRAGMENT_STORAGE}|${SH_RASTER_STORAGE}|${SH_DXIL_OUT_OF_LINE}|${SH_DEFINES}\\n")\n'
                 "endfunction()\n"
                 f'include("{helper}")\n'
                 "ludus_compile_renderer_shaders(TARGET cooked SHADERS "
@@ -63,7 +63,7 @@ class RendererShaderRecipesTests(unittest.TestCase):
                 self.assertEqual(len(calls), len(recipes))
                 for call in calls:
                     (name, source, vertex, fragment, compute, dependency, native_rays, software_rays, fragment_storage,
-                     raster_storage, defines) = call.split("|")
+                     raster_storage, out_of_line, defines) = call.split("|")
                     recipe = recipes[name]
                     self.assertEqual(Path(source).name, recipe["source"])
                     self.assertEqual(vertex, recipe.get("vertex", ""))
@@ -74,6 +74,7 @@ class RendererShaderRecipesTests(unittest.TestCase):
                     self.assertEqual(software_rays, "TRUE" if recipe.get("software_ray_queries") else "FALSE")
                     self.assertEqual(fragment_storage, "TRUE" if recipe.get("fragment_storage") else "FALSE")
                     self.assertEqual(raster_storage, "TRUE" if recipe.get("raster_storage") else "FALSE")
+                    self.assertEqual(out_of_line, "TRUE" if recipe.get("dxil_out_of_line") else "FALSE")
                     # A LUSL recipe's configuration values become NAME=VALUE DEFINES, in name order (CMake's
                     # string(JSON MEMBER) order).
                     expected = sorted(f"{macro}={value}" for macro, value in recipe.get("defines", {}).items())

@@ -373,13 +373,9 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
 endif()
 
 # Native RT1 traversal additionally needs the fixed query kernel and pinned SPIR-V Cross translator.
-# Direct3D 12 reference kernels remain unqualified. Ordinary raster and hosted Play
-# do not depend on them, and the reference UI admits only compiled capabilities.
 function(ludus_editor_enable_reference_queries target)
-    if(NOT WIN32)
-        ludus_compile_renderer_shaders(TARGET ${target} SHADERS renderer_reference renderer_reference_strand renderer_reference_reduce)
-        target_compile_definitions(${target} PUBLIC LUDUS_EDITOR_REFERENCE_COMPUTE=1)
-    endif()
+    ludus_compile_renderer_shaders(TARGET ${target} SHADERS renderer_reference renderer_reference_strand renderer_reference_reduce)
+    target_compile_definitions(${target} PUBLIC LUDUS_EDITOR_REFERENCE_COMPUTE=1)
     if(NOT WIN32 AND LUDUS_SPIRV_CROSS)
         ludus_compile_ray_queries(TARGET ${target} NAME ray_query)
         # Public: the reference capture tests check the same capability as the objects they link.
@@ -3208,8 +3204,22 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
     endif()
     if(WIN32 AND LUDUS_EDITOR_RENDER_PREVIEW)
-        # The other native graph fixtures require SPIR-V or Metal ray traversal.
-        target_sources(ludus_editor_tests PRIVATE tests/d3d12_viewport_tests.cpp)
+        set(dxil_hybrid "${CMAKE_CURRENT_BINARY_DIR}/dxil-hybrid")
+        ludus_stage_dxil_hybrid_shadows("${dxil_hybrid}")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_hybrid
+            MANIFEST "${dxil_hybrid}/main.lushader.json" RUNTIME_PACKAGE)
+        set(native_selection "${CMAKE_CURRENT_BINARY_DIR}/native-selection.lurgrt")
+        set(stage_selection "${CMAKE_CURRENT_SOURCE_DIR}/tests/stage_native_selection.py")
+        get_filename_component(hybrid_directory "${editor_hybrid_RUNTIME_PACKAGE}" DIRECTORY)
+        add_custom_command(OUTPUT "${native_selection}"
+            COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=${PROJECT_SOURCE_DIR}/scripts/python"
+                "${Python3_EXECUTABLE}" "${stage_selection}" "${hybrid_directory}/package" "${native_selection}"
+            DEPENDS "${editor_hybrid_RUNTIME_PACKAGE}" "${stage_selection}"
+            VERBATIM)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            LUDUS_EDITOR_HYBRID_FIXTURE="${editor_hybrid_RUNTIME_PACKAGE}"
+            LUDUS_EDITOR_NATIVE_SELECTION_FIXTURE="${native_selection}")
+        target_sources(ludus_editor_tests PRIVATE tests/d3d12_viewport_tests.cpp "${native_selection}")
         ludus_attach_d3d12_agility(ludus_editor_tests "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
             "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
         target_compile_definitions(ludus_editor_tests PRIVATE
@@ -3223,6 +3233,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             ludus_editor_startup_sound PROPERTIES
             LABELS "editor;windows;gpu" TIMEOUT 180 RESOURCE_LOCK ludus_editor
             ENVIRONMENT "QT_QPA_PLATFORM=windows;QSG_RHI_PREFER_SOFTWARE_RENDERER=1")
+        set_property(TEST ludus_editor_d3d12_viewport APPEND PROPERTY ENVIRONMENT
+            "LUDUS_VIEWPORT_DEBUG_SHOTS=${CMAKE_BINARY_DIR}/Testing/Temporary")
         set_property(TEST ludus_editor_d3d12_high_dpi APPEND PROPERTY ENVIRONMENT "QT_SCALE_FACTOR=1.5")
     endif()
     # Transitional, empty: batch CI runs the workflow definitions on main against

@@ -194,6 +194,24 @@ class NoinlineTests(unittest.TestCase):
         self.assertIn("\nfloat Light_0(float x_3)\n", restored)
         self.assertEqual(restored.count("noinline"), 3)
 
+    def test_dxil_exclusions_preserve_metal_noinline(self):
+        source = ("LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED float Heavy(float x)\n"
+                  "#if !defined(LUDUS_DXIL)\n[noinline]\n#elif LUDUS_DXIL == 0\n[noinline]\n#endif\nfloat Wave(float x)\n")
+        code = ('#line 1 "@ROOT@/shader.slang"\nfloat Heavy_0(float x)\n{\n    return x;\n}\n'
+                '#line 7\nfloat Wave_0(float x)\n{\n    return x;\n}\n')
+        self.assertEqual(self.restore(source, code).count("__attribute__((noinline))"), 2)
+
+    def test_reference_transport_keeps_noinline_at_lusl_source_locations(self):
+        source = ROOT / 'modules/graphics/renderer/shaders/renderer_reference_transport.luslh'
+        lines = source.read_text().splitlines()
+        for name in ('ReadTexel', 'ConnectLightSubpath', 'TraceMediumScattering'):
+            with self.subTest(name=name):
+                number = next(index for index, line in enumerate(lines, 1)
+                              if line.startswith('REFERENCE_NOINLINE ') and f' {name}(' in line)
+                code = f'#line {number} "{source.as_posix()}"\nbool {name}_0()\n{{\n    return true;\n}}\n'
+                restored = DRIVER.restore_metal_noinline(code, [ROOT])
+                self.assertIn(f'__attribute__((noinline)) bool {name}_0(', restored)
+
     def test_definitions_without_their_own_directive_use_preprocessor_numbering(self):
         source = "float Light(float x) { return x; }\n\n\n[noinline] float Heavy(float x)\n"
         code = ('#line 1 "@ROOT@/shader.slang"\nfloat Light_0(float x_0)\n{\n\n#line 1\n    return x_0;\n}\n\n'

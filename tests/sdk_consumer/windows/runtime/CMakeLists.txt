@@ -34,6 +34,18 @@ ludus_apply_app_policy(ludus_windows_runtime_consumer)
 target_compile_options(ludus_windows_runtime_consumer PRIVATE /W4 /WX /permissive- /Zc:__cplusplus /Zc:preprocessor)
 ludus_compile_renderer_shaders(TARGET ludus_windows_runtime_consumer SHADERS renderer_flat)
 
+if(Ludus_BUILD_FLAVOR STREQUAL "Release")
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    set(hybrid "${CMAKE_CURRENT_BINARY_DIR}/hybrid")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=${Ludus_DIR}/render_graph"
+        "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/stage_hybrid.py" "${hybrid}"
+        COMMAND_ERROR_IS_FATAL ANY)
+    ludus_compile_renderer_shaders(TARGET ludus_windows_runtime_consumer SHADERS renderer_composite)
+    ludus_compile_render_graph(TARGET ludus_windows_runtime_consumer NAME hybrid_shadows
+        MANIFEST "${hybrid}/main.lushader.json")
+    target_compile_definitions(ludus_windows_runtime_consumer PRIVATE LUDUS_TEST_HYBRID_SHADOWS=1)
+endif()
+
 enable_testing()
 add_test(NAME ludus_windows_runtime_consumer COMMAND ludus_windows_runtime_consumer)
 set_tests_properties(ludus_windows_runtime_consumer PROPERTIES TIMEOUT 60)

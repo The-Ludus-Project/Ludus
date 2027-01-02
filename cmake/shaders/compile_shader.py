@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Offline, pinned Slang CLI driver for installed Ludus consumers."""
 import argparse
+from collections import Counter
 import hashlib
+from itertools import groupby
 import json
 from pathlib import Path
 import re
@@ -414,7 +416,7 @@ def restore_metal_noinline(code, roots):
     bare "Compilation failed" on the macOS 15.7 CI runner. Metal honours clang's
     ``__attribute__((noinline))``. Slang's ``#line`` directives give each
     emitted definition its source line, so a definition is marked when that
-    line (or the line above it) applies ``[noinline]`` to the same name. Specialised copies (``Name_0``, ``Name_1``) share the source line and
+    line or its preceding attribute applies ``[noinline]`` to the same name. Specialised copies (``Name_0``, ``Name_1``) share the source line and
     are all marked. Call this before ``relative_line_directives``, or with the
     roots that resolve its relative names.
     """
@@ -451,7 +453,14 @@ def restore_metal_noinline(code, roots):
         if definition is None or source is None or not 1 <= line_number <= len(source):
             continue
         base = re.sub(r'_\d+$', '', definition[1])
-        declaration = '\n'.join(source[max(line_number - 2, 0):line_number])
+        # The shared LUSL libraries guard the attribute for DXIL, leaving an #endif before the
+        # declaration. The Slang and LUSL reference macros both expand to [noinline] on Metal.
+        previous = line_number - 2
+        if previous > 0 and source[previous].strip() == '#endif':
+            previous -= 1
+        declaration = '\n'.join(source[max(previous, 0):line_number])
+        declaration = re.sub(r'\b(?:LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED|REFERENCE_NOINLINE)\b',
+                             '[noinline]', declaration)
         if re.search(r'\[noinline\][^;{}()]*\b' + re.escape(base) + r'\s*\(', declaration):
             lines[index] = METAL_NOINLINE + line
     return '\n'.join(lines)
@@ -580,6 +589,119 @@ def require_pinned_dxc(dxc_path, lock):
             raise RuntimeError(f'{library} differs from SDK pin')
 
 
+# Only the simple top-level signatures emitted by the pinned compiler. Skip arrays,
+# entry points with semantics, generic declarations and functions with attributes.
+DXIL_FUNCTION = re.compile(r'^(\w+) (\w+)\(([\w ,]*)\)\n(\{\n.*?^\})', re.MULTILINE | re.DOTALL)
+DXIL_PARAMETER = re.compile(r'(?:(in|out|inout) )?(\w+) (\w+)')
+DXIL_CALL_PREFIX = 'LudusDxilCall_'
+# Measure expanded source before DXC inlining. Ignore line directives, whose
+# absolute paths depend on the build host.
+DXIL_INLINE_CHARACTERS = 20000
+DXIL_DUPLICATE_CHARACTERS = 8000
+
+
+def _dxil_layouts(source):
+    """Scalar order for HLSL aggregate casts. Leave helpers with unknown field types inline."""
+    layouts = {kind: [kind] for kind in ('int', 'uint', 'bool', 'float')}
+    for kind in list(layouts):
+        for size in (2, 3, 4):
+            layouts[kind + str(size)] = [kind] * size
+    for name, body in re.findall(r'^struct (\w+)\n\{(.*?)^\};', source, re.MULTILINE | re.DOTALL):
+        fields = []
+        for line in body.strip().splitlines():
+            field = re.fullmatch(r'\s*(\w+)\s+\w+(?:\[int\((\d+)\)\])?;', line)
+            if not field or field[1] not in layouts:
+                break
+            fields.extend(layouts[field[1]] * int(field[2] or 1))
+        else:
+            layouts[name] = fields
+    return layouts
+
+
+def _marshal_dxil_call(match, layouts):
+    # SM 6.0 rejects vectors and structs at a non-inlined call. Group adjacent
+    # scalars of the same type into arrays. A local aggregate cast on each side
+    # preserves field order without reinterpreting floats, bools or packed words.
+    result, name, parameters, body = match.groups()
+    prefix = DXIL_CALL_PREFIX + name
+    items = parameters.split(', ')
+    if result != 'void':
+        items.append(f'out {result} result')
+    declarations, signature, actual, arguments = [], [], [], []
+    before, unpack, pack, after = [], [], [], []
+    for index, item in enumerate(items):
+        parsed = DXIL_PARAMETER.fullmatch(item)
+        if not parsed or parsed[2] not in layouts:
+            return match.group()
+        direction, kind, argument = parsed.groups()
+        direction = direction or 'in'
+        flat = f'{prefix}_type{index}'
+        slot = f'{prefix}_slot{index}'
+        value = f'value{index}'
+        fields = []
+        unpack.append(f'    {flat} {slot};')
+        if direction != 'in':
+            pack.append(f'    {slot} = ({flat}){value};')
+        for number, (scalar, group) in enumerate(groupby(layouts[kind])):
+            length = len(list(group))
+            suffix = f'[{length}]' if length > 1 else ''
+            field = f'field{number}'
+            parameter = f'part{index}_{number}'
+            fields.append(f'{scalar} {field}{suffix};')
+            signature.append(f'{direction} {scalar} {parameter}{suffix}')
+            actual.append(f'{slot}.{field}')
+            if direction != 'out':
+                unpack.append(f'    {slot}.{field} = {parameter};')
+            if direction != 'in':
+                pack.append(f'    {parameter} = {slot}.{field};')
+        declarations.append(f'struct {flat} {{ {" ".join(fields)} }};')
+        read = f' = ({flat}){argument}' if direction != 'out' else ''
+        convert = f' = ({kind}){slot}' if direction != 'out' else ''
+        before.append(f'    {flat} {slot}{read};')
+        unpack.append(f'    {kind} {value}{convert};')
+        if direction != 'in':
+            destination = 'return' if result != 'void' and index == len(items) - 1 else f'{argument} ='
+            after.append(f'    {destination} ({kind}){slot};')
+        arguments.append(value)
+    assign = '' if result == 'void' else arguments.pop() + ' = '
+    invoke = f'{assign}{prefix}_body({", ".join(arguments)});'
+    return '\n'.join([f'{result} {prefix}_body({parameters})', body, *declarations,
+                      f'[noinline] void {prefix}({", ".join(signature)})', '{', *unpack, f'    {invoke}', *pack, '}',
+                      f'{result} {name}({parameters})', '{', *before, f'    {prefix}({", ".join(actual)});', *after, '}'])
+
+
+def compact_dxil_trace(source):
+    """Retain the original signature at callers and use scalar and array arguments at the DXIL boundary."""
+    if DXIL_CALL_PREFIX in source:
+        raise RuntimeError('Reserved DXIL call prefix already used in the shader')
+    layouts = _dxil_layouts(source)
+    functions = DXIL_FUNCTION.finditer(source)
+    # Count includes one definition. The first call needs a body even if it stays out of line.
+    uses = Counter(re.findall(r'\b(\w+)\(', source))
+    costs = {}
+    pieces = []
+    cursor = 0
+    # Slang emits callees before callers. Include a callee's expanded size unless we
+    # already moved it out of line. Charge the wrapper for declarations, input and output copies.
+    for function in functions:
+        _, name, parameters, body = function.groups()
+        simple = re.sub(r'^#line[^\n]*|\s+', '', body, flags=re.MULTILINE)
+        cost = len(simple) + sum(costs.get(call, 0) for call in re.findall(r'\b(\w+)\(', body))
+        costs[name] = cost
+        if not parameters or (cost <= DXIL_INLINE_CHARACTERS and (uses[name] - 2) * cost <= DXIL_DUPLICATE_CHARACTERS):
+            continue
+        if source[max(0, function.start() - 128):function.start()].rstrip().endswith(']'):
+            continue
+        rendered = _marshal_dxil_call(function, layouts)
+        if rendered != function.group():
+            pieces += [source[cursor:function.start()], rendered]
+            cursor = function.end()
+            costs[name] = 3 * len(parameters)
+    if not cursor:
+        raise RuntimeError('No large DXIL functions found. Check the pinned Slang HLSL format.')
+    return ''.join([*pieces, source[cursor:]])
+
+
 def compile_dxil(args, lock):
     # Thanks to the Slang team, "Supported Compilation Targets" (DXIL through DXC),
     # User Guide: https://docs.shader-slang.org/en/latest/external/slang/docs/user-guide/09-targets.html
@@ -596,11 +718,21 @@ def compile_dxil(args, lock):
         artifact = output / f'{args.name}.{stage}.dxil'
         reflection = output / f'{stage}.reflection.json'
         depfile = output / f'{stage}.d'
-        command = [args.compiler, args.source, '-target', 'dxil', '-profile', 'sm_6_0',
-                   '-entry', source_entry, '-stage', stage, '-D', 'LUDUS_DXIL=1', '-o', str(artifact),
+        out_of_line = stage == 'compute' and getattr(args, 'dxil_out_of_line', False)
+        hlsl = output / f'{args.name}.{stage}.hlsl'
+        profile = ['-profile', 'sm_6_0', '-entry', source_entry, '-stage', stage]
+        command = [args.compiler, args.source, '-target', 'hlsl' if out_of_line else 'dxil', *profile,
+                   '-D', 'LUDUS_DXIL=1', '-o', str(hlsl if out_of_line else artifact),
                    '-reflection-json', str(reflection), '-depfile', str(depfile),
                    '-dxc-path', args.dxc_path, *extra]
         commands.append(command)
+        if out_of_line:
+            # Keep Slang's target reflection and dependencies. Only internal functions change.
+            run(command)
+            hlsl.write_text(compact_dxil_trace(hlsl.read_text(encoding='utf-8')), encoding='utf-8')
+            command = [args.compiler, str(hlsl), '-target', 'dxil', *profile, '-pass-through', 'dxc',
+                       '-dxc-path', args.dxc_path, '-o', str(artifact)]
+            commands.append(command)
         if '52001' in run(command):
             raise RuntimeError('Slang could not load dxil.dll to sign the DXIL output')
         dependencies.append(depfile_dependencies(depfile))
@@ -692,6 +824,7 @@ def main():
     parser.add_argument('--metal', action='store_true')
     # Windows hosts: compile and sign DXIL with the pinned DXC libraries in this directory.
     parser.add_argument('--dxil', action='store_true')
+    parser.add_argument('--dxil-out-of-line', action='store_true')
     parser.add_argument('--dxc-path')
     parser.add_argument('--raster', action='store_true')
     parser.add_argument('--fragment-storage', action='store_true')

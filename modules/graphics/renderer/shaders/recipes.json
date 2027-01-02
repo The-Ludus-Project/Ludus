@@ -312,15 +312,18 @@
   },
   "renderer_reference": {
     "source": "renderer_reference.lusl",
-    "compute": "TraceMain"
+    "compute": "TraceMain",
+    "dxil_out_of_line": true
   },
   "renderer_reference_strand": {
     "source": "renderer_reference_strand.lusl",
-    "compute": "TraceMain"
+    "compute": "TraceMain",
+    "dxil_out_of_line": true
   },
   "renderer_reference_optical": {
     "source": "renderer_reference_optical.lusl",
-    "compute": "TraceMain"
+    "compute": "TraceMain",
+    "dxil_out_of_line": true
   },
   "renderer_reference_reduce": {
     "source": "renderer_reference.lusl",
@@ -328,15 +331,18 @@
   },
   "renderer_reference_repeat_closest": {
     "source": "renderer_reference_repeat_closest.lusl",
-    "compute": "TraceMain"
+    "compute": "TraceMain",
+    "dxil_out_of_line": true
   },
   "renderer_reference_repeat_visibility": {
     "source": "renderer_reference_repeat_visibility.lusl",
-    "compute": "TraceMain"
+    "compute": "TraceMain",
+    "dxil_out_of_line": true
   },
   "renderer_reference_permuted": {
     "source": "renderer_reference_permuted.lusl",
-    "compute": "TraceMain"
+    "compute": "TraceMain",
+    "dxil_out_of_line": true
   },
   "renderer_authored": {
     "source": "renderer_lit.lusl",

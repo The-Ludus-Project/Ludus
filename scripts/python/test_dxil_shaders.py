@@ -25,11 +25,23 @@ arguments = sys.argv[1:]
 option = lambda flag: arguments[arguments.index(flag) + 1]
 stage = option("-stage")
 entry = option("-entry")
-assert option("-target") == "dxil" and option("-D") == "LUDUS_DXIL=1" and option("-dxc-path")
+target = option("-target")
+assert option("-dxc-path")
+if "-pass-through" in arguments:
+    assert target == "dxil" and option("-pass-through") == "dxc"
+    with open(arguments[0]) as source:
+        assert "[noinline] void LudusDxilCall_Helper(in float part0_0, out float part1_0)" in source.read()
+else:
+    assert target in ("dxil", "hlsl") and option("-D") == "LUDUS_DXIL=1"
 digest = bytes(range(1, 17)) if "UNSIGNED" not in option("-dxc-path") else bytes(16)
 body = b"DXBC" + digest + struct.pack("<HHII", 1, 0, 32, 0)
 with open(option("-o"), "wb") as artifact:
-    artifact.write(body)
+    if target == "hlsl":
+        artifact.write(b"float Helper(float value)\\n{\\n" + b"value += 1;\\n" * 3000 + b"return value;\\n}\\n")
+    else:
+        artifact.write(body)
+if "-pass-through" in arguments:
+    sys.exit(0)
 size = 0 if stage == "vertex" else 48
 parameters = [] if size == 0 else [{"binding": {"kind": "constantBuffer", "index": 0},
               "type": {"kind": "constantBuffer", "elementVarLayout": {"binding": {"size": size}}}}]
@@ -60,7 +72,7 @@ with open(option("-depfile"), "w") as depfile:
 
 
 class DxilDriverTests(unittest.TestCase):
-    def compile(self, root, dxc_name="dxc", libraries=None, raster=False, compute=None):
+    def compile(self, root, dxc_name="dxc", libraries=None, raster=False, compute=None, out_of_line=False):
         compiler = root / "slangc"
         compiler.write_text(FAKE_SLANG)
         compiler.chmod(0o755)
@@ -77,9 +89,42 @@ class DxilDriverTests(unittest.TestCase):
         source.write_text("// source\n")
         arguments = argparse.Namespace(source=str(source), output=str(root / "out"), name="fullscreen",
                                        compiler=str(compiler), include=[], define=["RASTER=1"] if raster else [], dxc_path=str(dxc), raster=raster,
-                                       vertex="vertexMain", fragment="fragmentMain", compute=compute)
+                                       vertex="vertexMain", fragment="fragmentMain", compute=compute,
+                                       dxil_out_of_line=out_of_line)
         DRIVER.compile_dxil(arguments, lock)
         return root / "out"
+
+    def test_trace_calls_copy_inputs_updates_and_return_values(self):
+        signature = 'float3 Scatter(inout Ray ray, float3 normal, out float pdf)'
+        body = '    ray.Depth++;\n' * 2000
+        source = 'struct Ray\n{\n    float3 Points[int(2)];\n    uint Depth;\n};\n' + f'{signature}\n{{\n{body}    pdf = 1;\n    return normal;\n}}\n'
+        result = DRIVER.compact_dxil_trace(source)
+        self.assertIn('[noinline] void LudusDxilCall_Scatter(inout float part0_0[6], inout uint part0_1, '
+                      'in float part1_0[3], out float part2_0, out float part3_0[3])', result)
+        self.assertNotIn('static ', result)
+        self.assertIn('LudusDxilCall_Scatter_slot0 = (LudusDxilCall_Scatter_type0)ray;', result)
+        self.assertIn('LudusDxilCall_Scatter_slot1 = (LudusDxilCall_Scatter_type1)normal;', result)
+        self.assertNotIn('LudusDxilCall_Scatter_slot2.field0 = part2_0;', result)
+        self.assertIn('ray = (Ray)LudusDxilCall_Scatter_slot0;', result)
+        self.assertNotIn('normal = (float3)LudusDxilCall_Scatter_slot1;', result)
+        self.assertIn('pdf = (float)LudusDxilCall_Scatter_slot2;', result)
+        self.assertIn('return (float3)LudusDxilCall_Scatter_slot3;', result)
+        self.assertEqual(result.count(body), 1)
+        with self.assertRaisesRegex(RuntimeError, 'Reserved DXIL call prefix'):
+            DRIVER.compact_dxil_trace(result)
+        with self.assertRaisesRegex(RuntimeError, 'No large DXIL functions'):
+            DRIVER.compact_dxil_trace(source.replace(body, ''))
+
+    def test_trace_reflection_precedes_the_signed_pass_through(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = self.compile(Path(temporary), compute="TraceMain", out_of_line=True)
+            manifest = json.loads((output / "manifest.json").read_text())
+            lower, sign = manifest["commands"]
+            self.assertEqual(lower[lower.index("-target") + 1], "hlsl")
+            self.assertEqual(sign[sign.index("-target") + 1], "dxil")
+            self.assertEqual(sign[1], lower[lower.index("-o") + 1])
+            self.assertEqual(manifest["interfaces"]["compute"]["workgroup"], [8, 4, 2])
+            self.assertIn("C:/checkout/shaders/fullscreen.slang", (output / "shader.d").read_text())
 
     def test_header_carries_signed_containers_entries_and_reflected_sizes(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -158,7 +203,7 @@ class DxilDriverTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(RuntimeError):
                 raster_interface(changed, "fragment", dxil=True)
 
-    def test_raster_native_reflection_admits_depth_but_not_stencil_or_compute_depth(self):
+    def test_native_reflection_admits_depth_but_not_stencil_in_fragment_and_compute(self):
         from compile_raster import raster_interface
 
         def document(stage, scalar):
@@ -166,11 +211,16 @@ class DxilDriverTests(unittest.TestCase):
                     "type": {"kind": "resource", "baseShape": "texture2D", "resultType": {
                         "kind": "scalar", "scalarType": scalar}}}],
                     "entryPoints": [{"stage": stage, "bindings": [{"name": "depth", "binding": {"used": 1}}]}]}
-        self.assertEqual(raster_interface(document("fragment", "float32"), "fragment", dxil=True)["entries"][0]["kind"],
-                         "TextureDepth2D")
-        for stage, scalar in (("fragment", "uint32"), ("compute", "float32")):
-            with self.subTest(stage=stage, scalar=scalar), self.assertRaises(RuntimeError):
-                raster_interface(document(stage, scalar), stage, dxil=True)
+        for stage in ("fragment", "compute"):
+            with self.subTest(stage=stage):
+                depth = document(stage, "float32")
+                stencil = document(stage, "uint32")
+                if stage == "compute":
+                    depth["entryPoints"][0]["threadGroupSize"] = [8, 8, 1]
+                    stencil["entryPoints"][0]["threadGroupSize"] = [8, 8, 1]
+                self.assertEqual(raster_interface(depth, stage, dxil=True)["entries"][0]["kind"], "TextureDepth2D")
+                with self.assertRaises(RuntimeError):
+                    raster_interface(stencil, stage, dxil=True)
 
     def test_compute_header_carries_scalar_storage_and_workgroup(self):
         with tempfile.TemporaryDirectory() as temporary:

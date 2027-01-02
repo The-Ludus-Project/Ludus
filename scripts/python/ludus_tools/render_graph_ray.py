@@ -116,15 +116,16 @@ def supports_webgpu_records(profile):
 
 
 def supports_direct3d12_records(profile):
-    """Direct3D 12 runs an ordered native record with software traversal, as WebGPU does.
+    """DXIL uses scalar buffer views and sampled color/depth, without DXR or typed UAV loads."""
+    if profile['native_ray_queries'] or profile['storage_texture'] or profile['named_texture_count']:
+        return False
+    # Keep existing record and external-input programs, including their custom query providers.
+    return (bool(profile['record_readers'] or profile.get('external_input_count')) or
+            all(get_traversal(variant) in (invocation.COMPUTE_BVH, invocation.TRIANGLE_LOOP)
+                for variant in profile['variants']))
 
-    Its compute profile has no read/write storage textures and no depth texture reads, so a
-    profile that writes shader textures or reads the visibility buffer keeps Metal and Vulkan.
-    """
-    return supports_webgpu_records(profile) and not profile['visibility_buffer']
 
-
-# Software-traversal targets of ordered scene compute with native records, and the profiles each runs.
+# Software-traversal targets of ordered scene compute and the profiles each runs.
 RECORD_TARGETS = {'wgsl': supports_webgpu_records, 'dxil': supports_direct3d12_records}
 
 
