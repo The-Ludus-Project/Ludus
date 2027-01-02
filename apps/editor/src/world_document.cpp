@@ -3516,6 +3516,11 @@ void WorldDocument::AcknowledgeSave()
     Saved_ = Draft_;
     mHistory.BreakGroup();
 }
+void WorldDocument::AdoptSaved(const QJsonObject& saved)
+{
+    Saved_ = saved;
+    mHistory.BreakGroup();
+}
 void WorldDocument::Discard()
 {
     Draft_ = Saved_;

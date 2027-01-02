@@ -2885,6 +2885,8 @@ settle its `.ludus-save` record. World files must be regular files in
 the source folder; symlinks and symlinked ancestors are refused. The schema is
 frozen while a world is open. Save refuses a missing/changed schema, a changed
 world source or a cooperative editor lock, keeping edits and history available.
+See [Outside changes to the open World](#outside-changes-to-the-open-world) for
+what happens when another program writes the World file.
 Writes use an atomic replacement with direct-write fallback disabled. The lock
 and baseline comparison coordinate cooperating editors, not arbitrary writers
 racing the final filesystem rename. New World refuses existing destinations.
@@ -2909,6 +2911,60 @@ general-purpose parenting, prefab/archetype workflows, schema migrations,
 automatic runtime binding and browser import/export are still
 unsupported. The browser World workspace explains its native-editor requirement and
 disables its file actions. Both 2D and 3D authoring use the native World workspace.
+
+### Outside changes to the open World
+
+The Editor watches the open World file and the voxel grids it uses, so a branch
+switch, a script or an AI assistant can write them while the World is open. It
+follows the [code editor's rules](code-editor.md#external-changes), and waits
+until the files have been quiet for 250 ms, so several quick writes count as one.
+
+**Without unsaved edits**, a valid new version replaces the open World as one
+edit. Selection stays on the entities that still exist, the Editor camera stays
+where it is, and the last view stays until the new one is ready. Undo returns to
+the version before it, which is then an unsaved edit.
+
+**With unsaved edits**, including unapplied Properties fields and unsaved voxel
+cells, nothing changes. A bar above the viewport offers:
+
+![World editor with a renamed cube: a bar under the World's name says that room.world.json changed on disk and that the unsaved edits are kept, with the Keep Mine and Reload from Disk buttons](../assets/editor/world-external-change.png)
+
+- **Keep Mine** keeps your draft and its undo history. The next Save replaces
+  the file. If the file changes again before that, Save refuses and the bar
+  returns.
+- **Reload from Disk…** takes the file. It first names what is replaced and what
+  is discarded: applied World edits stay reachable with Undo; unapplied fields
+  and unsaved voxel cells do not. Cancel is the default.
+
+Save still compares the file with the revision you opened, last saved or chose
+to keep, and refuses an undecided change.
+
+| File on disk | What the bar says | Your choices |
+| --- | --- | --- |
+| Partly written, or invalid under the open schema | The validation error | Correct the file, or **Keep Mine** to replace it at the next Save |
+| Moved or deleted | That the file is gone | Put it back, or **Keep Mine** to write it again at the next Save |
+| Unreadable, too large, or a symbolic link | The reason | Restore a readable file |
+| A different World or World version | That the document differs | **Reopen World…**, or **Keep Mine** |
+| Changed together with the project schema | That the open World keeps its schema | **Reopen World…** |
+| Left by another Editor's unfinished World and grid save | That the save did not finish | **Reopen World…**, which asks how to settle that save |
+
+In each case the accepted World stays open, and the Editor picks up a later valid
+write without a restart. **Reopen World…** opens the file as **Open World** does,
+with a new undo history.
+
+The Editor applies nothing while it prepares a scene, while a game plays, or
+during a save, an open dialog or a drag. It checks again when that ends.
+
+A World and its [voxel grid](#place-a-voxel-grid) are refreshed as a pair. While
+another Editor is writing both, neither is taken. An open voxel editor without
+unsaved cells loads the grid's new revision with the World. If another program
+writes only the grid, or writes it after the World, the viewport and the voxel
+editor follow when the grid arrives. A program that is not a Ludus Editor should
+therefore write the grid first. Unsaved cells are never replaced by a grid-only
+change: Save offers a private copy.
+
+The browser editor has no file watcher, so it checks when you return to its
+window. The Editor does not merge two edited versions of a World.
 
 ## World renderer and camera preview
 

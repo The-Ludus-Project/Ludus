@@ -29,6 +29,7 @@
 #include "internal/world_earth_time_field.h"
 #include "internal/world_earth_time_zone.h"
 #include "internal/world_entity_search.h"
+#include "internal/world_external_change.h"
 #include "internal/world_grid_save.h"
 #include "internal/world_human_panel.h"
 #include "internal/world_light_flicker.h"
@@ -1028,6 +1029,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
             static_cast<void>(Open(path));
         }
     });
+    initializeExternalChange(*layout);
 #if defined(Q_OS_WASM)
     // The browser note says where Worlds live; it stays visible instead of a tooltip.
     QLabel* intro = new QLabel(this);
@@ -7928,16 +7930,19 @@ bool WorldWorkspace::Save()
 #if defined(Q_OS_WASM)
     canRetryBrowserSave = mUnpublishedBrowserSave.isEmpty() == false && IsBrowserFolderWritable(Path_) == true;
 #endif
-    if (Inside(Path_, Unsaved_ == false || canRetryBrowserSave == true) == false ||
+    // The author chose to keep this World after its file disappeared. A file that came back is compared instead.
+    const bool isCreating = Unsaved_ == true || (mIsMissingFileKept == true && QFileInfo::exists(Path_) == false);
+    if (Inside(Path_, isCreating == false || canRetryBrowserSave == true) == false ||
         QFileInfo(Path_ + QStringLiteral(".ludus-editor-lock")).isSymLink())
     {
         Changed(QStringLiteral("The world location changed or already exists. Save was refused."));
+        CheckForExternalChange();
         return false;
     }
     QLockFile lock(Path_ + QStringLiteral(".ludus-editor-lock"));
     QByteArray current;
     const bool hasLock = lock.tryLock(0);
-    const bool hasCurrent = hasLock == true && (Unsaved_ == false || canRetryBrowserSave == true) &&
+    const bool hasCurrent = hasLock == true && (isCreating == false || canRetryBrowserSave == true) &&
                             Read(Path_, current, WorldDocument::MAX_BYTES) == true;
 #if defined(Q_OS_WASM)
     const bool isPendingBrowserCopy =
@@ -7953,7 +7958,7 @@ bool WorldWorkspace::Save()
     const DestinationState destination =
         hasCurrent == true ? DestinationState::Readable
                            : (hasDestination == true ? DestinationState::Unreadable : DestinationState::Missing);
-    const QByteArray* expectedOrNull = Unsaved_ == true ? nullptr : &Disk_;
+    const QByteArray* expectedOrNull = isCreating == true ? nullptr : &Disk_;
     // The grid the open World edits is saved with it, or neither is.
     const bool shouldSaveGrid = mVoxelPanelOrNull->IsDirty() == true;
     QByteArray grid;
@@ -8010,6 +8015,8 @@ bool WorldWorkspace::Save()
         }
         Changed(QStringLiteral("The World on disk differs from the saved revision or cannot be read. "
                                "Keep your edits open and inspect the file before retrying Save."));
+        // The notice offers to keep the draft or to take the file.
+        CheckForExternalChange();
         return false;
     }
     if (status == DocumentSaveStatus::WriteFailed && shouldSaveGrid == true)
@@ -8048,6 +8055,9 @@ bool WorldWorkspace::Save()
         mVoxelPanelOrNull->AcknowledgeSave(grid);
     }
     Unsaved_ = false;
+    mIsMissingFileKept = false;
+    mNoticedRevision = {};
+    mExternalChangeNotice->hide();
     Document_.AcknowledgeSave();
     RecoveryFailed_ = false;
     (void)QFile::remove(Path_ + QStringLiteral(".ludus-recovery"));
@@ -8096,6 +8106,10 @@ void WorldWorkspace::Snapshot()
     checkTerrainBase();
     RefreshScene();
     Render_->WorldChanged();
+    updateRecovery();
+}
+void WorldWorkspace::updateRecovery()
+{
     RecoveryFailed_ = Document_.Dirty() && Unsaved_ == false;
     if (Unsaved_ == false && Document_.Dirty() == false && Inside(Path_, true))
     {
@@ -8713,6 +8727,8 @@ bool WorldWorkspace::SetNewWorldSavePath(const QString& path, QString& outError)
     }
     const QString absolutePath = QFileInfo(path).absoluteFilePath();
     Path_ = absolutePath;
+    // A World whose file disappeared has never been saved at the new path either.
+    Unsaved_ = true;
     Document_.SetDirectory(QFileInfo(absolutePath).absolutePath());
     Q_EMIT RenderTargetChanged(Path_);
     Render();

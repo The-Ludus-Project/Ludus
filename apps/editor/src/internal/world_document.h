@@ -384,6 +384,9 @@ public:
         return commit(candidate, outError, name);
     }
     void AcknowledgeSave();
+    /// Accept `saved` as what the World file holds without changing the draft or its history, such as an outside
+    /// revision the author chose to replace. An empty object keeps the document dirty until AcknowledgeSave.
+    void AdoptSaved(const QJsonObject& saved);
     void Discard();
     [[nodiscard]] static bool
     ParseValue(const QJsonObject& property, const QString& text, QJsonValue& value, QString& error);

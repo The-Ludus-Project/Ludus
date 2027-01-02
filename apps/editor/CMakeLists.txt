@@ -1331,6 +1331,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_entity_search.cpp
     src/world_workspace.cpp
     src/world_workspace_switch.cpp src/world_workspace_variables.cpp
+    src/internal/world_external_change.h
+    src/world_external_change.cpp
     src/internal/world_json_references.h
     src/world_json_references.cpp
     src/internal/luau_script_references.h
@@ -2312,6 +2314,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_ambience_zones_tests.cpp
         tests/world_sequence_timeline_tests.cpp
         tests/world_workspace_tests.cpp
+        tests/world_external_change_tests.cpp
         tests/world_lighting_scene_tests.cpp
         tests/world_terrain_tests.cpp
         tests/world_terrain_layers_tests.cpp

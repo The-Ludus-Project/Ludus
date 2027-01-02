@@ -85,6 +85,8 @@ class WorldDemoScatterTab;
 class WorldTerrainPanel;
 class WorldVoxelPanel;
 class SaveFileWriter;
+class WorldFileWatch;
+class WorldExternalChangeNotice;
 struct InterruptedWorldSave;
 struct TerrainCookedInspection;
 class WorldMapPanel;
@@ -329,6 +331,11 @@ public:
     [[nodiscard]] bool ApplyUniformRepair(const RenderGraphUniformRepair& repair);
     [[nodiscard]] bool Apply();
     [[nodiscard]] bool Recover();
+    /// Compare the open World file with the revision this editor accepted. Without unsaved edits a valid outside
+    /// change becomes one undoable edit; otherwise a notice above the viewport offers the choices. Waits for a safe
+    /// point while a scene is prepared, a game plays, or a dialog, drag or save is in progress. The file watch and
+    /// application activation call this.
+    void CheckForExternalChange();
     [[nodiscard]] const WorldDocument& Document() const noexcept
     {
         return Document_;
@@ -607,6 +614,71 @@ private:
     /// Write the open cells to a new asset and name it in the World as one undoable edit.
     [[nodiscard]] bool makePrivateVoxelCopy();
     SaveFileWriter* mSaveWriter;
+    /// How the open World file compares with the revision this editor accepted (world_external_change.cpp).
+    enum class DiskState : foundation::uint8
+    {
+        /// The accepted revision, or this editor's own save.
+        Current,
+        /// Another editor is still writing the World and its grid.
+        Writing,
+        /// A valid later revision of this World.
+        Changed,
+        /// There is no file.
+        Missing,
+        /// The file was read but is not a valid World under the open schema.
+        Invalid,
+        /// The file or the project schema cannot be read.
+        Unusable,
+        /// A valid World with another document identity or version.
+        Replaced,
+        /// Only Open can take the file: the project schema changed or a World and grid save is unfinished.
+        NeedsReopen,
+    };
+    struct DiskRevision final
+    {
+        DiskState State = DiskState::Current;
+        QByteArray Bytes;
+
+        [[nodiscard]] bool operator==(const DiskRevision&) const = default;
+    };
+    struct DiskInspection final
+    {
+        DiskRevision Revision;
+        /// The file's World for Changed and Replaced.
+        WorldDocument Candidate;
+        /// One sentence naming what stops the file from being used.
+        QString Problem;
+    };
+    void initializeExternalChange(QVBoxLayout& inoutLayout);
+    /// Watch the open World and its grids, and forget a notice about another document.
+    void watchOpenWorld();
+    [[nodiscard]] bool canReplaceOpenWorld() const;
+    [[nodiscard]] bool hasUnsavedWork() const;
+    [[nodiscard]] DiskInspection inspectDiskRevision() const;
+    void presentDiskRevision(const DiskInspection& inspection);
+    /// Replace the document with a Changed revision as one undoable edit that is already saved.
+    void acceptDiskRevision(const DiskInspection& inspection);
+    void keepOpenWorld();
+    void reloadFromDisk();
+    /// Name what a reload replaces or discards and ask. True when there is nothing to lose.
+    [[nodiscard]] bool confirmReload();
+    /// Whether the viewport shows a grid other than the open one whose file has changed since it was read.
+    [[nodiscard]] bool hasStalePreviewGrid();
+    /// Bring the open voxel grid to its file's revision, dropping its unsaved cells, or close it.
+    /// @return Why it was closed; empty when it stays open.
+    [[nodiscard]] QString reloadVoxelSession();
+    /// Show new cells of a grid whose file changed while the World file did not.
+    void refreshChangedGrids();
+    WorldFileWatch* mWorldFileWatch;
+    WorldExternalChangeNotice* mExternalChangeNotice;
+    /// The revision the notice describes; Current while it is hidden.
+    DiskRevision mNoticedRevision;
+    /// The author kept the open World after its file disappeared, so Save creates the file again.
+    bool mIsMissingFileKept = false;
+    bool mIsWatchingWorld = false;
+    QString mWatchedWorld;
+    foundation::uint64 mWatchedGeneration = 0;
+    foundation::uint64 mWatchedRevision = 0;
     /// A save by this workspace stopped with its record left beside Path_.
     bool mHasInterruptedSave = false;
     void initializeVoxelAuthoring();
@@ -855,6 +927,8 @@ private:
     /// Create sun as one undoable edit and select it; the status gives the reason when the World cannot be edited.
     [[nodiscard]] bool addSun(const WorldSunPlacement& sun);
     [[nodiscard]] QByteArray RecoveryHeader() const;
+    /// Write, or remove when the World is saved, the recovery snapshot of the applied edits.
+    void updateRecovery();
     /// Record which viewport renderer the World shows and emit RenderPreviewChanged on change.
     void updateShownRenderPreview(bool isSceneShown);
     RenderPreview* mShownRenderPreviewOrNull = nullptr;

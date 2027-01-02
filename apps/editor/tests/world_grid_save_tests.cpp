@@ -1,7 +1,9 @@
 #include "internal/builtin_world.h"
 #include "internal/controller.h"
 #include "internal/render_preview.h"
+#include "internal/render_scene.h"
 #include "internal/voxel_asset_usage.h"
+#include "internal/voxel_edit_session.h"
 #include "internal/world_document.h"
 #include "internal/world_grid_save.h"
 #include "internal/world_voxel_panel.h"
@@ -192,6 +194,21 @@ void AnswerDialog(WorldWorkspace& inoutWorkspace,
     }
     FAIL("The World has no Voxel Grid");
     return {};
+}
+
+/// Write a one-rectangle scene that the editor imports and cooks.
+[[nodiscard]] QString WriteSceneSource(const QDir& project)
+{
+    REQUIRE(project.mkpath(QStringLiteral("source")) == true);
+    WriteBytes(project.filePath(QStringLiteral("source/LICENSE.txt")), QByteArrayLiteral("CC0 synthetic fixture\n"));
+    const QString source = project.filePath(QStringLiteral("source/scene.pbrt"));
+    WriteBytes(source,
+               QByteArrayLiteral("LookAt 0 2 5  0 0 0  0 1 0\n"
+                                 "Camera \"perspective\" \"float fov\" [45]\nWorldBegin\n"
+                                 "Material \"diffuse\" \"rgb reflectance\" [.6 .5 .4]\n"
+                                 "Shape \"trianglemesh\" \"point3 P\" [-3 0 -3  3 0 -3  3 0 3  -3 0 3]\n"
+                                 "\"integer indices\" [0 1 2  0 2 3]\n"));
+    return source;
 }
 
 /// Open a World whose pair a test expects and check both of its files through the editor.
@@ -824,15 +841,7 @@ TEST_CASE("Saves that wait for scene validation keep the pair and resolve a grid
     const QString worldPath = project.filePath(QStringLiteral("scene.world.json"));
     WriteSeamLuvox(gridPath);
     const QByteArray original = ReadAsset(gridPath);
-    REQUIRE(project.mkpath(QStringLiteral("source")) == true);
-    WriteBytes(project.filePath(QStringLiteral("source/LICENSE.txt")), QByteArrayLiteral("CC0 synthetic fixture\n"));
-    const QString source = project.filePath(QStringLiteral("source/scene.pbrt"));
-    WriteBytes(source,
-               QByteArrayLiteral("LookAt 0 2 5  0 0 0  0 1 0\n"
-                                 "Camera \"perspective\" \"float fov\" [45]\nWorldBegin\n"
-                                 "Material \"diffuse\" \"rgb reflectance\" [.6 .5 .4]\n"
-                                 "Shape \"trianglemesh\" \"point3 P\" [-3 0 -3  3 0 -3  3 0 3  -3 0 3]\n"
-                                 "\"integer indices\" [0 1 2  0 2 3]\n"));
+    const QString source = WriteSceneSource(project);
 
     ToolingPaths tools;
     tools.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
@@ -891,6 +900,235 @@ TEST_CASE("Saves that wait for scene validation keep the pair and resolve a grid
     CHECK(ReadAsset(worldPath) == workspace.Document().Encode());
     CHECK(CheckGridRevision(project.filePath(QStringLiteral("grid-copy.luvox")), panel.GetSession().GetSavedDigest()) ==
           WorldGridSaveStatus::Saved);
+    workspace.StopPreview();
+}
+
+namespace
+{
+/// The World file with its Voxel Grid entity renamed, as another program would write it.
+[[nodiscard]] QByteArray RenameInFile(const QString& worldPath, const QString& key, const QString& name)
+{
+    WorldDocument world;
+    QString error;
+    REQUIRE(world.LoadSchema(ReadSchema(), error) == true);
+    REQUIRE(world.Load(ReadAsset(worldPath), error) == true);
+    REQUIRE(world.RenameEntity(key, error, name) == true);
+    return world.Encode();
+}
+
+/// Cook the grid at `path` with one more cell, without touching the file.
+[[nodiscard]] QByteArray CookWithCell(const QString& path, const voxel::VoxelEditRequest& edit)
+{
+    VoxelEditSession session;
+    QString error;
+    REQUIRE(session.LoadFromAsset(QStringLiteral("outside"), {}, GRID_NAME, path, 1, error) == true);
+    REQUIRE(session.RequestEdit(edit, error) == true);
+    QByteArray bytes;
+    REQUIRE(session.CookWorkingGrid(bytes, error) == true);
+    return bytes;
+}
+
+const voxel::VoxelEditRequest OUTSIDE_EDIT
+{
+    .Operation = voxel::VoxelEditOperation::Add,
+    .Box = voxel::VoxelCellBox::Single(22, 4, 4),
+    .Material = 2,
+};
+
+[[nodiscard]] bool IsShowingGrid(WorldWorkspace& inoutWorkspace, const QByteArray& grid)
+{
+    const QVector<PreviewVoxel>& voxels = inoutWorkspace.GetRenderPreview().Scene().Voxels;
+    return voxels.size() == 1 && voxels.first().AssetSha256.toHex() == ComputeSaveDigest(grid);
+}
+
+[[nodiscard]] bool WaitForNotice(const WorldWorkspace& workspace)
+{
+    const QWidget* noticeOrNull = workspace.findChild<QWidget*>(QStringLiteral("worldExternalChange"));
+    REQUIRE(noticeOrNull != nullptr);
+    return QTest::qWaitFor([noticeOrNull]() { return noticeOrNull->isHidden() == false; }, SCENE_TIMEOUT_MILLISECONDS);
+}
+} // namespace
+
+TEST_CASE("An outside World and grid save refreshes both revisions together",
+          "[editor][voxel][voxel-edit][world-grid-save][external-change]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QDir project(QFileInfo(temporary.path()).canonicalFilePath());
+    const QString gridPath = project.filePath(GRID_NAME);
+    WriteSeamLuvox(gridPath);
+    const QByteArray original = ReadAsset(gridPath);
+    QString key;
+    const QString worldPath = WriteVoxelWorld(project, GRID_NAME, key);
+    WorldWorkspace workspace;
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.Open(worldPath) == true);
+    REQUIRE(QTest::qWaitFor([&]() { return IsShowingGrid(workspace, original) == true; }, SCENE_TIMEOUT_MILLISECONDS) ==
+            true);
+    const QByteArray world = RenameInFile(worldPath, key, EDITED_NAME);
+    const QByteArray grid = CookWithCell(gridPath, OUTSIDE_EDIT);
+    const auto hasOutsideWorld = [&]() {
+        return workspace.Document().Entity(key).value(QStringLiteral("name")).toString() == EDITED_NAME;
+    };
+
+    SECTION("Closed voxel editor")
+    {
+        WriteBytes(gridPath, grid);
+        WriteBytes(worldPath, world);
+        REQUIRE(QTest::qWaitFor([&]() { return IsShowingGrid(workspace, grid) == true; }, SCENE_TIMEOUT_MILLISECONDS) ==
+                true);
+        CHECK(hasOutsideWorld() == true);
+    }
+    SECTION("Open voxel editor without edits")
+    {
+        QString error;
+        REQUIRE(workspace.OpenVoxelEditor(key, error) == true);
+        WriteBytes(gridPath, grid);
+        WriteBytes(worldPath, world);
+        REQUIRE(QTest::qWaitFor(hasOutsideWorld, SCENE_TIMEOUT_MILLISECONDS) == true);
+        const VoxelEditSession& session = workspace.GetVoxelPanelOrNull()->GetSession();
+        CHECK(session.IsOpen() == true);
+        CHECK(voxel::GetVoxelCell(session.GetPublishedGrid(), 22, 4, 4) == 2);
+        CHECK(session.GetSavedDigest() == ComputeSaveDigest(grid));
+        CHECK(workspace.Dirty() == false);
+    }
+    SECTION("Unsaved cells")
+    {
+        QString error;
+        REQUIRE(workspace.OpenVoxelEditor(key, error) == true);
+        WorldVoxelPanel& panel = *workspace.GetVoxelPanelOrNull();
+        EditSeam(panel);
+        WriteBytes(gridPath, grid);
+        WriteBytes(worldPath, world);
+        REQUIRE(WaitForNotice(workspace) == true);
+        CHECK(hasOutsideWorld() == false);
+        CHECK(voxel::GetVoxelCell(panel.GetSession().GetPublishedGrid(), 15, 2, 5) == 1);
+        QPushButton* reloadOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldExternalReload"));
+        REQUIRE(reloadOrNull != nullptr);
+        QString text;
+        AnswerDialog(workspace, QStringLiteral("Reload and Replace"), text);
+        reloadOrNull->click();
+        CHECK(text.contains(QStringLiteral("unsaved cells in grid.luvox")) == true);
+        CHECK(hasOutsideWorld() == true);
+        CHECK(panel.IsDirty() == false);
+        CHECK(voxel::GetVoxelCell(panel.GetSession().GetPublishedGrid(), 15, 2, 5) == 0);
+        CHECK(voxel::GetVoxelCell(panel.GetSession().GetPublishedGrid(), 22, 4, 4) == 2);
+        CHECK(workspace.Dirty() == false);
+        // Undo returns to the earlier World; the discarded cells have no step left to replay.
+        workspace.Undo();
+        CHECK(hasOutsideWorld() == false);
+        CHECK(panel.IsDirty() == false);
+    }
+    SECTION("A grid that arrives after its World")
+    {
+        WriteBytes(worldPath, world);
+        REQUIRE(QTest::qWaitFor(hasOutsideWorld, SCENE_TIMEOUT_MILLISECONDS) == true);
+        WriteBytes(gridPath, grid);
+        CHECK(QTest::qWaitFor([&]() { return IsShowingGrid(workspace, grid) == true; }, SCENE_TIMEOUT_MILLISECONDS) ==
+              true);
+    }
+    SECTION("A pair another Editor is still writing")
+    {
+        ScriptedWriter writer;
+        writer.Failures = {{WRITE_GRID, false}, {WRITE_GRID + 1, false}, {WRITE_GRID + 2, false}};
+        QLockFile lock(worldPath + QStringLiteral(".ludus-editor-lock"));
+        REQUIRE(lock.tryLock(0) == true);
+        const WorldGridSaveResult result = SaveWorldAndGrid(
+            {
+                .WorldPath = worldPath,
+                .PreviousWorld = ReadAsset(worldPath),
+                .World = world,
+                .GridPath = gridPath,
+                .GridRelativePath = GRID_NAME,
+                .PreviousGridDigest = ComputeSaveDigest(original),
+                .Grid = grid,
+            },
+            writer);
+        REQUIRE(result.Status == WorldGridSaveStatus::Interrupted);
+        REQUIRE(ReadAsset(worldPath) == world);
+        constexpr int32 QUIET_MILLISECONDS = 1000;
+        QTest::qWait(QUIET_MILLISECONDS);
+        CHECK(hasOutsideWorld() == false);
+        CHECK(IsShowingGrid(workspace, original) == true);
+
+        // The other Editor stopped: the notice leads to the question that settles the pair.
+        lock.unlock();
+        REQUIRE(WaitForNotice(workspace) == true);
+        CHECK(hasOutsideWorld() == false);
+        QPushButton* reloadOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldExternalReload"));
+        REQUIRE(reloadOrNull != nullptr);
+        QString text;
+        AnswerDialog(workspace, QStringLiteral("Finish Save"), text);
+        reloadOrNull->click();
+        CHECK(hasOutsideWorld() == true);
+        CHECK(ReadAsset(gridPath) == grid);
+        CHECK(QTest::qWaitFor([&]() { return IsShowingGrid(workspace, grid) == true; }, SCENE_TIMEOUT_MILLISECONDS) ==
+              true);
+    }
+}
+
+TEST_CASE("An outside World save waits for scene preparation and keeps the drawn scene until the new one is ready",
+          "[editor][voxel][voxel-edit][world-grid-save][external-change]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QDir project(QFileInfo(temporary.path()).canonicalFilePath());
+    const QString gridPath = project.filePath(GRID_NAME);
+    const QString worldPath = project.filePath(QStringLiteral("scene.world.json"));
+    WriteSeamLuvox(gridPath);
+    const QByteArray original = ReadAsset(gridPath);
+    const QString source = WriteSceneSource(project);
+    ToolingPaths tools;
+    tools.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    const auto settle = [](WorldWorkspace& inoutWorkspace) {
+        REQUIRE(QTest::qWaitFor(
+                    [&inoutWorkspace]() {
+                        return inoutWorkspace.CanSave() == true && inoutWorkspace.IsSavePending() == false;
+                    },
+                    SCENE_TIMEOUT_MILLISECONDS) == true);
+    };
+    QString key;
+    {
+        WorldWorkspace author(tools, nullptr);
+        author.SetProject(project.path(), 1);
+        REQUIRE(author.Create(worldPath) == true);
+        REQUIRE(author.ImportScene(source) == true);
+        settle(author);
+        key = AddGrid(author);
+        settle(author);
+        REQUIRE(author.Save() == true);
+        settle(author);
+        REQUIRE(author.Dirty() == false);
+        author.StopPreview();
+    }
+    const QByteArray world = RenameInFile(worldPath, key, EDITED_NAME);
+    const QByteArray grid = CookWithCell(gridPath, OUTSIDE_EDIT);
+    WorldWorkspace workspace(tools, nullptr);
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.Open(worldPath) == true);
+    REQUIRE(workspace.IsSceneBusy() == true);
+    const QJsonObject opened = workspace.Document().Draft();
+    const auto hasOutsideWorld = [&]() {
+        return workspace.Document().Entity(key).value(QStringLiteral("name")).toString() == EDITED_NAME;
+    };
+
+    WriteBytes(worldPath, world);
+    workspace.CheckForExternalChange();
+    CHECK(workspace.Document().Draft() == opened);
+    REQUIRE(QTest::qWaitFor(hasOutsideWorld, SCENE_TIMEOUT_MILLISECONDS) == true);
+    settle(workspace);
+    REQUIRE(QTest::qWaitFor([&]() { return IsShowingGrid(workspace, original) == true; }, SCENE_TIMEOUT_MILLISECONDS) ==
+            true);
+
+    // A rename changes no cooked asset, so only the grid's own revision can ask for a new extraction.
+    WriteBytes(gridPath, grid);
+    WriteBytes(worldPath, RenameInFile(worldPath, key, QStringLiteral("Third name")));
+    REQUIRE(QTest::qWaitFor([&]() { return hasOutsideWorld() == false; }, SCENE_TIMEOUT_MILLISECONDS) == true);
+    CHECK(workspace.GetRenderPreview().Scene().Voxels.size() == 1);
+    REQUIRE(QTest::qWaitFor([&]() { return IsShowingGrid(workspace, grid) == true; }, SCENE_TIMEOUT_MILLISECONDS) ==
+            true);
+    settle(workspace);
+    CHECK(workspace.Dirty() == false);
     workspace.StopPreview();
 }
 

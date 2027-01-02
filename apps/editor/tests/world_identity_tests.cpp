@@ -27,6 +27,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -592,4 +593,65 @@ TEST_CASE("Project tags preserve a custom schema and bind UUIDs instead of label
     REQUIRE(ResolveEditorWorldQuery(reopened.Document(), query, result, error) == true);
     REQUIRE(result.Members.GetSize() == 1);
     CHECK(result.Members[0].Key.View() == STARTER_CUBE);
+}
+
+TEST_CASE("A World file migrated or given another schema outside the Editor asks to reopen",
+          "[editor][world][identity][external-change]")
+{
+    constexpr int TIMEOUT_MILLISECONDS = 30000;
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QDir root(QFileInfo(directory.path()).canonicalFilePath());
+    REQUIRE(root.mkdir(QStringLiteral("authoring")) == true);
+    const QString schemaPath = root.filePath(QStringLiteral("authoring/world.schema.json"));
+    const QString path = root.filePath(QStringLiteral("authoring/starter.world.json"));
+    Write(schemaPath, StarterSchema());
+    Write(path, StarterVersion1());
+    WorldWorkspace workspace;
+    workspace.SetProject(root.path(), 1);
+    REQUIRE(workspace.Open(path) == true);
+    const QJsonObject accepted = workspace.Document().Draft();
+    const QWidget* noticeOrNull = workspace.findChild<QWidget*>(QStringLiteral("worldExternalChange"));
+    const QLabel* messageOrNull = workspace.findChild<QLabel*>(QStringLiteral("worldExternalChangeText"));
+    const QPushButton* keepOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldExternalKeep"));
+    QPushButton* reopenOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldExternalReload"));
+    REQUIRE(noticeOrNull != nullptr);
+    REQUIRE(messageOrNull != nullptr);
+    REQUIRE(keepOrNull != nullptr);
+    REQUIRE(reopenOrNull != nullptr);
+    const auto waitForNotice = [&](const QString& words) {
+        return QTest::qWaitFor(
+            [&]() { return noticeOrNull->isHidden() == false && messageOrNull->text().contains(words) == true; },
+            TIMEOUT_MILLISECONDS);
+    };
+
+    SECTION("Another document identity")
+    {
+        Write(path, StarterVersion2());
+        REQUIRE(waitForNotice(QStringLiteral("a different World or World version")) == true);
+        CHECK(workspace.Document().Draft() == accepted);
+        CHECK(keepOrNull->isHidden() == false);
+        reopenOrNull->click();
+        CHECK(workspace.Document().Draft().value(QStringLiteral("document")).toString() ==
+              QLatin1StringView(STARTER_DOCUMENT));
+    }
+    SECTION("Another project schema")
+    {
+        const QString name = QStringLiteral("Renamed outside");
+        WorldDocument outside;
+        QString error;
+        REQUIRE(outside.LoadSchema(StarterSchema(), error) == true);
+        REQUIRE(outside.Load(StarterVersion1(), error) == true);
+        REQUIRE(outside.RenameEntity(QStringLiteral("starter.cube"), error, name) == true);
+        Write(schemaPath, StarterSchema() + ' ');
+        Write(path, outside.Encode());
+        REQUIRE(waitForNotice(QStringLiteral("The project schema changed too")) == true);
+        CHECK(workspace.Document().Draft() == accepted);
+        CHECK(keepOrNull->isHidden() == true);
+        reopenOrNull->click();
+        CHECK(workspace.Document().Entity(QStringLiteral("starter.cube")).value(QStringLiteral("name")).toString() ==
+              name);
+    }
+    CHECK(noticeOrNull->isHidden() == true);
+    CHECK(workspace.Dirty() == false);
 }

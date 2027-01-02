@@ -42,6 +42,11 @@ public:
     [[nodiscard]] bool Refresh(bool launch);
     /// Whether a load the viewport is waiting for will start it once validated, such as a resume after Play.
     [[nodiscard]] bool IsStarting() const noexcept;
+    /// Whether an extraction of the World and its assets is running or queued.
+    [[nodiscard]] LUDUS_INLINE bool IsLoading() const noexcept
+    {
+        return Job_ != nullptr;
+    }
     void Stop() noexcept;
     void WorldChanged();
     void PreviewDraft(const WorldDocument& draft, bool shouldStart = false);
