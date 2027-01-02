@@ -48,7 +48,10 @@ struct CodeWorkspaceFileEdit final
 {
     QString AbsolutePath;
     QList<CodeWorkspaceReplacement> Replacements;
-    QString ExpectedText{}; ///< Required for semantic draft edits.
+    /// The decoded text the replacements were computed from. Required for semantic
+    /// draft edits. When set, a file with other text, or one that changed on disk
+    /// while it was open, rejects the whole edit.
+    QString ExpectedText{};
 };
 
 /// Source identity/selection for a semantic transaction that stays in the draft buffers.
@@ -180,7 +183,8 @@ public:
     /// applied and the status is Rejected. On Ok every file applied its slice as
     /// one undo step carrying the shared transaction id and was saved; a save
     /// failure leaves the applied edit in a dirty host and returns
-    /// AppliedButSaveFailed. When originOrNull is set, it validates the original
+    /// AppliedButSaveFailed. FilesReplaced then names the files, so open views
+    /// can show their new text. When originOrNull is set, it validates the original
     /// identity and expected texts, and the transaction stays in the drafts.
     /// Hosts opened only to apply are released afterwards;
     /// an already-open host keeps its view's undo history. GUI thread only.
@@ -196,6 +200,8 @@ Q_SIGNALS:
     /// A host's dirty state may have changed, so owners can refresh Save All and
     /// tab decorations. Emitted after an edit is mirrored.
     void DirtyStateChanged();
+    /// A saved workspace edit rewrote these files. Views of them must re-read their hosts.
+    void FilesReplaced(const QStringList& canonicalPaths);
 
 private:
     // The host is held through a shared pointer so the entry is copyable, which

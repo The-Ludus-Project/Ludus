@@ -100,8 +100,9 @@ int32 FindMatchesInText(const QString& text,
             }
             ++scannedTo;
         }
-        // A match that spans a line break is clipped to its first line, so a
-        // result always maps to one editor line.
+        // The columns of a match that spans a line break are clipped to its first
+        // line, so a result always maps to one editor line. Its offsets are not:
+        // a replacement must cover the whole match.
         // Find each line's end once, not once per match on that line.
         if (lineEnd < 0)
         {
@@ -118,7 +119,7 @@ int32 FindMatchesInText(const QString& text,
             .StartColumn = start - lineStart,
             .EndColumn = matchEndOnLine - lineStart,
             .StartOffset = start,
-            .EndOffset = matchEndOnLine,
+            .EndOffset = end,
             .LineText = text.mid(lineStart, lineEnd - lineStart),
         });
         ++appended;
@@ -331,8 +332,24 @@ void CodeSearchService::Start(const QStringList& roots,
     retireWorker();
     CodeSearchWorker* worker = new CodeSearchWorker(roots, excludedPrefixes, query, dirtyBuffers, nullptr);
     mWorkerOrNull = worker;
-    connect(worker, &CodeSearchWorker::BatchReady, this, &CodeSearchService::BatchReady);
-    connect(worker, &CodeSearchWorker::Finished, this, &CodeSearchService::Finished);
+    // A retired worker's queued signals can still arrive after the next search
+    // starts, so each one carries the search it belongs to.
+    const uint64 search = ++mSearch;
+    connect(worker, &CodeSearchWorker::BatchReady, this, [this, search](const QList<CodeSearchFileResult>& batch) {
+        if (search == mSearch)
+        {
+            Q_EMIT BatchReady(batch);
+        }
+    });
+    connect(worker,
+            &CodeSearchWorker::Finished,
+            this,
+            [this, search](bool wasCancelled, bool wasTruncated, const QString& patternErrorOrEmpty) {
+                if (search == mSearch)
+                {
+                    Q_EMIT Finished(wasCancelled, wasTruncated, patternErrorOrEmpty);
+                }
+            });
     worker->start(QThread::LowPriority);
 }
 } // namespace ludus::editor

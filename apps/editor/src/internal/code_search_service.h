@@ -36,8 +36,8 @@ struct CodeSearchMatch final
     foundation::int32 Line = 0;
     foundation::int32 StartColumn = 0;
     foundation::int32 EndColumn = 0;
-    /// Absolute editor positions of the match, [StartOffset, EndOffset), so
-    /// Replace in Files builds a workspace edit without re-finding the match.
+    /// Absolute editor positions of the whole match, [StartOffset, EndOffset),
+    /// even when it spans lines, so Replace in Files replaces all of it.
     foundation::int32 StartOffset = 0;
     foundation::int32 EndOffset = 0;
     QString LineText;
@@ -83,7 +83,8 @@ public:
     /// project's `out/` tree and `.git`). `dirtyBuffers` maps an absolute path to
     /// the current unsaved draft (decoded UTF-16 is produced on the worker), so
     /// open edits are searched instead of the stale bytes on disk. A running
-    /// search is cancelled first. Results arrive through BatchReady and Finished.
+    /// search is cancelled first and delivers nothing more. Results arrive
+    /// through BatchReady and Finished.
     void Start(const QStringList& roots,
                const QStringList& excludedPrefixes,
                const CodeSearchQuery& query,
@@ -105,5 +106,7 @@ Q_SIGNALS:
 private:
     void retireWorker();
     QThread* mWorkerOrNull = nullptr;
+    /// Counts searches, so results queued by a retired worker are dropped.
+    foundation::uint64 mSearch = 0;
 };
 } // namespace ludus::editor

@@ -877,6 +877,28 @@ indentation and line endings for new lines (`indent_style`, `indent_size`,
 `trim_trailing_whitespace`). Existing line endings are preserved byte for byte;
 only newly typed lines follow the file's dominant ending.
 
+### Find and replace in files
+
+**View > Find in Files** (Ctrl+Shift+F, Cmd+Shift+F on macOS) opens the
+**Search** window. It searches the project's text files, using the unsaved text
+of files you have open. It skips `out/`, `.git`, binary files and very large
+files. Double-click a match to open it.
+
+**Replace in Files** becomes available when the search ends. It first lists every
+change. Nothing is written until you choose **Replace and Save**, which saves all
+the files at once. Before you confirm, check the notes under the list:
+
+- A file without an open tab cannot be undone in the editor. Use version control,
+  or open the file first if you want to keep Undo.
+- Unsaved edits in an affected file are saved together with the replacement.
+- A search that stopped at its limit leaves the later matches as they are.
+
+![The Replace in Files preview: four changes listed by file, a note about one file without an open tab, and Cancel as the default button](../assets/editor/replace-in-files-preview.png)
+
+If a file no longer holds the matches you were shown, nothing is replaced in any
+file. The status line names the file and what to do. The replacement text is used
+as written, also when **Regex** is on.
+
 ### External changes
 
 The editor watches the files behind open tabs, and checks them again when you

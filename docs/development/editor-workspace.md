@@ -2490,6 +2490,7 @@ keeps the window and its draft open.
 | Ctrl+W | Close the active document tab (its draft stays open) |
 | Ctrl+Shift+T (Cmd+Shift+T on macOS) | Reopen the most recently closed workspace tab |
 | Ctrl+Shift+W | Close Project |
+| Ctrl+Shift+F | Find in Files |
 | Ctrl+Shift+B | Build Game |
 | Ctrl+F5 / F5 | Build and Launch / Build and Debug in RAD |
 | F6 / Shift+F6 | Build and Start Live Play / Stop |

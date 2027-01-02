@@ -117,6 +117,7 @@ CodeEditorArea::CodeEditorArea(QWidget* parentOrNull)
     layout->addWidget(mSplitter);
     // One group always exists.
     static_cast<void>(createGroup());
+    connect(&mRegistry, &CodeDocumentRegistry::FilesReplaced, this, &CodeEditorArea::showReplacedFiles);
     // A file changed on disk: a clean buffer reloads, a dirty one shows the
     // conflict bar (CE04). Returning to the editor re-checks every open file,
     // which also covers late file-system events and the browser editor.
@@ -496,6 +497,29 @@ void CodeEditorArea::moveWorkspaceHistory(CodeDocumentTab& inoutTab, bool should
     if (inoutTab.GetBanner().IsShowingConflict() == false)
     {
         inoutTab.GetBanner().Dismiss();
+    }
+    Q_EMIT TabsChanged();
+}
+
+void CodeEditorArea::showReplacedFiles(const QStringList& canonicalPaths)
+{
+    for (const QString& path : canonicalPaths)
+    {
+        CodeFileDocument* hostOrNull = mRegistry.FindHostOrNull(path);
+        if (hostOrNull == nullptr)
+        {
+            continue;
+        }
+        for (CodeDocumentTab* tab : viewsOf(hostOrNull))
+        {
+            tab->MirrorFromHost();
+            tab->MakePermanent();
+            updateTabDecoration(tab);
+            if (tab->IsDirty() == false)
+            {
+                mNativeCode->SourceSaved(*tab);
+            }
+        }
     }
     Q_EMIT TabsChanged();
 }

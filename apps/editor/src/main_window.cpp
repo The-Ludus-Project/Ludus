@@ -1048,13 +1048,12 @@ void MainWindow::BuildMenus()
     addToolWindowCommand(VIEW_PROPERTIES_COMMAND, mPropertiesDock);
     addToolWindowCommand(VIEW_CONTENT_COMMAND, mContentDock);
     viewMenu->addAction(mHistoryActionOrNull);
-    // The Search tool window (CE07) gets a plain View-menu entry so it is
-    // discoverable; its keymap binding (Find in Files) is added with the keymap
-    // profiles in M2 batch 6, not here, to avoid a premature shortcut collision.
+    // Find in Files (CE07) is named for what it does, so the command palette finds it.
     if (mSearchDockOrNull != nullptr)
     {
-        QAction* searchAction = new QAction(QStringLiteral("&Search"), this);
+        QAction* searchAction = new QAction(QStringLiteral("&Find in Files"), this);
         searchAction->setObjectName(QStringLiteral("viewSearchToolWindow"));
+        searchAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F")));
         connect(searchAction, &QAction::triggered, this, [this]() {
             showToolWindow(mSearchDockOrNull);
             if (mSearchOrNull != nullptr)

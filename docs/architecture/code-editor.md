@@ -479,8 +479,12 @@ so Next and Close stay within reach.
 - It shows the first matching file in the Search tool window as soon as the
   worker finds it, then streams later results in batches grouped by file. It
   supports cancellation, a limit of 10,000 matches, and include/exclude glob fields.
-- **Replace in Files** previews every change. It applies through the workspace
-  edit path, so nothing is written until Save All.
+- **Replace in Files** checks that each file still holds the matches on show,
+  then previews every change. Once confirmed, it applies through the workspace
+  edit path and saves every file at once; an outdated or read-only file rejects
+  the whole edit. Each open file keeps its own undo step. Leaving the changes as
+  drafts under one shared undo, as Rename does, is
+  [tracked separately](https://github.com/The-Ludus-Project/Ludus/issues/4899).
 
 ### Debugging
 
