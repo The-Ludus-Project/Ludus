@@ -1,6 +1,6 @@
 # Virtual Camera
 
-**VC0 replay and VC1 Mac tracking** · [Design issue #4548](https://github.com/The-Ludus-Project/Ludus/issues/4548)
+**VC0 replay, VC1 Mac tracking and VC2 iPad viewfinder** · [Design issue #4548](https://github.com/The-Ludus-Project/Ludus/issues/4548)
 · [Delivery roadmap](#delivery-roadmap)
 
 An operator crouches behind a wall in the open World, rises to frame a
@@ -105,8 +105,9 @@ Use an ARKit world-tracking iPad running iPadOS 17 or later and a Mac with
 the [native Editor prerequisites](../wiki/getting-started/install.md) and
 full Xcode with the iOS SDK. Turn on Wi-Fi and Bluetooth on both devices.
 The tracker uses Bonjour to find the selected Mac over a local network or
-a nearby peer link. The Mac draws the shot. The iPad sends motion only.
-No viewer, video stream or recording is enabled in this version.
+a nearby peer link. The Mac draws the shot and can send its picture back to
+the same iPad. The iPad sends motion and timing only. No recording is
+enabled in this version.
 
 ### Build from a fresh checkout
 
@@ -130,7 +131,9 @@ the destination. Trust the Mac and enable Developer Mode on the test iPad
 if prompted. Run the app. If iPadOS asks you to trust the developer,
 check your own identity under **Settings → General → VPN & Device
 Management** on the iPad before trusting it. Launch the Mac Editor with
-`./scripts/editor --preset macos-clang-development`.
+`./scripts/editor --preset macos-clang-development`. Build the app and the
+Editor from the same checkout. After updating an existing checkout, run the
+`cmake -S apps/pose_tracker` command again before building in Xcode.
 
 ### Pair, calibrate and stop
 
@@ -149,7 +152,8 @@ Management** on the iPad before trusting it. Launch the Mac Editor with
    then choose **Approve**. Check the destination Mac and Session Camera on
    iPad. Choose **Start sharing pose**. If Camera access was refused,
    use **Open Settings**, allow Camera and pair again. Scanning a code
-   does not start motion sharing. Images stay on the iPad. When
+   does not start motion sharing. Camera images stay on the iPad. The
+   Mac picture appears on the iPad once sharing starts. When
    tracking is ready, frame your subject in the World view. Hold the iPad
    where you want to start and choose **Calibrate from current view**
    once. **Live · Starting position set** confirms that this position
@@ -177,9 +181,34 @@ scan or paste before you need a fresh code.
 | --- | --- |
 | ![Active sharing, Mac ID, camera and Stop sharing button](../assets/editor/virtual-camera-sharing.png) | ![Stopped state offering Scan Mac code and Paste](../assets/editor/virtual-camera-stopped.png) |
 
-These iPad Simulator layouts use synthetic state. Check that the recipient
+These iPad Simulator layouts use synthetic state and predate the Mac
+picture, which now fills the space above **Stop sharing**. Check that the recipient
 and **Stop sharing** appear together and that the stopped screen requires
 a fresh code. Physical tracking and the operator trial require a real iPad.
+
+### Watch the shot on the iPad
+
+The iPad shows the Mac's Session Camera above **Stop sharing**. It is the
+image from the Mac monitor, without the Editor window, gizmos or frustum.
+Applied World edits appear in it without saving, cooking or reinstalling.
+The line under the picture names the camera, the World revision the Mac
+drew and the resolution. Rotating the iPad moves the controls around the
+picture. The shot keeps its 16:9 shape and does not rotate.
+
+| iPad | Meaning |
+| --- | --- |
+| **Live** | The picture follows your motion. |
+| **Shot paused** | The Mac holds the framing. Calibrate or choose **Resume here** on the Mac. |
+| **Picture stalled** | No current picture for half a second. The last one stays visible. It clears by itself when a current picture arrives. Keep the iPad close to the Mac if it repeats. |
+| **No picture yet** | The message in the picture area names the next step. |
+
+Approving an iPad also lets it watch while **Show on iPad** is checked in
+the Mac panel. Clear it before or after approval to withdraw the picture.
+Tracking continues, and the iPad says how to bring the picture back. The
+picture ends with **Stop sharing** or **Revoke**. The checkbox reports
+**Waiting**, **Live** or **Stalled**. A refused device or a failure appears
+beside it. **Details** adds the timing described in
+[Check the viewfinder](#check-the-viewfinder).
 
 ### See how far the camera moved
 
@@ -372,6 +401,105 @@ Use the following VC1 acceptance targets for a physical run.
   checks whether someone unfamiliar with the UI can identify the recipient
   and stop sharing unaided.
 
+### How the picture reaches the iPad
+
+```text
+pose reply ──> extraction ──> raster readback ──> newest image (1)
+                                                       │ free slot
+iPad display <── decoder <── TLS connection <── H.264 encoder (≤ 3 in flight)
+      └── receipt: decoded, displayed at ──> frees the slot, reports timing
+```
+
+The picture uses a second TLS connection. Its key is derived from the
+pairing key, and the Mac also checks the random session number that only
+the approved pose connection carries. A copied pairing code therefore
+cannot open or replace the picture. The viewer can send only its hello and
+receipts. It cannot move a camera or change the project. Before sending, the
+Mac checks the protocol version, H.264 support and a size limit of
+1920 × 1080. Each refusal tells both people what to do.
+
+| Choice | Reason |
+| --- | --- |
+| H.264 without frame reordering, 6 Mbit/s target | Every ARKit iPad decodes it in hardware. Each picture can be shown when it arrives. |
+| Length-prefixed records over TLS and TCP | It reuses the pose link's authentication, discovery and peer-to-peer path, and adds no dependency. |
+| At most three pictures in flight and one waiting | A newer image replaces the waiting one before encoding. Old shots never queue behind a slow iPad. |
+| CPU image from the existing monitor readback | The encoder and network never hold a GPU resource. On the iPad, decoded surfaces stay alive until Metal finishes reading them. |
+
+TCP repeats lost data, so loss appears as delay. The window limits how much
+can be delayed. WebRTC and a datagram transport remain candidates
+if physical runs show loss stalls on ordinary Wi-Fi, or for more viewers in
+[VC3](https://github.com/The-Ludus-Project/Ludus/issues/4564). Encoding
+directly from a GPU surface becomes worthwhile if the measured **draw** or
+**encode** stage dominates at a larger output.
+
+Every picture carries its session, sequence, World revision, size, the
+iPad's own capture time for the pose it shows, and the Mac's stage
+durations. The camera is fixed in the session's welcome.
+Each connection starts at a complete picture. So does
+recovery from a decoder error. If an iPad stops answering for three seconds
+the Mac closes only the picture connection. The iPad reconnects by itself.
+
+### Check the viewfinder
+
+The tracker checks also run the real encoder, decoder and TLS link on one
+Mac. They compare the decoded picture with the image sent, before and after
+a World edit. They slow, pause and cut the connection, stop and fail the
+decoder, and keep a silent viewer connected. They refuse devices without
+the key, with the pairing key alone, from another session, and with an
+unsupported version, format or size. To keep the matched pair, name an
+existing directory:
+
+```sh
+mkdir -p out/view
+LUDUS_VIEW_EVIDENCE="$PWD/out/view" \
+  out/build/macos-clang-development/apps/editor/ludus_pose_link_tests
+```
+
+Compare `host.png` with `viewer.png`. The red, green and blue corners and
+the white subject must match in place and colour. The
+[Mac tracker connection](#check-the-mac-tracker-connection) run also watches
+the Editor's own picture and turns **Show on iPad** off and on. With the
+variable set it saves the last one as `ipad.png` beside them.
+
+The protocol, pacing, staleness and timing rules use Foundation only. With a
+Swift toolchain they run on Linux as well:
+
+```sh
+mkdir -p out/view && echo 'ViewChecks.run()' > out/view/main.swift
+swiftc -swift-version 5 apps/pose_tracker/View.swift \
+  apps/editor/tests/ViewChecks.swift out/view/main.swift -o out/view/checks
+out/view/checks
+```
+
+**Details** on the Mac reports the last 300 tracked pictures as p50/p95
+milliseconds. **Motion to iPad display** subtracts the ARKit capture time
+from the time Metal reports the picture on screen. Both come from the
+iPad's clock, so it contains no clock estimate. It excludes the response
+time of the panel. The stages are pose age at extraction, **draw**, **wait** for a
+free slot, **encode**, **network**, **decode** and **display**. Network is
+what remains after the Mac's stages and includes the pose link's clock
+uncertainty. The line also gives the frame rate, network interface, pictures
+in flight and images replaced before encoding.
+
+Target 100/180 ms p50/p95 from motion to iPad display at 640 × 360 on a
+60 Hz iPad, with at least 30 pictures a second. That is the
+[VC1 budget](#measure-a-physical-run) for the Mac monitor. For a physical run:
+
+1. Start from a clean checkout and [build both apps](#build-from-a-fresh-checkout).
+   Pair, calibrate and frame a moving subject. Apply an unsaved edit on the
+   Mac. Check that the iPad shows the edit, the new World revision, the whole
+   shot and no Editor controls. Photograph both screens together.
+2. Move the iPad continuously until **Details** reports 300 pictures. Copy
+   the line with both devices' models, OS versions, commit, project graph and
+   display rates. Film the physical mark and the iPad screen at 120 fps or
+   faster to check the reported median.
+3. Rotate the iPad, walk out of range until the picture stalls, and return.
+   Turn Wi-Fi off and on. Keep orbiting the World view throughout. It must
+   stay responsive, and the iPad must return to a current picture.
+
+No physical iPad run of the viewfinder has been recorded yet.
+[#4563](https://github.com/The-Ludus-Project/Ludus/issues/4563) tracks it.
+
 ## Operate a shot
 
 The following workflow extends the iPad prototype into the planned live-device phases.
@@ -379,8 +507,8 @@ The following workflow extends the iPad prototype into the planned live-device p
 1. Open a World and frame the starting shot. Choose **Virtual Camera**, create
    a session camera from the current view or bind an existing camera, and
    select **Host** or **On device** rendering.
-2. Pair a tracker and choose where to watch. The first prototype uses an iPad
-   and the Mac monitor. The next adds a viewfinder on that same iPad. A
+2. Pair a tracker and choose where to watch. The current prototype uses an
+   iPad, the Mac monitor and a viewfinder on that same iPad. A
    separate viewer can then join with display-only access.
 3. Hold the tracker comfortably, face the intended forward direction and
    choose **Calibrate**. The starting image stays still. Step left to reveal
@@ -530,12 +658,12 @@ display and map touch through that same rectangle. Tag frames with session,
 camera, World revision, presentation sequence and source time. Reject stale
 frames after switching cameras.
 
-Feed an asynchronous encoder through a bounded set of GPU surfaces. Retain
-each surface until GPU and encoder completion. Drop superseded work before
-encoding when saturated. Isolate viewer queues and request a fresh decodable
-frame after loss. A slow display cannot stall the director's view or the
-Editor. WebRTC is a candidate for the media path. Select transport and
-codec after measuring latency, platform support and resource cost in VC2.
+Drop superseded work before encoding when saturated. Isolate viewer queues
+and request a fresh decodable frame after loss. A slow display cannot stall
+the director's view or the Editor. An encoder fed from GPU surfaces must
+retain each one until GPU and encoder completion. VC2 encodes the monitor's
+CPU image instead. See [how the picture reaches the iPad](#how-the-picture-reaches-the-ipad)
+for the transport and codec choice and what would change it.
 
 ### Device rendering
 
@@ -630,3 +758,6 @@ Ludus separates device roles and supports a pinned local World.
 Thanks to Apple for [ARWorldTrackingConfiguration](https://developer.apple.com/documentation/arkit/arworldtrackingconfiguration)
 and Google for [Fundamental concepts, Motion tracking](https://developers.google.com/ar/develop/fundamentals).
 The adapters use the tracked pose while Ludus owns calibration and projection.
+Thanks to Apple for [Explore low-latency video encoding with VideoToolbox](https://developer.apple.com/videos/play/wwdc2021/10158/)
+(WWDC21, session 10158). The Mac encoder adopts its low-latency rate control
+and falls back to ordinary real-time encoding where that is unavailable.
