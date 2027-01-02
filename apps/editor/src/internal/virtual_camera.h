@@ -29,13 +29,9 @@ class VirtualCameraReplay final
 {
 public:
     [[nodiscard]] bool Start(const gameplay::camera::CameraSample& primary, foundation::uint64 worldId) noexcept;
-    /// Sample the trace at the owner's elapsed time immediately before extracting this view.
-    [[nodiscard]] bool Prepare(const RenderScene& scene,
-                               const QSize& extent,
-                               foundation::uint64 elapsedUs,
-                               graphics::renderer::ViewDescription& outView,
-                               QString& outError,
-                               const foundation::math::Aabb3* boundsWorldOrNull = nullptr);
+    /// Sample the trace at the owner's elapsed time, immediately before the operator controls and extraction.
+    /// @return False for a time that runs backwards; outTracked is then unchanged.
+    [[nodiscard]] bool Present(foundation::uint64 elapsedUs, gameplay::camera::CameraSample& outTracked) noexcept;
 
 private:
     gameplay::camera::TrackedCamera mCamera;
@@ -49,7 +45,7 @@ private:
                                      const gameplay::camera::CameraSample& shot,
                                      graphics::renderer::ViewDescription& outView,
                                      QString& outError,
-                                     const foundation::math::Aabb3* boundsWorldOrNull);
+                                     const foundation::math::Aabb3* boundsWorldOrNull = nullptr);
 
 /// World lines for the actual published conventional-depth shot, without a traced pixel.
 [[nodiscard]] QList<QList<foundation::math::Vector3>>

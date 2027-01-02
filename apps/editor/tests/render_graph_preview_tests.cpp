@@ -9008,6 +9008,53 @@ void CheckVirtualCameraReconnection(QDialog& inoutMonitor,
 } // namespace
 #    endif
 
+namespace
+{
+/// Work the monitor's own controls from the keyboard: hold a framing, change its lens, refuse a value, then cut.
+void OperateShot(QDialog& inoutMonitor, const QLabel& image, const QString& captureDirectory)
+{
+    constexpr int32 TIMEOUT_MILLISECONDS = 30000;
+    constexpr int32 SETTLING_MILLISECONDS = 500;
+    QLineEdit* focalLengthOrNull = inoutMonitor.findChild<QLineEdit*>(QStringLiteral("shotFocalLength"));
+    QLabel* errorOrNull = inoutMonitor.findChild<QLabel*>(QStringLiteral("shotError"));
+    REQUIRE(focalLengthOrNull != nullptr);
+    REQUIRE(errorOrNull != nullptr);
+    const auto save = [&](const char* name) {
+        if (captureDirectory.isEmpty() == false)
+        {
+            REQUIRE(inoutMonitor.grab().save(QDir(captureDirectory).filePath(QString::fromLatin1(name))) == true);
+        }
+    };
+    const auto settle = [&]() {
+        QTest::qWait(SETTLING_MILLISECONDS);
+        return image.pixmap().toImage();
+    };
+    const auto enter = [&](const QString& text) {
+        focalLengthOrNull->setFocus();
+        focalLengthOrNull->selectAll();
+        QTest::keyClicks(focalLengthOrNull, text);
+        QTest::keyClick(focalLengthOrNull, Qt::Key_Return);
+    };
+
+    QTest::keyPress(&inoutMonitor, Qt::Key_C);
+    QTest::keyClick(&inoutMonitor, Qt::Key_T);
+    const QImage held = settle();
+    CHECK(settle() == held);
+    save("shot-before.png");
+    enter(QStringLiteral("60"));
+    const QImage close = settle();
+    CHECK(close != held);
+    CHECK(errorOrNull->isVisible() == false);
+    save("shot-after.png");
+    enter(QStringLiteral("0"));
+    CHECK(errorOrNull->isVisible() == true);
+    CHECK(settle() == close);
+    save("shot-refused.png");
+    QTest::keyRelease(&inoutMonitor, Qt::Key_C);
+    REQUIRE(QTest::qWaitFor([&]() { return image.pixmap().toImage() != close; }, TIMEOUT_MILLISECONDS) == true);
+}
+} // namespace
+
 TEST_CASE("Virtual Camera replays the open World without changing its primary viewport",
           "[editor][render-graph][world-graph][virtual-camera][gpu]")
 {
@@ -9234,6 +9281,14 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
     CHECK(world.GetRenderPreview().Navigation() == navigation);
     CHECK(world.GetRenderPreview().GetWorldRevision() == revision);
     CHECK(world.Dirty() == isInitiallyDirty);
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+    if (shouldTrack == false)
+#    endif
+    {
+        OperateShot(*monitorOrNull, *imageOrNull, qEnvironmentVariable("LUDUS_EDITOR_VIRTUAL_CAMERA_CAPTURE"));
+        CHECK(world.GetRenderPreview().Navigation() == navigation);
+        CHECK(world.Dirty() == isInitiallyDirty);
+    }
     // Move only the observer back and to one side so the monitor's frustum fits in the World view.
     const uint64 beforeOrbit = graphOrNull->GetPresentedRevision();
     world.GetRenderPreview().Orbit(215, 95);

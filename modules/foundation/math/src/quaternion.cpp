@@ -118,6 +118,40 @@ Vector3 Rotate(Quaternion q, Vector3 v) noexcept
     return Vector3{static_cast<float32>(rx), static_cast<float32>(ry), static_cast<float32>(rz)};
 }
 
+Vector3 ToRotationVector(Quaternion q) noexcept
+{
+    LUDUS_ASSERT(IsFinite(q) == true);
+    const Vector3d axis{static_cast<float64>(q.X), static_cast<float64>(q.Y), static_cast<float64>(q.Z)};
+    const float64 sine = Length(axis);
+    if (sine == 0)
+    {
+        return {};
+    }
+    // Atan2 stays accurate near the identity, where an arc cosine of W loses every small angle.
+    const float64 cosine = static_cast<float64>(q.W);
+    const float64 angle = 2.0 * (cosine < 0 ? Atan2(-sine, -cosine) : Atan2(sine, cosine));
+    const Vector3d rotation = axis * (angle / sine);
+    return {static_cast<float32>(rotation.X), static_cast<float32>(rotation.Y), static_cast<float32>(rotation.Z)};
+}
+
+Quaternion FromRotationVector(Vector3 rotation) noexcept
+{
+    LUDUS_ASSERT(IsFinite(rotation) == true);
+    const Vector3d wide{static_cast<float64>(rotation.X),
+                        static_cast<float64>(rotation.Y),
+                        static_cast<float64>(rotation.Z)};
+    const float64 angle = Length(wide);
+    if (angle == 0)
+    {
+        return QuaternionIdentity();
+    }
+    const Vector3d axis = wide * (Sin(0.5 * angle) / angle);
+    return {static_cast<float32>(axis.X),
+            static_cast<float32>(axis.Y),
+            static_cast<float32>(axis.Z),
+            static_cast<float32>(Cos(0.5 * angle))};
+}
+
 // Thanks to Stan Melax, "The Shortest Arc Quaternion", Game Programming Gems 1
 // (2000), section 2.10, pp. 214-217, for the dot/cross half-angle construction.
 // Ludus adds checked double intermediates, a stable near-opposite branch and a

@@ -30,6 +30,11 @@ public:
     [[nodiscard]] bool Present(const LiveMeasurement& measurement,
                                foundation::uint64 worldId,
                                gameplay::camera::CameraSample& outShot) noexcept;
+    /// Measure GetShotOffset from this World pose until the next calibration. The tracked pose does not change.
+    LUDUS_INLINE void SetOffsetOrigin(const gameplay::camera::CameraPose& poseWorld) noexcept
+    {
+        mAnchor = poseWorld;
+    }
     /// Displacement of the published shot in the starting camera frame (+X right, +Y up, -Z forward).
     [[nodiscard]] foundation::math::Vector3 GetShotOffset(const gameplay::camera::CameraSample& shot) const noexcept;
     void Hold() noexcept;

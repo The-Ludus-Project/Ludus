@@ -397,6 +397,7 @@ void TrackerControls::calibrate(bool shouldResume)
     mCalibrationFailure.clear();
     mOffset->hide();
     LudusMarkPoseHost(mHostOrNull);
+    Q_EMIT Calibrated(shouldResume);
     armNotification();
     ++mEpoch;
     Refresh();
@@ -517,6 +518,11 @@ gameplay::camera::CameraSample TrackerControls::Sample()
         ++mEpoch;
     }
     return shot;
+}
+
+void TrackerControls::ResetOffset(const gameplay::camera::CameraPose& poseWorld) noexcept
+{
+    mCamera.SetOffsetOrigin(poseWorld);
 }
 
 void TrackerControls::Published(const gameplay::camera::CameraSample& shot)
