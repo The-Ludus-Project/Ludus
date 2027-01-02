@@ -62,6 +62,55 @@ struct DeviceSession final
         rhi::Shutdown();
     }
 };
+void LoadDefaultPackage(renderer::RenderGraphPackage& outPackage)
+{
+    filesystem::Directory directory;
+    REQUIRE(directory.Open(LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY).Succeeded() == true);
+    filesystem::File file;
+    REQUIRE(directory.OpenRead("rg2_clustered_Default.lurgrt", file).Succeeded() == true);
+    Array<uint8> bytes;
+    REQUIRE(bytes.TryResize(static_cast<usize>(file.Size())) == true);
+    const filesystem::ReadResult read = file.ReadAt(0, MakeSpan(bytes));
+    REQUIRE(read.Outcome.Succeeded() == true);
+    REQUIRE(read.BytesRead == bytes.GetSize());
+    REQUIRE(outPackage.Decode({bytes.GetData(), bytes.GetSize()}) == renderer::RenderGraphPackageStatus::Ready);
+}
+// The default graph without tone mapping, and the pixels of its last frame.
+struct LinearDefaultGraph final
+{
+    renderer::RenderGraphPackage Package;
+    renderer::RenderGraph Graph;
+    StaticArray<uint8, WIDTH * HEIGHT * CHANNELS> Pixels{};
+    void Load(rhi::DeviceHandle device)
+    {
+        LoadDefaultPackage(Package);
+        const renderer::RenderGraphPrograms programs =
+            Package.GetPrograms(ludus::shaders::renderer_composite::Vertex(),
+                                ludus::shaders::renderer_composite::Fragment());
+        REQUIRE(programs.HasDirectionalNearCascades == true);
+        REQUIRE(Wait(Graph.Initialize(device, Package.GetPlan(), programs, nullptr, WIDTH, HEIGHT),
+                     [&] { return Graph.Poll(); }) == Status::Ready);
+    }
+    void Render(rhi::DeviceHandle device, rhi::SurfaceHandle surface)
+    {
+        rhi::SubmissionToken completion;
+        REQUIRE(Graph.Render(surface, WIDTH, HEIGHT, completion) == Status::Ready);
+        REQUIRE(Wait(rhi::GetStatus(device, completion), [&] { return rhi::GetStatus(device, completion); }) ==
+                Status::Ready);
+        rhi::TextureHandle texture;
+        rhi::TextureAspect aspect;
+        REQUIRE(Graph.GetExport(0, texture, aspect) == Status::Ready);
+        rhi::ReadbackTicket ticket;
+        REQUIRE(Wait(rhi::RequestTextureReadback(device,
+                                                 texture,
+                                                 { .Width = WIDTH, .Height = HEIGHT },
+                                                 WIDTH * CHANNELS,
+                                                 ticket),
+                     [&] { return rhi::GetStatus(device, ticket); }) == Status::Ready);
+        REQUIRE(rhi::CopyReadback(device, ticket, Pixels.GetData(), Pixels.GetSize()) == Status::Ready);
+        REQUIRE(rhi::Release(device, ticket) == Status::Ready);
+    }
+};
 } // namespace
 
 TEST_CASE("Near directional shadows preserve the doorway across camera updates",
@@ -103,17 +152,8 @@ TEST_CASE("Near directional shadows preserve the doorway across camera updates",
         SKIP("No GPU adapter on this host");
     }
     REQUIRE(started == rhi::DeviceStatus::Ready);
-    filesystem::Directory directory;
-    REQUIRE(directory.Open(LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY).Succeeded() == true);
-    filesystem::File file;
-    REQUIRE(directory.OpenRead("rg2_clustered_Default.lurgrt", file).Succeeded() == true);
-    Array<uint8> bytes;
-    REQUIRE(bytes.TryResize(static_cast<usize>(file.Size())) == true);
-    const filesystem::ReadResult read = file.ReadAt(0, MakeSpan(bytes));
-    REQUIRE(read.Outcome.Succeeded() == true);
-    REQUIRE(read.BytesRead == bytes.GetSize());
     renderer::RenderGraphPackage package;
-    REQUIRE(package.Decode({bytes.GetData(), bytes.GetSize()}) == renderer::RenderGraphPackageStatus::Ready);
+    LoadDefaultPackage(package);
     renderer::RenderGraphPrograms programs = package.GetPrograms(ludus::shaders::renderer_composite::Vertex(),
                                                                  ludus::shaders::renderer_composite::Fragment());
     REQUIRE(programs.HasDirectionalNearCascades == true);
@@ -373,17 +413,18 @@ TEST_CASE("Near directional shadows preserve the doorway across camera updates",
         }
     }
     // Reverse the approach, cross the fixed overlap, and cut back to the same world-space probes.
-    constexpr StaticArray<float32, 10> DISTANCES{{3, 9, 10, 11, 12, 16, 12, 10, 9, 3}};
+    constexpr StaticArray<float32, 10> DISTANCES{{3, 12, 17, 20, 22, 26, 22, 20, 12, 3}};
     StaticArray<uint8, DISTANCES.GetSize()> crossing{};
     for (usize pose = 0; pose < DISTANCES.GetSize(); ++pose)
     {
         eyeY = DISTANCES[pose];
-        crossing[pose] = sample(-1, 0, 0, eyeY <= 9);
+        crossing[pose] = sample(-1, 0, 0, eyeY < static_cast<float32>(renderer::DIRECTIONAL_NEAR_BLEND_METRES));
         sample(0, 1, 0);
     }
     if (isWholeSceneControl == false)
     {
-        // The near probe is geometrically blocked. At 16 m the whole map supplies its measured endpoint.
+        // The near probe is geometrically blocked. At 26 m the whole map supplies its measured endpoint.
+        // So close to the optical axis, the forward depth and the distance from the eye differ by less than 0.1 mm.
         // Intersect the centre pixel ray (half a pixel below the optical axis) with the floor.
         constexpr usize FAR_POSE = 5;
         const float32 halfAngle = VERTICAL_FOV_RADIANS * 0.5F;
@@ -637,5 +678,196 @@ TEST_CASE("Near directional shadows preserve the doorway across camera updates",
         {
             sample(0, 1, 0);
         }
+    }
+}
+
+TEST_CASE("A sphere on flat ground keeps its whole shadow under a low Sun",
+          "[render-graph][directional-near-sphere][directional-shadows][gpu]")
+{
+    // Light Court (#4860): its graphite sphere, Sun and start view. The ground spans a kilometre, so one texel of the
+    // whole-scene map is wider than the sphere. The shadow lies between 11 and 13 metres from the eye.
+    constexpr float32 RADIUS_METRES = 0.38F;
+    constexpr float32 GROUND_HALF_EXTENT_METRES = 540;
+    // The shadow ends 12.5 metres from the eye. Farther ground may fall to the whole-scene map.
+    constexpr float32 CHECKED_METRES = 14;
+    constexpr uint32 RINGS = 32;
+    constexpr uint32 SEGMENTS = 64;
+    const math::Vector3 sphereWorld{-1.56F, RADIUS_METRES, 0.57F};
+    const math::Vector3 eyeWorld{-4.4F, 2.06F, 11.6F};
+    const math::Vector3 lightWorld{0.9065203F, -0.39073113F, 0.159844F};
+
+    DeviceSession session;
+    rhi::DeviceDescription description;
+    description.Required.PortableRaster = true;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    rhi::StartupInfo failure;
+    const rhi::DeviceStatus started =
+        rhi::CreateDevice({}, { .Width = WIDTH, .Height = HEIGHT }, description, device, surface, &failure);
+    if (started != rhi::DeviceStatus::Ready && failure.Error == rhi::StartupError::AdapterUnavailable)
+    {
+        SKIP("No GPU adapter on this host");
+    }
+    REQUIRE(started == rhi::DeviceStatus::Ready);
+    LinearDefaultGraph graph;
+    graph.Load(device);
+
+    const StaticArray<math::Vector3, WALL_VERTEX_COUNT> groundWorld{
+        {{-GROUND_HALF_EXTENT_METRES, 0, -GROUND_HALF_EXTENT_METRES},
+         {-GROUND_HALF_EXTENT_METRES, 0, GROUND_HALF_EXTENT_METRES},
+         {GROUND_HALF_EXTENT_METRES, 0, GROUND_HALF_EXTENT_METRES},
+         {GROUND_HALF_EXTENT_METRES, 0, -GROUND_HALF_EXTENT_METRES}}};
+    const StaticArray<math::Vector3, WALL_VERTEX_COUNT> groundNormals{{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}};
+    const StaticArray<uint32, WALL_INDEX_COUNT> groundIndices{{0, 1, 2, 0, 2, 3}};
+    Array<math::Vector3> spherePositions;
+    Array<math::Vector3> sphereNormals;
+    Array<uint32> sphereIndices;
+    for (uint32 ring = 0; ring <= RINGS; ++ring)
+    {
+        const float32 polar = math::kPiF * static_cast<float32>(ring) / static_cast<float32>(RINGS);
+        for (uint32 segment = 0; segment <= SEGMENTS; ++segment)
+        {
+            const float32 azimuth = 2 * math::kPiF * static_cast<float32>(segment) / static_cast<float32>(SEGMENTS);
+            const math::Vector3 normalWorld{math::Sin(polar) * math::Cos(azimuth),
+                                            math::Cos(polar),
+                                            math::Sin(polar) * math::Sin(azimuth)};
+            sphereNormals.Add(normalWorld);
+            spherePositions.Add(sphereWorld + normalWorld * RADIUS_METRES);
+            if (ring < RINGS && segment < SEGMENTS)
+            {
+                const uint32 first = ring * (SEGMENTS + 1) + segment;
+                const uint32 below = first + SEGMENTS + 1;
+                for (const uint32 index : {first, first + 1, below, below, first + 1, below + 1})
+                {
+                    sphereIndices.Add(index);
+                }
+            }
+        }
+    }
+    StaticArray<renderer::RenderGraphMesh, 2> meshes{};
+    const uint32 materialIndex = 0;
+    meshes[0].Geometry = {groundWorld.GetData(),
+                          groundWorld.GetSize(),
+                          groundIndices.GetData(),
+                          groundIndices.GetSize()};
+    meshes[0].Geometry.Normals = groundNormals.GetData();
+    meshes[1].Geometry = {spherePositions.GetData(),
+                          spherePositions.GetSize(),
+                          sphereIndices.GetData(),
+                          sphereIndices.GetSize()};
+    meshes[1].Geometry.Normals = sphereNormals.GetData();
+    StaticArray<renderer::RenderGraphItem, 2> items{};
+    for (usize index = 0; index < meshes.GetSize(); ++index)
+    {
+        meshes[index].MaterialBindings = {&materialIndex, 1};
+        items[index].SourceId = index + 1;
+        items[index].MeshIndex = static_cast<uint32>(index);
+    }
+    const renderer::SceneShaderMaterial material{};
+    renderer::DirectLight sun;
+    sun.SourceId = 1;
+    sun.Direction = lightWorld;
+    sun.Intensity = 2;
+    renderer::SceneShaderInputs inputs;
+    inputs.Materials = {&material, 1};
+    inputs.Lights = {&sun, 1};
+
+    // A long lens from the start view, centred between the contact point and the shadow's tip. A wide lens covers the
+    // same receivers: it must keep the near map too, and only its middle pixels see the shadow.
+    const math::Vector3 shadowWorld{-0.9F, 0, 0.69F};
+    struct Lens final
+    {
+        float32 VerticalFovRadians;
+        uint32 MinimumShadowPixels;
+    };
+    constexpr StaticArray<Lens, 2> LENSES{{{0.15F, 100}, {1.9F, 0}}};
+    uint64 revision = 0;
+    for (const Lens& lens : LENSES)
+    {
+        CAPTURE(lens.VerticalFovRadians);
+        ++revision;
+        renderer::ViewMapping mapping;
+        REQUIRE(renderer::ResolveViewMapping({WIDTH, HEIGHT, renderer::ScreenFit::Stretch},
+                                             {0, 0, WIDTH, HEIGHT},
+                                             WIDTH,
+                                             HEIGHT,
+                                             mapping) == Status::Ready);
+        renderer::ProjectionDescription projection;
+        projection.Kind = renderer::ProjectionKind::Perspective;
+        REQUIRE(math::TryLookAt(eyeWorld, shadowWorld, {0, 1, 0}, projection.WorldToView) == math::MathStatus::Success);
+        projection.VerticalFovRadians = lens.VerticalFovRadians;
+        projection.Near = 0.01F;
+        projection.Far = 1000;
+        renderer::ViewDescription camera;
+        REQUIRE(renderer::BuildViewDescription(projection, mapping, camera) == Status::Ready);
+        camera.CameraPosition = eyeWorld;
+        camera.LightingView = renderer::DeferredLightingView::ShadowCoverage;
+        camera.LightingViewSourceId = sun.SourceId;
+        renderer::RenderGraphReport report;
+        const Status updated = graph.Graph.Update({meshes.GetData(), meshes.GetSize()},
+                                                  {items.GetData(), items.GetSize()},
+                                                  {&camera, 1},
+                                                  revision,
+                                                  renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                  report,
+                                                  &inputs);
+        REQUIRE(Wait(updated, [&] { return graph.Graph.Poll(); }) == Status::Ready);
+        graph.Render(device, surface);
+        CHECK(graph.Graph.GetReport().Resources.DirectionalNearRegions == 1);
+
+        math::Vector3 forwardWorld;
+        math::Vector3 rightWorld;
+        REQUIRE(math::TryNormalize(shadowWorld - eyeWorld, forwardWorld) == math::MathStatus::Success);
+        REQUIRE(math::TryNormalize(math::Cross(forwardWorld, {0, 1, 0}), rightWorld) == math::MathStatus::Success);
+        const math::Vector3 upWorld = math::Cross(rightWorld, forwardWorld);
+        const float32 halfAngle = lens.VerticalFovRadians * 0.5F;
+        const float32 halfHeight = math::Sin(halfAngle) / math::Cos(halfAngle);
+        const float32 halfWidth = halfHeight * static_cast<float32>(WIDTH) / static_cast<float32>(HEIGHT);
+        // The distance between a line and the sphere's centre, for the camera ray and the ray toward the Sun.
+        const auto measureDistance = [&](math::Vector3 originWorld, math::Vector3 directionWorld) {
+            return math::Length(math::Cross(sphereWorld - originWorld, directionWorld));
+        };
+        // The bilinear comparison spreads the edge over a near texel, and the sphere is a polygon mesh.
+        constexpr float32 EDGE_METRES = 0.12F;
+        uint32 shadowPixels = 0;
+        uint32 falselyLit = 0;
+        uint32 falselyDark = 0;
+        for (uint32 row = 0; row < HEIGHT; ++row)
+        {
+            for (uint32 column = 0; column < WIDTH; ++column)
+            {
+                const float32 x = (static_cast<float32>(column) + 0.5F) / static_cast<float32>(WIDTH) * 2 - 1;
+                const float32 y = 1 - (static_cast<float32>(row) + 0.5F) / static_cast<float32>(HEIGHT) * 2;
+                math::Vector3 rayWorld;
+                REQUIRE(math::TryNormalize(forwardWorld + rightWorld * (x * halfWidth) + upWorld * (y * halfHeight),
+                                           rayWorld) == math::MathStatus::Success);
+                if (rayWorld.Y >= 0 || measureDistance(eyeWorld, rayWorld) <= RADIUS_METRES * 1.02F)
+                {
+                    continue;
+                }
+                const float32 eyeDistance = -eyeWorld.Y / rayWorld.Y;
+                if (eyeDistance > CHECKED_METRES)
+                {
+                    continue;
+                }
+                const math::Vector3 receiverWorld = eyeWorld + rayWorld * eyeDistance;
+                const float32 distance = measureDistance(receiverWorld, lightWorld);
+                const bool isTowardSun = math::Dot(sphereWorld - receiverWorld, lightWorld) < 0;
+                const uint8 visibility = graph.Pixels[(usize{row} * WIDTH + column) * CHANNELS];
+                if (isTowardSun == true && distance <= RADIUS_METRES - EDGE_METRES)
+                {
+                    ++shadowPixels;
+                    falselyLit += visibility > 12 ? 1U : 0U;
+                }
+                else if (isTowardSun == false || distance >= RADIUS_METRES + EDGE_METRES)
+                {
+                    falselyDark += visibility < 243 ? 1U : 0U;
+                }
+            }
+        }
+        CAPTURE(shadowPixels);
+        CHECK(shadowPixels >= lens.MinimumShadowPixels);
+        CHECK(falselyLit == 0);
+        CHECK(falselyDark == 0);
     }
 }

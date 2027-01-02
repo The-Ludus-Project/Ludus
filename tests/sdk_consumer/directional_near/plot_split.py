@@ -1,4 +1,4 @@
-"""Plot the doorway split from a measured Ludus directional replay (requires Matplotlib)."""
+"""Plot the 10-12 m doorway split from a directional replay recorded before issue 4860 (requires Matplotlib)."""
 
 import argparse
 import csv

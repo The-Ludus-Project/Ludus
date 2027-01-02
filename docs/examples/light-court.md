@@ -73,7 +73,9 @@ to find the surfaces that use each slot.
 The interactive viewport uses raster rendering so the shadow responds as you
 edit. The [raster capture](images/light-court-raster.png) shows the same start
 view at 1440 × 960 with the default graph on Vulkan (Mesa llvmpipe) and the
-grid hidden.
+grid hidden. The sphere's shadow starts at its contact point and reaches as far
+as RT1's. Its edge is softer, because one texel of the raster shadow map covers
+9 cm there.
 To capture bounce light and material reflections at the same camera, open
 **Reference…** in the viewport toolbar and select **RT1 reference** as the **Source**.
 

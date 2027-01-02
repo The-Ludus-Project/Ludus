@@ -146,7 +146,10 @@ def measured_route(path):
                 (View((x, y + distance, height), y), Doorway(1 if row[4] == "0" else -1), int(row[10]) / 255)
             )
     if len(poses) != 44 or {p.eye[1] - p.target_y for p, _, _ in poses[24:]} != {3, 9, 10, 11, 12, 16}:
-        raise ValueError("Expected 24 World poses and 20 split probes from LUDUS_MEASURE_DIRECTIONAL_REPLAY=1")
+        raise ValueError(
+            "Expected 24 World poses and 20 split probes from LUDUS_MEASURE_DIRECTIONAL_REPLAY=1, recorded with the "
+            "10-12 m forward-depth split this study compares (revisions before issue 4860)"
+        )
     return poses
 
 

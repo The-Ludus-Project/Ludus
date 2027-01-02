@@ -823,7 +823,7 @@ struct DirectionalLightShadowReport final
 {
     foundation::uint64 SourceId = 0;       ///< Stable World light identity, or zero in an unused report entry.
     DirectionalCascadeReport WholeScene{}; ///< Whole-scene map available throughout the view.
-    DirectionalCascadeReport Near{};       ///< Fine projection used up to DIRECTIONAL_NEAR_END_METRES of forward depth.
+    DirectionalCascadeReport Near{};       ///< Fine projection used up to DIRECTIONAL_NEAR_END_METRES from the eye.
 };
 /// Finest sky visibility coverage submitted for the drawable generation.
 enum class SkyVisibilityLevel : foundation::uint8

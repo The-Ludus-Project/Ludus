@@ -13206,9 +13206,9 @@ The default clustered deferred graph also fits a camera-centred near map for
 each admitted directional light when its whole-scene texels exceed the near
 density. Each near tile has a 510 × 510 interior at 0.09375 metres per texel.
 Rotation leaves its square fixed in the light basis. Translation moves its
-centre in multiples of 32 texels (3 metres). The padded footprint contains all
-four perspective corners at 12 metres of forward depth, including the maximum
-snap displacement. The light-space depth interval intersects the extruded
+centre in multiples of 32 texels (3 metres). The tile reaches at least
+22 metres from the eye in every direction, including the maximum snap
+displacement and the filter's guard. The light-space depth interval intersects the extruded
 receiver column with the complete scene bounds so an offscreen ridge or roof
 can cast into the view. The near map allows two packed depth codes for
 quantization and up to four more for the difference between rasterized caster
@@ -13218,8 +13218,18 @@ along the light ray is capped at one eighth of a near texel (about 12 mm)
 to keep long depth intervals from pulling shadows away from their casters.
 The usual receiver uncertainty and slope adjustment still apply.
 
-From 10 to 12 metres of forward depth the resolve smoothly blends the two
-visibility values. Beyond 12 metres it samples the whole-scene map.
+The distance from the eye to the receiver selects the map. From 18 to
+22 metres the resolve smoothly blends the two visibility values. Beyond
+22 metres it samples the whole-scene map. The tile surrounds the eye, so this
+holds for every lens and view direction, and turning the camera does not move
+the blend across the ground.
+
+A whole-scene texel grows with the scene: on a kilometre of ground it is about
+1.5 metres wide. A caster smaller than that, beyond 22 metres from the eye,
+can lose its shadow or keep only part of it. In
+[Light Court](../examples/light-court.md) the sphere stands 11.4 metres from the
+start view. Until the near map reached it, its shadow ended in a straight cut
+([issue 4860](https://github.com/The-Ludus-Project/Ludus/issues/4860)).
 
 The two near slots use free tiles in the 2048 × 2048 atlas. Mesh-light faces
 retain their assigned space. When two directional maps and both sky levels
@@ -13228,10 +13238,11 @@ raises the unpadded colour and depth total from 32 to 40 MiB per drawable
 generation. If the device dimensions, storage or draw budget cannot admit
 the near maps, the resolve uses whole-scene directional coverage. Local sky
 keeps its own allocation and fallback policy. Directional lights also use
-whole-scene coverage for orthographic, multi-camera and perspective views
-outside the padded footprint. Recook a
+whole-scene coverage for orthographic and multi-camera views. Recook a
 clustered deferred package with format version 40 or later to enable the near
 maps. Earlier packages retain their original directional shadow behavior.
+Packages compiled before the near map was selected by distance from the eye
+keep the blend from 10 to 12 metres of forward depth until they are recooked.
 
 A camera update within a snapped footprint reuses the atlas. Crossing a snap
 boundary stages a replacement atlas and caster packets from the retained scene
@@ -13351,6 +13362,9 @@ cooks produced package SHA-256
 All 589,824 RGBA8 bytes across the first 24 frames matched, including camera
 turns and cuts. The capture SHA-256 was
 `88a9d2aa8dd4f913b2ed93362873b6daae3d0e6083143cc19df5a28b598a26b2`.
+That revision blended the two maps from 10 to 12 m of forward depth, so the
+split distances below are its own. The replay now crosses the
+[current split](#directional-shadows), at 18 to 22 m from the eye.
 
 The fixture keeps an 18 km square ground mesh in every draw and caster set.
 Two wall segments leave a one-metre opening under a roof. Independent ray
@@ -13410,7 +13424,7 @@ the existing near tile at that distance. This delays the error on this route
 and still approaches full error at 16 m. Wider views need a separate
 coverage check before changing the default split. Reproduce the figure
 with `python tests/sdk_consumer/directional_near/plot_split.py replay.log split.png`
-using Matplotlib and the measured SDK replay log.
+using Matplotlib and an SDK replay log measured with that split.
 
 | Relocated SDK, two lights, 64 warm frames | Whole-scene control median / p95 (ms) | Near cascades median / p95 (ms) |
 | --- | ---: | ---: |
@@ -13462,14 +13476,22 @@ shaders, export size and World.
 
 #### Directional allocation beyond the near split
 
-**Keep the 10–12 m default.** Moving the overlap helped the narrow doorway
-crossing, but disabled the fine map on every wide view. The three-map control
-reduced error on this route at the cost of a coarser fallback and more caster
-draws. Neither warrants changing the default graph, World viewport controls or
-installed game packages. These are offline comparisons for
+This study compares allocations with the split the engine used at the time,
+10–12 m of forward depth. **Extending that split by forward depth was
+rejected.** Moving the overlap helped the narrow doorway crossing, but
+disabled the fine map on every wide view, whose corners at 16 m of forward
+depth lie outside the tile. The three-map control reduced error on this route
+at the cost of a coarser fallback and more caster draws. These are offline
+comparisons for
 [issue 1992](https://github.com/The-Ludus-Project/Ludus/issues/1992).
 
-Rebuild the relocated consumer above. Run from the repository root with
+The engine now [selects the tile by distance from the eye](#directional-shadows).
+That reaches 22 m with the same tile, texel density and caster draws, and no
+lens disables it. The study's tools keep the 10–12 m split as their baseline.
+
+Build the relocated consumer above from a revision before
+[issue 4860](https://github.com/The-Ludus-Project/Ludus/issues/4860) to record
+the log they replay. Run from the repository root with
 Python 3.12 and NumPy 2 (measured with 2.5.5).
 
 ```bash

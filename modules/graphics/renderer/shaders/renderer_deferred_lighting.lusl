@@ -324,7 +324,6 @@ DeferredRadiance ResolveDeferredRadiance(in DeferredVarying value, bool shouldSe
     float32x4 positionHomogeneousWorld = TransformClipToWorld(positionHomogeneousClip);
     Varying input = 0;
     input.PositionClip = value.PositionClip;
-    input.ForwardDepthMetres = 1 / positionHomogeneousWorld.w;
     input.PositionWorld = positionHomogeneousWorld.xyz / positionHomogeneousWorld.w;
     // The world position is a rational function of the stored depth, so its derivative says how far one
     // rounding of that depth moves it. Conventional depth near one with a small near plane moves it by
@@ -593,7 +592,6 @@ DeferredSkyVisibilityOutput DeferredSkyVisibilityMain(in DeferredVarying value)
     float32x4 positionHomogeneousWorld = TransformClipToWorld(float32x4(positionClip, depth, 1));
     Varying input = 0;
     input.PositionClip = float32x4(positionPixelCentre, value.PositionClip.zw);
-    input.ForwardDepthMetres = 1 / positionHomogeneousWorld.w;
     input.PositionWorld = positionHomogeneousWorld.xyz / positionHomogeneousWorld.w;
     input.EyeWorld = deferredView.EyeWorld;
     float32x4 normalRoughness = normalRoughnessTexture.Load(int32x3(positionPixel, 0));
