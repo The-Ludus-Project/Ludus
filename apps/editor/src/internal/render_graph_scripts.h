@@ -2,7 +2,7 @@
 
 // Editor model of the render-script attachments in ludus.render-scripts.json (RS5).
 // docs/architecture/render-graph-authoring.md#project-render-scripts-and-debug-text owns the design and
-// docs/development/render-graph-authoring.md the workflow. The project tools own validation
+// docs/development/render-scripts.md the workflow. The project tools own validation
 // (scripts/python/ludus_tools/render_graph_script_session.py); these edits keep one draft coherent across the
 // graph's endpoints and the sidecar and name what they change.
 

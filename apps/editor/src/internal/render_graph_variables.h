@@ -1,7 +1,7 @@
 #pragma once
 
 // Editor model of the render variables and events in ludus.render-scripts.json (RV3). An event is an attachment that
-// reads or writes variables. docs/development/render-graph-authoring.md#author-variables-and-events owns the workflow.
+// reads or writes variables. docs/development/render-scripts.md#author-variables-and-events owns the workflow.
 // The project tools own validation (scripts/python/ludus_tools/render_variables.py); every edit here keeps the
 // declaration, its grants and the bindings of the events coherent, and changes a copy that the document commits as one
 // undo step.

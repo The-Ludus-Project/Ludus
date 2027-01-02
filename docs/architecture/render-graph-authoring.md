@@ -1108,7 +1108,7 @@ while changing its record. An unrelated camera edit changes neither.
 
 Reuse [graph assignments](#world-and-scene-graph-bindings),
 [variable scheduling](#dependency-tracking),
-[staged writes](../development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work)
+[staged writes](../development/render-scripts.md#stage-script-writes-and-optional-gpu-work)
 and [named buffer access](../development/render-graph-ray-passes.md#access-an-ordered-buffer-by-port-name).
 WD1 resolves queries and WD2 [packs typed host rows](../development/render-graph-world-data.md#pack-world-data-from-typed-host-values).
 WD3 [refreshes host records](../development/render-graph-world-data.md#refresh-world-data-after-world-transforms)
@@ -1401,7 +1401,7 @@ identity are unchanged. Record the accepted input revisions even on reuse.
 
 `WorldDataSession` in `Ludus::WorldData` is the presentation owner for host
 records. Each declaration is one Inputs Changed operation in a
-[render variable schedule](../development/render-graph-authoring.md#schedule-operations-from-changes-and-render-events).
+[render variable schedule](../development/render-scripts.md#schedule-operations-from-changes-and-render-events).
 It caches four things separately, so each change repeats only its own work.
 An expanding declaration also caches [elements](#keep-identity-across-expansion).
 
@@ -1539,19 +1539,19 @@ is the first one.
 **RS1 metadata and DT1 gameplay text are implemented.** See the
 [hosted Play walkthrough and limits](playable-world-workflow.md#show-project-debug-text-in-play)
 for the available display controls. The
-[project tools](../development/render-graph-authoring.md#declare-and-check-render-script-access)
-validate grants. The [Qt-free RS2 host](../development/render-graph-authoring.md#run-a-scalar-callback-in-a-source-build)
+[project tools](../development/render-scripts.md#declare-and-check-render-script-access)
+validate grants. The [Qt-free RS2 host](../development/render-scripts.md#run-a-scalar-callback-in-a-source-build)
 runs scalar callbacks and exposes lifecycle events in source builds. RV1 adds
-[project declarations and scoped native storage](../development/render-graph-authoring.md#declare-project-render-variables).
-RS3 adds [asynchronous reads of completed results](../development/render-graph-authoring.md#read-gpu-results-with-a-render-script)
+[project declarations and scoped native storage](../development/render-scripts.md#declare-project-render-variables).
+RS3 adds [asynchronous reads of completed results](../development/render-scripts.md#read-gpu-results-with-a-render-script)
 with bounded copies and CPU reductions.
-RS4 adds [staged writes, an optional GPU branch and later-render feedback](../development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work)
+RS4 adds [staged writes, an optional GPU branch and later-render feedback](../development/render-scripts.md#stage-script-writes-and-optional-gpu-work)
 as native building blocks. RS5 adds
-[canvas authoring and live runs in the Rendering workspace](../development/render-graph-authoring.md#author-render-scripts-in-the-rendering-workspace)
+[canvas authoring and live runs in the Rendering workspace](../development/render-scripts.md#author-render-scripts-in-the-rendering-workspace)
 over a separate worker process. RS6 cooks the declarations and their schedule
-and [runs them in the player](../development/render-graph-authoring.md#run-render-scripts-in-a-player),
+and [runs them in the player](../development/render-scripts.md#run-render-scripts-in-a-player),
 without development scripts in shipping builds.
-RV4 adds [C++ callbacks built, run and repaired in the Editor](../development/render-graph-authoring.md#write-a-render-callback-in-c).
+RV4 adds [C++ callbacks built, run and repaired in the Editor](../development/render-scripts.md#write-a-render-callback-in-c).
 The remaining editor interactions below
 are proposals from [#3888](https://github.com/The-Ludus-Project/Ludus/issues/3888)
 and [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).
@@ -1669,17 +1669,17 @@ originating dialog as well as on the card. Clear it on success.
 ### User-defined render variables
 
 **RV1 and RV2 implement the declaration, storage and scheduling portions of [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).**
-The [installed tools and native contract](../development/render-graph-authoring.md#declare-project-render-variables)
+The [installed tools and native contract](../development/render-scripts.md#declare-project-render-variables)
 cover explicit build and host admission. The
-[dependency schedule](../development/render-graph-authoring.md#schedule-operations-from-changes-and-render-events)
+[dependency schedule](../development/render-scripts.md#schedule-operations-from-changes-and-render-events)
 compiles watched sources and reverse edges and runs operations from changes and
 render events. Scalar inputs reach Luau and native callbacks through the RS2 host.
 RV4 implements the C++ iteration part in the Editor's
-[Logic window](../development/render-graph-authoring.md#write-a-render-callback-in-c).
+[Logic window](../development/render-scripts.md#write-a-render-callback-in-c).
 Its worker process announces the digest of the generated plan before it receives
 data, exchanges bounded little-endian frames over pipes and is replaced after a
 crash, a timeout or a stop. A player links the same registry statically. RV3 adds
-the Editor's [Variables view](../development/render-graph-authoring.md#author-variables-and-events).
+the Editor's [Variables view](../development/render-scripts.md#author-variables-and-events).
 Private parts divide its work.
 
 | Part | Owns |
@@ -1713,7 +1713,7 @@ Answer three questions independently for each value.
 #### One declaration, several ways to use it
 
 Extend the optional project sidecar with a new schema version. Keep
-[version 1 grants](../development/render-graph-authoring.md#declare-and-check-render-script-access)
+[version 1 grants](../development/render-scripts.md#declare-and-check-render-script-access)
 valid and unchanged. Use its existing resolver, ports and budgets. Upgrade
 only on explicit save of a new feature, preview the diff and preserve the
 old file on cancellation or failure. Older tools reject the new version.
@@ -1897,7 +1897,7 @@ A changed sampling domain requires fresh inputs.
 
 #### Save an accepted reference
 
-[Delivered](../development/render-graph-authoring.md#save-and-compare-a-baseline)
+[Delivered](../development/render-scripts.md#save-and-compare-a-baseline)
 for the desktop Editor and the command line. One comparator,
 `ludus_tools/render_results.py`, owns the `ludus.render-result` version 1 record,
 its checks and the verdict. The Editor only freezes the live values and shows the
@@ -2098,9 +2098,9 @@ a blocking wait in a percentile. Use the
 | --- | --- |
 | [RV1 · Variable declarations](https://github.com/The-Ludus-Project/Ludus/issues/3917) | Stable IDs, scoped storage, generated bindings and installed-tool round trips |
 | [RV2 · Dependency scheduling](https://github.com/The-Ludus-Project/Ludus/issues/3918) | First use, coalesced changes, phase ordering, publication and stale work |
-| [RV3 · Editor authoring](https://github.com/The-Ludus-Project/Ludus/issues/3919) | Variables and Events, field picking, reusable operations and inspection. [Delivered](../development/render-graph-authoring.md#author-variables-and-events) for Luau events in the desktop Editor |
-| [RV4 · Native iteration](https://github.com/The-Ludus-Project/Ludus/issues/3920) | Author, build, run and repair C++ entirely in the desktop editor. [Delivered](../development/render-graph-authoring.md#write-a-render-callback-in-c) for variable callbacks |
-| [RV5 · Baselines](https://github.com/The-Ludus-Project/Ludus/issues/3921) | Save, relocate, reopen, verify provenance and compare scalar results. [Delivered](../development/render-graph-authoring.md#save-and-compare-a-baseline) in the desktop Editor and the command line |
+| [RV3 · Editor authoring](https://github.com/The-Ludus-Project/Ludus/issues/3919) | Variables and Events, field picking, reusable operations and inspection. [Delivered](../development/render-scripts.md#author-variables-and-events) for Luau events in the desktop Editor |
+| [RV4 · Native iteration](https://github.com/The-Ludus-Project/Ludus/issues/3920) | Author, build, run and repair C++ entirely in the desktop editor. [Delivered](../development/render-scripts.md#write-a-render-callback-in-c) for variable callbacks |
+| [RV5 · Baselines](https://github.com/The-Ludus-Project/Ludus/issues/3921) | Save, relocate, reopen, verify provenance and compare scalar results. [Delivered](../development/render-scripts.md#save-and-compare-a-baseline) in the desktop Editor and the command line |
 | [RS1 · Resource contracts](https://github.com/The-Ludus-Project/Ludus/issues/3889) | Resolver matrix, typed permissions, invalid ranges and deterministic installed tooling |
 | [RS2 · Callback host](https://github.com/The-Ludus-Project/Ludus/issues/3890) | Native and Luau traces agree through two views, pause, rejection and reload |
 | [RS3 · Readback](https://github.com/The-Ludus-Project/Ludus/issues/3891) | Exact snapshot, bounded overload, delayed completion, cancellation and resize |
@@ -2108,7 +2108,7 @@ a blocking wait in a percentile. Use the
 | [DT1 · Debug text](https://github.com/The-Ludus-Project/Ludus/issues/3893) | Text-only gameplay with Stats closed, narrow views, high DPI, flooding and teardown |
 | [RS5 · Editor workflow](https://github.com/The-Ludus-Project/Ludus/issues/3894) | Canvas-only creation, repair, undo, reopen and switching Worlds during a pending read |
 | [UTD · Project example](https://github.com/The-Ludus-Project/Ludus/issues/3895) | Matched CPU and GPU raw flux, replay, clipped receiver and biased estimator controls |
-| [RS6 · Player delivery](https://github.com/The-Ludus-Project/Ludus/issues/3896) | Hosted and relocated builds agree on required effects and omit debug-only work in shipping. [Delivered](../development/render-graph-authoring.md#run-render-scripts-in-a-player) for the macOS player |
+| [RS6 · Player delivery](https://github.com/The-Ludus-Project/Ludus/issues/3896) | Hosted and relocated builds agree on required effects and omit debug-only work in shipping. [Delivered](../development/render-scripts.md#run-render-scripts-in-a-player) for the macOS player |
 
 Measure a cold activation, 1,000 unchanged presentations, a burst of slit
 edits, one unrelated camera move and a delayed result in two views. Count

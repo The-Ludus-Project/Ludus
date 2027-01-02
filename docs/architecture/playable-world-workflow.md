@@ -1033,7 +1033,7 @@ Every entry into a World starts fresh history, even when both Worlds share a
 root.
 
 A graph with render scripts also starts its scripts at each entry. See
-[Run render scripts in a player](../development/render-graph-authoring.md#run-render-scripts-in-a-player)
+[Run render scripts in a player](../development/render-scripts.md#run-render-scripts-in-a-player)
 for what ships, the `[render-logic:Status]` messages and the limits.
 
 **Release.** For `macos-world-release`, the selected macOS Release SDK must list

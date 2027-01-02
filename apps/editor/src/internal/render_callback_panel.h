@@ -1,7 +1,7 @@
 #pragma once
 
 // The Logic tool window (RV4): declare, build, run and debug a project's C++ render callbacks. See
-// docs/development/render-graph-authoring.md#write-a-render-callback-in-c.
+// docs/development/render-scripts.md#write-a-render-callback-in-c.
 
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>

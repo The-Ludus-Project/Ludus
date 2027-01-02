@@ -10,7 +10,7 @@
 
 // The player's reader for one cooked render logic payload (RS6). scripts/python/ludus_tools/render_logic_cook.py
 // writes it. The reader checks every range again and never trusts an index from the file. See
-// docs/development/render-graph-authoring.md, "Run render scripts in a player".
+// docs/development/render-scripts.md, "Run render scripts in a player".
 namespace ludus::first_person
 {
 /// Why render logic cannot run. Every value other than Ready stops before a World is activated.

@@ -3828,7 +3828,7 @@ if(TARGET ludus_rhi_render_tests)
     add_test(NAME ludus_voxel_bounds_gpu_tests COMMAND ludus_voxel_bounds_gpu_tests)
     set_tests_properties(ludus_voxel_bounds_gpu_tests PROPERTIES LABELS "renderer;gpu;compute")
     # RS4: staged render-script writes, an optional two-level sum branch and later-render feedback
-    # against a static control (docs/development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work).
+    # against a static control (docs/development/render-scripts.md#stage-script-writes-and-optional-gpu-work).
     add_executable(ludus_render_script_work_tests tests/render_script_work_tests.cpp)
     target_link_libraries(ludus_render_script_work_tests PRIVATE Ludus::GraphicsRenderer Ludus::RenderScriptStaging
         Ludus::FoundationTime Catch2::Catch2WithMain)

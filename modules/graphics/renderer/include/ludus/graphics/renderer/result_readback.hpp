@@ -11,7 +11,7 @@
 
 /// @file
 /// Asynchronous, bounded copies of selected render graph results and their CPU reductions, for project render
-/// scripts (RS3). See "Read GPU results with a render script" in docs/development/render-graph-authoring.md and
+/// scripts (RS3). See "Read GPU results with a render script" in docs/development/render-scripts.md and
 /// "Resource access and ownership" in docs/architecture/render-graph-authoring.md.
 namespace ludus::graphics::renderer
 {

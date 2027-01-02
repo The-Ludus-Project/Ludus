@@ -2,7 +2,7 @@
 
 // One published build of a project's C++ render callbacks (RV4): the manifest the tools wrote beside the preview
 // worker and the static replay. The Editor reads this data and never loads project code. See
-// docs/development/render-graph-authoring.md#write-a-render-callback-in-c.
+// docs/development/render-scripts.md#write-a-render-callback-in-c.
 
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>

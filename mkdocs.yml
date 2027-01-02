@@ -113,6 +113,7 @@ nav:
       - Send World Data to render graphs: development/render-graph-world-data.md
       - Scale, denoise and tone map output: development/render-graph-output.md
       - Check scene support and diagnose pixels: development/render-graph-diagnostics.md
+      - Control rendering from scripts and C++: development/render-scripts.md
       - Trace scene optical connections: development/wave-optics-rendering.md
       - Polarimetric wave tracing: development/polarimetric-wave-tracing.md
       - Use diffraction templates and detectors: development/render-graph-diffraction-templates.md

@@ -319,7 +319,7 @@ declaration.ExecutorOrNull = &executor;
   overflow rejects the entire update, even if project code ignores a failed emit.
   See `modules/runtime/world_data/tests/distance.cpp` for a variable count.
 - **Preview.** Link a native preview host to `distances_schema`. Launch
-  `distances_worker` with the [render callback worker](render-graph-authoring.md#write-a-render-callback-in-c),
+  `distances_worker` with the [render callback worker](render-scripts.md#write-a-render-callback-in-c),
   the generated `PRODUCER.Digest` and one operation. Use that worker as the
   declaration's dedicated executor. Forward its completion to
   `CompleteProducer(run, status, outputs)` on the session thread. Use
