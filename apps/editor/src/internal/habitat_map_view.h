@@ -66,6 +66,8 @@ private:
     [[nodiscard]] QPointF clampToMap(const QPointF& position) const;
     void finishShape();
     void rebuildImage();
+    /// Hatch the ground that reaches no refuge, within the widget rectangle that the lattice covers.
+    void drawDisconnected(QPainter& inoutPainter, const QRectF& ground) const;
     void drawConstraints(QPainter& inoutPainter) const;
     void drawRoute(QPainter& inoutPainter, const content::procedural::HabitatRoute& route) const;
     void drawPlan(QPainter& inoutPainter) const;
@@ -76,6 +78,7 @@ private:
     foundation::usize mCorridor = content::procedural::HABITAT_NO_INDEX;
     HabitatMapTool mTool = HabitatMapTool::Inspect;
     QImage mImage;
+    QImage mDisconnectedMask; ///< Opaque at each disconnected node; null when the species has none.
     content::procedural::HabitatPoint mCursor{};
     content::procedural::HabitatPoint mStart{};
     bool mIsDrawing = false;

@@ -459,6 +459,79 @@ TEST_CASE("A barrier on the map yields an alternate or an explicit unresolved co
     CHECK(fixture.GetReport().contains(u"Unresolved: no route leads around it."_s) == true);
 }
 
+TEST_CASE("Ground cut off from every refuge is hatched, not only orange", "[editor][habitat]")
+{
+    const Fixture fixture;
+    fixture.RequirePlan();
+    fixture.ChooseSpecies(u"grazer"_s);
+    HabitatMapView& map = Find<HabitatMapView>(*fixture.Workflow, u"habitatMap"_s);
+    // Count the plain and patterned cells of one state; sites, routes and the barrier cross a few of them.
+    struct CellCount final
+    {
+        usize Plain = 0;
+        usize Patterned = 0;
+    };
+    const auto countCells = // ludus-style: inferred-type: closure
+        [&fixture, &map](procedural::HabitatNodeState state) {
+            const QImage image = map.grab().toImage();
+            const float64 ratio = image.devicePixelRatio();
+            const procedural::HabitatLattice& lattice = fixture.GetPlan().GetLattice();
+            const ludus::foundation::BorrowedView<const procedural::HabitatNode> nodes = fixture.GetPlan().GetNodes(1);
+            const float64 spacing = static_cast<float64>(SPACING_METRES);
+            const QPointF halfCell = (map.GetWidgetPosition({ .XMetres = spacing, .ZMetres = spacing }) -
+                                      map.GetWidgetPosition({ .XMetres = 0, .ZMetres = 0 })) *
+                                     (ratio / 2);
+            CellCount count;
+            for (usize node = 0; node < nodes.GetSize(); ++node)
+            {
+                const usize column = node % lattice.Columns;
+                const usize row = node / lattice.Columns;
+                if (nodes[node].State != state || column == 0 || row == 0 || column + 1 == lattice.Columns ||
+                    row + 1 == lattice.Rows)
+                {
+                    continue;
+                }
+                const QPointF centre =
+                    map.GetWidgetPosition(lattice.GetSamplePosition(lattice.GetNodeSample(node))) * ratio;
+                // Stay a pixel inside the cell, clear of its neighbours' colours.
+                const QRect cell = QRectF(centre - halfCell, centre + halfCell).toAlignedRect().adjusted(2, 2, -2, -2);
+                bool isPlain = true;
+                for (int y = cell.top(); y <= cell.bottom(); ++y)
+                {
+                    for (int x = cell.left(); x <= cell.right(); ++x)
+                    {
+                        isPlain = isPlain == true && image.pixel(x, y) == image.pixel(cell.topLeft());
+                    }
+                }
+                count.Plain += isPlain == true ? 1 : 0;
+                count.Patterned += isPlain == true ? 0 : 1;
+            }
+            return count;
+        };
+    CHECK(countCells(procedural::HabitatNodeState::Disconnected).Patterned == 0);
+
+    // A barrier just east of every refuge cuts off the rest of the flat ground.
+    float64 eastMetres = EDGE_METRES;
+    for (const procedural::HabitatSite& site : fixture.GetPlan().GetSites())
+    {
+        const bool isRefuge =
+            fixture.GetPlan().GetRules()[site.Rule].Kind == procedural::HabitatSiteKind::Refuge && site.Species == 1;
+        eastMetres = isRefuge == true ? qMax(eastMetres, site.PositionMetres.XMetres) : eastMetres;
+    }
+    constexpr float64 CLEARANCE_METRES = 15;
+    const float64 barrier = eastMetres + CLEARANCE_METRES;
+    INFO("barrier at X " << barrier);
+    fixture.Draw(u"habitatBarrier"_s, { .XMetres = barrier, .ZMetres = -200 }, { .XMetres = barrier, .ZMetres = 200 });
+    REQUIRE(fixture.GetPlan().GetSpecies()[1].DisconnectedNodes > 0);
+    const CellCount cutOff = countCells(procedural::HabitatNodeState::Disconnected);
+    const CellCount reachable = countCells(procedural::HabitatNodeState::Reachable);
+    INFO("cut off: " << cutOff.Plain << " plain, " << cutOff.Patterned << " patterned; reachable: " << reachable.Plain
+                     << " plain, " << reachable.Patterned << " patterned");
+    CHECK(cutOff.Patterned > 0);
+    CHECK(cutOff.Plain == 0);
+    CHECK(reachable.Plain > reachable.Patterned);
+}
+
 TEST_CASE("The map is operable from the keyboard", "[editor][habitat]")
 {
     const Fixture fixture;

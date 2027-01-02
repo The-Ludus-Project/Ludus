@@ -404,9 +404,9 @@ In the Editor:
    or select a recipe of the project. Edit it under **Recipe source**.
 3. Choose the **Terrain**. Choose a biome recipe under **Biomes** only when a
    species lists biome preferences. Its definitions must be in the project folder.
-4. Choose **Plan**. On the map, green ground connects to a refuge, orange ground
-   is suitable but cut off, red ground is a no-spawn region and grey ground is
-   unsuitable. Squares are refuges, circles are feeding sites, and a thick outline
+4. Choose **Plan**. On the map, green ground connects to a refuge, hatched orange
+   ground is suitable but cut off, red ground is a no-spawn region and grey ground
+   is unsuitable. Squares are refuges, circles are feeding sites, and a thick outline
    marks an authored site.
 5. Read **Results** for the reason behind each area, site and corridor. Click the
    map with **Inspect** to see every factor at a position and the one that limits it.

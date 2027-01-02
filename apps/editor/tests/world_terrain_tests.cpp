@@ -688,6 +688,48 @@ TEST_CASE("Terrain analysis distinguishes steep faces, isolated peaks and confli
     CHECK(report.Spikes == 1);
 }
 
+TEST_CASE("Terrain analysis fills its map at every terrain resolution", "[editor][world][terrain]")
+{
+    // The component's minimum, default and maximum, then an imported mesh with a vertex every other pixel.
+    constexpr foundation::uint32 MINIMUM_SAMPLES = 2;
+    constexpr foundation::uint32 DEFAULT_SAMPLES = 33;
+    constexpr foundation::uint32 MAXIMUM_SAMPLES = 64;
+    constexpr foundation::uint32 IMPORTED_SAMPLES = 241;
+    for (const foundation::uint32 samples : {MINIMUM_SAMPLES, DEFAULT_SAMPLES, MAXIMUM_SAMPLES, IMPORTED_SAMPLES})
+    {
+        INFO(samples << " samples a side");
+        PreviewMesh mesh;
+        for (foundation::uint32 z = 0; z < samples; ++z)
+        {
+            for (foundation::uint32 x = 0; x < samples; ++x)
+            {
+                mesh.Positions.append(
+                    {static_cast<foundation::float32>(2 * x), 0, static_cast<foundation::float32>(z)});
+                if (x + 1 < samples && z + 1 < samples)
+                {
+                    const foundation::uint32 first = (z * samples) + x;
+                    const foundation::uint32 below = first + samples;
+                    mesh.Indices.append({first, below, first + 1, first + 1, below, below + 1});
+                }
+            }
+        }
+        RenderScene scene;
+        scene.Meshes.append(mesh);
+        PreviewObject object;
+        object.Id = QStringLiteral("flat");
+        scene.Objects.append(object);
+        TerrainAnalysis report;
+        REQUIRE(AnalyzeTerrainMesh(scene, object.Id, report) == true);
+        // The ground is twice as wide as deep, so it fills the upper half. It is level and has one colour, so any
+        // other pixel is a gap between the marks.
+        const QImage ground = report.Heatmap.copy(0, 0, report.Heatmap.width(), report.Heatmap.height() / 2);
+        QImage expected = ground.copy();
+        expected.fill(ground.pixel(0, 0));
+        CHECK(ground == expected);
+        CHECK(report.Heatmap.pixel(0, report.Heatmap.height() - 1) != ground.pixel(0, 0));
+    }
+}
+
 TEST_CASE("Relax steep slopes transfers only excess rise across the physical run", "[editor][world][terrain]")
 {
     QByteArray schema;
