@@ -234,6 +234,8 @@ private:
 #if LUDUS_TARGET_OS == LUDUS_OS_MACOS
             if (mTracker->IsSelected() == true)
             {
+                // The image holds no window chrome, gizmos or outlines.
+                mTracker->ShowOnTracker(mCapture.GetImage(), mRevision);
                 mTracker->Published(mPendingShot);
                 return;
             }

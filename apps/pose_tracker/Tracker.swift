@@ -18,9 +18,20 @@ final class Tracker: NSObject, ObservableObject, ARSessionDelegate {
     @Published private(set) var message = "Sharing stopped"
     @Published private(set) var guidance = ""
     @Published private(set) var needsSettings = false
+    @Published private(set) var picture = Viewfinder.State()
+    let surface = PictureSurface()
+    private let viewfinder = Viewfinder(queue: DispatchQueue(label: "org.ludus.viewfinder", qos: .userInteractive))
 
     override init() {
         super.init()
+        viewfinder.onPicture = { [weak surface] in surface?.show($0, $1) }
+        surface.shown = { [weak viewfinder] in viewfinder?.didShow($0, displayedUs: $1) }
+        viewfinder.changed = { [weak self] state in
+            DispatchQueue.main.async {
+                guard let self, self.phase == .sharing else { return }
+                self.picture = state
+            }
+        }
         sender.sample = { [weak self] in self?.latest }
         sender.changed = { [weak self] in
             guard let self else { return }
@@ -30,6 +41,8 @@ final class Tracker: NSObject, ObservableObject, ARSessionDelegate {
             if self.phase == .stopped {
                 self.permissionRequest = nil
                 self.retireSession()
+                self.viewfinder.stop()
+                self.picture = Viewfinder.State()
                 self.guidance = ""
             }
         }
@@ -59,7 +72,11 @@ final class Tracker: NSObject, ObservableObject, ARSessionDelegate {
                 self.permissionRequest = nil
                 self.needsSettings = !granted
                 self.sender.start(hasPermission: granted)
-                if self.phase == .sharing { self.reset() }
+                guard self.phase == .sharing else { return }
+                self.reset()
+                if let view = self.sender.view, let generation = self.sender.generation {
+                    self.viewfinder.start(view, generation: generation)
+                }
             }
         }
     }
@@ -170,6 +187,33 @@ private struct MacCodeScanner: UIViewControllerRepresentable {
     }
 }
 
+// The layer keeps the camera's own aspect. Rotating the iPad changes the
+// layout around the picture, never the shot.
+private struct PictureView: UIViewRepresentable {
+    let surface: PictureSurface
+
+    final class Container: UIView {
+        var picture: CALayer?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            picture?.frame = bounds
+            CATransaction.commit()
+        }
+    }
+
+    func makeUIView(context: Context) -> Container {
+        let view = Container()
+        view.picture = surface.layer
+        view.layer.addSublayer(surface.layer)
+        return view
+    }
+
+    func updateUIView(_ view: Container, context: Context) {}
+}
+
 // Thanks to Eva PenzeyMoog, Design for Safety, chapter 5, steps 4–5
 // https://alistapart.com/article/design-for-safety-excerpt/
 // Keep the recipient and a local exit visible together during sharing.
@@ -248,45 +292,93 @@ struct TrackerApp: App {
                 }
             }
             if tracker.phase == .approved {
-                Text("Check the Mac and camera above. Sharing starts only when you tap below.")
+                Text("Check the Mac and camera above. Sharing starts only when you tap below. " +
+                     "The Mac can then show you its picture of the shot.")
                 Button("Start sharing pose") { tracker.start() }
                     .buttonStyle(.borderedProminent)
             }
             Button(role: .destructive) { tracker.stop() } label: {
-                Label(tracker.phase == .sharing ? "Stop sharing" : "Cancel pairing",
-                      systemImage: "stop.circle.fill").frame(maxWidth: .infinity)
+                Label("Cancel pairing", systemImage: "stop.circle.fill").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            if tracker.phase == .sharing {
-                Text(tracker.guidance)
+        }
+    }
+
+    @ViewBuilder private var pictureLabel: some View {
+        switch tracker.picture.status {
+        case .live: Label("Live", systemImage: "antenna.radiowaves.left.and.right").foregroundStyle(.green)
+        case .paused: Label("Shot paused", systemImage: "pause.circle.fill").foregroundStyle(.orange)
+        case .stalled: Label("Picture stalled", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        case .waiting: Label("No picture yet", systemImage: "hourglass").foregroundStyle(.secondary)
+        }
+    }
+
+    // No scrolling here: the recipient and Stop stay on screen in every
+    // orientation, and the picture takes the remaining space.
+    private var viewfinder: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Label(tracker.recipient, systemImage: "desktopcomputer").monospacedDigit()
+                Spacer()
+                pictureLabel
+            }.font(.headline)
+            ZStack {
+                Color.black
+                PictureView(surface: tracker.surface).opacity(tracker.picture.status == .waiting ? 0 : 1)
+                if tracker.picture.status != .live {
+                    Text(tracker.picture.message)
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .padding().background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 14))
+                        .padding()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Text(tracker.picture.detail).font(.footnote.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+            Text(tracker.guidance).font(.body).lineLimit(3).minimumScaleFactor(0.7)
+            HStack {
+                Button(role: .destructive) { tracker.stop() } label: {
+                    Label("Stop sharing", systemImage: "stop.circle.fill").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
                 Button("Reset tracking") { tracker.reset() }.buttonStyle(.bordered)
             }
+            .layoutPriority(1)
+            privacy.font(.footnote)
+        }
+        .controlSize(.large)
+        .padding()
+    }
+
+    private var privacy: some View {
+        Label("Only position, rotation and timing are shared. Camera images stay on this iPad.",
+              systemImage: "lock.fill").foregroundStyle(.secondary)
+    }
+
+    private var pairing: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                HStack {
+                    Label("Ludus Virtual Camera", systemImage: "viewfinder")
+                    Spacer()
+                    if tracker.phase == .stopped { Text("Sharing stopped").foregroundStyle(.secondary) }
+                }.font(.headline)
+                Divider()
+                if tracker.phase == .stopped { connect } else { session }
+                Divider()
+                privacy.font(.body)
+            }
+            .controlSize(.large)
+            .font(.title3)
+            .frame(maxWidth: 560)
+            .padding(32)
         }
     }
 
     var body: some Scene {
         WindowGroup {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    HStack {
-                        Label("Ludus Virtual Camera", systemImage: "viewfinder")
-                        Spacer()
-                        if tracker.phase == .stopped {
-                            Text("Sharing stopped").foregroundStyle(.secondary)
-                        } else if tracker.phase == .sharing {
-                            Label("Live", systemImage: "antenna.radiowaves.left.and.right").foregroundStyle(.green)
-                        }
-                    }.font(.headline)
-                    Divider()
-                    if tracker.phase == .stopped { connect } else { session }
-                    Divider()
-                    Label("Only position, rotation and tracking timing are shared. Camera images stay on this iPad.",
-                          systemImage: "lock.fill").font(.body).foregroundStyle(.secondary)
-                }
-                .controlSize(.large)
-                .font(.title3)
-                .frame(maxWidth: 560)
-                .padding(32)
+            Group {
+                if tracker.phase == .sharing { viewfinder } else { pairing }
             }
             .sheet(isPresented: $isScanning) {
                 NavigationStack {
@@ -305,6 +397,10 @@ struct TrackerApp: App {
                     }
                 }
             }
+        }
+        .onChange(of: tracker.phase) { _, phase in
+            // Framing a shot needs no touches. Auto-Lock would end it.
+            UIApplication.shared.isIdleTimerDisabled = phase == .sharing
         }
         .onChange(of: activity) { _, state in
             if state == .background || (state == .inactive && tracker.phase == .sharing) {

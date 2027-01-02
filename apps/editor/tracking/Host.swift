@@ -71,6 +71,12 @@ final class PoseHost {
     private let identifier = UUID()
     var offer: PairingOffer { PairingOffer(identifier: identifier, key: key) }
     private(set) var port: UInt16?
+    // The picture is a second grant to the same iPad. The operator can withdraw
+    // it at any time, and it never outlives the pose grant.
+    private(set) var view: ViewHost?
+    private(set) var isViewAllowed = true
+    private var viewOffer: ViewOffer?
+    private(set) var extracted = ViewSource()
     let generation = UInt64.random(in: 1...UInt64.max)
     private let queue: DispatchQueue
     private let maximumAge: UInt64
@@ -95,6 +101,17 @@ final class PoseHost {
         ages.removeAll(keepingCapacity: true)
         nextAge = 0
         statistics = ""
+    }
+
+    // Remember which physical motion the next drawn image will show.
+    func extract(now: UInt64) {
+        guard let pose else { extracted = ViewSource(); return }
+        extracted = ViewSource(captureUs: pose.measurement.captureUs, ageUs: now - pose.captureUs, extractedUs: now)
+    }
+
+    func allowView(_ isAllowed: Bool) {
+        isViewAllowed = isAllowed
+        view?.allow(isAllowed)
     }
 
     // Count only the samples used at view extraction. Arrival times do not
@@ -140,6 +157,7 @@ final class PoseHost {
             return
         }
         self.listener = listener
+        viewOffer = offer.view
         // Publish only a random service name. The key stays in the visual offer.
         listener.service = NWListener.Service(name: offer.serviceName, type: PairingOffer.serviceType, domain: "local.")
         listener.stateUpdateHandler = { [weak self] state in
@@ -174,7 +192,8 @@ final class PoseHost {
             self.listener = nil
             self.key = ""
             self.phase = .approval
-            self.status = "2 of 4 · Match \(self.offer.recipient) on the iPad before approving."
+            self.status = "2 of 4 · Match \(self.offer.recipient) on the iPad before approving. " +
+                "It can then move this camera and, with Show on iPad, watch it."
         }
         candidate.start(on: queue)
     }
@@ -199,6 +218,7 @@ final class PoseHost {
         guard phase == .approval, checkDeadline() else { return }
         phase = .waiting
         status = "3 of 4 · Tap Start sharing pose on iPad for \(offer.recipient)."
+        if let viewOffer { view = ViewHost(offer: viewOffer, generation: generation, isAllowed: isViewAllowed) }
         poll()
     }
 
@@ -271,6 +291,10 @@ final class PoseHost {
         link?.close()
         link = nil
         key = ""
+        view?.end()
+        view = nil
+        viewOffer = nil
+        extracted = ViewSource()
         hold(.disconnected)
         statistics = ""
         guide = MotionGuide()

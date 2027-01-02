@@ -15,6 +15,9 @@ final class PoseSender {
     private(set) var recipient = ""
     private(set) var message = "Sharing stopped"
     private(set) var hasConnected = false
+    // Where the paired Mac offers its picture. Cleared with the pose grant.
+    private(set) var view: ViewOffer?
+    var generation: UInt64? { grant?.generation }
     var changed: () -> Void = {}
     var sample: () -> PoseMeasurement? = { nil }
     private var link: PoseLink?
@@ -29,6 +32,7 @@ final class PoseSender {
 
     func pair(_ offer: PairingOffer) {
         connect(to: offer.endpoint, key: offer.key, recipient: offer.recipient)
+        if phase == .pairing { view = offer.view }
     }
 
     #if LUDUS_POSE_LINK_TESTS
@@ -101,6 +105,7 @@ final class PoseSender {
         let previous = link
         link = nil
         grant = nil
+        view = nil
         isAwaitingFrame = false
         hasConnected = false
         phase = .stopped

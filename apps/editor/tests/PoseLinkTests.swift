@@ -53,10 +53,13 @@ struct PoseTests {
         var latest: PoseMeasurement?
         sender.sample = { latest }
         sender.pair(offer)
+        let view = offer.view
+        let viewfinder = ViewLinkChecks.makeEvidenceViewer()
         wait("Editor approval") { sender.phase == .approved }
         // Let the Editor assert the wait-for-local-Start step before granting.
         guard let command = readLine(), command == "start" || command == "start-still" else { exit(1) }
         sender.start(hasPermission: true)
+        viewfinder.start(view, generation: sender.generation!)
         // Model a 60 Hz sensor with 30 ms of fixed capture-to-callback
         // latency. Keep capture timestamps independent of host requests.
         let start = PosePolicy.now()
@@ -219,6 +222,8 @@ struct PoseTests {
             simulateTracker()
             return
         }
+        ViewChecks.run()
+        ViewLinkChecks.run()
         checkOffers()
         checkGuide()
         checkFrameTiming()

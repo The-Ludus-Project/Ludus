@@ -9177,6 +9177,22 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
             const QByteArray report = informationOrNull->text().section(QStringLiteral(" · "), 2).toUtf8();
             REQUIRE(timing.write(report) == report.size());
         }
+        // The same process watches this camera with the iPad's viewfinder. Its
+        // switch withdraws the picture without interrupting tracking.
+        QCheckBox* viewOrNull = monitorOrNull->findChild<QCheckBox*>(QStringLiteral("trackerView"));
+        REQUIRE(viewOrNull != nullptr);
+        const auto isPictureLive = [viewOrNull]() { return viewOrNull->text().contains(QStringLiteral("Live")); };
+        REQUIRE(QTest::qWaitFor(isPictureLive, TIMEOUT_MILLISECONDS) == true);
+        REQUIRE(
+            QTest::qWaitFor(
+                [&]() { return informationOrNull->text().contains(QStringLiteral("motion to iPad display p50/p95")); },
+                TIMEOUT_MILLISECONDS) == true);
+        viewOrNull->click();
+        CHECK(isPictureLive() == false);
+        CHECK(tracker.state() == QProcess::Running);
+        CHECK(informationOrNull->text().contains(QStringLiteral("age p50/p95")) == true);
+        viewOrNull->click();
+        REQUIRE(QTest::qWaitFor(isPictureLive, TIMEOUT_MILLISECONDS) == true);
         movementOrNull->click();
         REQUIRE(instructionOrNull->text().contains(QStringLiteral("Slide")) == true);
         // A busy test host can exceed the freshness budget. Exercise the

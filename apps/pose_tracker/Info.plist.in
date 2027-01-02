@@ -10,9 +10,9 @@
 <key>NSCameraUsageDescription</key>
 <string>Scan the Mac pairing code and measure this iPad’s pose when you start sharing. Images stay on this iPad.</string>
 <key>NSBonjourServices</key>
-    <array><string>_ludus-pose._tcp</string></array>
+    <array><string>_ludus-pose._tcp</string><string>_ludus-view._tcp</string></array>
     <key>NSLocalNetworkUsageDescription</key>
-<string>Connect to the Mac you pair with for pose sharing.</string>
+<string>Connect to the Mac you pair with to share this iPad’s pose and show the Mac picture.</string>
 <key>UILaunchScreen</key><dict/>
 <key>UIApplicationSceneManifest</key><dict>
 <key>UIApplicationSupportsMultipleScenes</key><false/>

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 import Security
@@ -24,13 +25,13 @@ enum PosePolicy {
         key.utf8.count == 2 * keyBytes && key.allSatisfy { $0.isASCII && $0.isHexDigit }
     }
 
-    static func parameters(key: String) -> NWParameters? {
+    static func parameters(key: String, identity: String = "ludus-pose-v1") -> NWParameters? {
         guard isValidKey(key) else { return nil }
         let tls = NWProtocolTLS.Options()
         let security = tls.securityProtocolOptions
         let secret = Array(key.lowercased().utf8).withUnsafeBytes { DispatchData(bytes: $0) }
-        let identity = Array("ludus-pose-v1".utf8).withUnsafeBytes { DispatchData(bytes: $0) }
-        sec_protocol_options_add_pre_shared_key(security, secret as __DispatchData, identity as __DispatchData)
+        let name = Array(identity.utf8).withUnsafeBytes { DispatchData(bytes: $0) }
+        sec_protocol_options_add_pre_shared_key(security, secret as __DispatchData, name as __DispatchData)
         sec_protocol_options_set_min_tls_protocol_version(security, .TLSv12)
         sec_protocol_options_set_max_tls_protocol_version(security, .TLSv12)
         guard let suite = tls_ciphersuite_t(rawValue: UInt16(TLS_PSK_WITH_AES_128_GCM_SHA256)) else { return nil }
@@ -73,6 +74,31 @@ struct PairingOffer {
               let identifier = UUID(uuidString: String(parts[1])),
               PosePolicy.isValidKey(String(parts[2])) else { return nil }
         self.init(identifier: identifier, key: String(parts[2]))
+    }
+}
+
+// The paired iPad may also watch the camera it drives. Deriving a separate key
+// keeps that grant apart from the pose grant: holding it opens the picture
+// only, and the host can withdraw it while tracking continues.
+struct ViewOffer {
+    static let serviceType = "_ludus-view._tcp"
+    static let identity = "ludus-view-v1"
+    let identifier: UUID
+    let key: String
+
+    var serviceName: String { "Ludus-View-" + identifier.uuidString }
+    var endpoint: NWEndpoint {
+        .service(name: serviceName, type: Self.serviceType, domain: "local.", interface: nil)
+    }
+}
+
+extension PairingOffer {
+    var view: ViewOffer {
+        let secret = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: Data(key.lowercased().utf8)),
+                                            info: Data(ViewOffer.identity.utf8), outputByteCount: PosePolicy.keyBytes)
+        return ViewOffer(identifier: identifier, key: secret.withUnsafeBytes { bytes in
+            bytes.map { String(format: "%02x", $0) }.joined()
+        })
     }
 }
 
@@ -149,12 +175,17 @@ final class PoseLink {
               body.count <= PosePolicy.maximumBytes else { close(); return }
         var data = withUnsafeBytes(of: UInt16(body.count).littleEndian) { Data($0) }
         data.append(body)
+        sendBytes(data)
+    }
+
+    func sendBytes(_ data: Data) {
+        guard !isClosed else { return }
         connection.send(content: data, completion: .contentProcessed { [weak self] error in
             if error != nil { self?.close() }
         })
     }
 
-    private func read(_ count: Int, _ completion: @escaping (Data) -> Void) {
+    func read(_ count: Int, _ completion: @escaping (Data) -> Void) {
         guard !isClosed else { return }
         connection.receive(minimumIncompleteLength: count, maximumLength: count) { [weak self] data, _, _, error in
             guard let self, !self.isClosed else { return }

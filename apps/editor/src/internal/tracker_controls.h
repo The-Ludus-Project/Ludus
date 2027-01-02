@@ -7,6 +7,8 @@
 #include <QPointer>
 #include <QWidget>
 
+class QCheckBox;
+class QImage;
 class QLabel;
 class QPushButton;
 
@@ -30,6 +32,9 @@ public:
     void Refresh(bool isExtraction = false);
     [[nodiscard]] gameplay::camera::CameraSample Sample();
     void Published(const gameplay::camera::CameraSample& shot);
+    /// Offers the image just drawn from Sample() to the paired iPad. Copies the
+    /// pixels and returns without waiting for encoding, the network or the iPad.
+    void ShowOnTracker(const QImage& image, foundation::uint64 worldRevision);
     [[nodiscard]] LUDUS_INLINE bool IsSelected() const noexcept
     {
         return mIsSelected;
@@ -56,6 +61,7 @@ private:
     void calibrate(bool shouldResume);
     void hold();
     void beginCheck(bool shouldMeasure);
+    [[nodiscard]] QString refreshView();
     void showGuidance(const QString& message, const QString& prompt, bool canSetMark);
 
     QPointer<RenderPreview> mPreview;
@@ -80,6 +86,8 @@ private:
     QPushButton* mSetMark;
     QPushButton* mEndCheck;
     QPushButton* mDetails;
+    QCheckBox* mView;
+    QLabel* mViewNotice;
     QString mCalibrationFailure;
     QPushButton* mPair;
     QPushButton* mApprove;

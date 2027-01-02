@@ -5,10 +5,12 @@
 #include <ludus/foundation/base/types.h>
 #include <ludus/gameplay/camera/tracking.hpp>
 
+#include <QCheckBox>
 #include <QClipboard>
 #include <QFont>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QImage>
 #include <QLabel>
 #include <QPixmap>
 #include <QPushButton>
@@ -20,6 +22,7 @@ namespace ludus::editor
 using foundation::float32;
 using foundation::float64;
 using foundation::int32;
+using foundation::isize;
 using foundation::uint16;
 using foundation::uint64;
 
@@ -125,6 +128,34 @@ extern "C" void LudusPublishPoseHost(void* handle);
 extern "C" void LudusBeginPoseCheck(void* handle, bool shouldMeasure);
 extern "C" void LudusSetPoseMark(void* handle);
 extern "C" void LudusEndPoseCheck(void* handle);
+extern "C" void LudusAllowPoseView(void* handle, bool isAllowed);
+extern "C" bool LudusHasPoseViewer(void* handle);
+// Copies bounded BGRA rows before it returns.
+extern "C" void LudusShowPoseView(void* handle,
+                                  const void* pixels,
+                                  isize stride,
+                                  int32 width,
+                                  int32 height,
+                                  uint64 revision,
+                                  bool isTracking);
+
+struct ViewReport final
+{
+    QString Label;
+    QString Notice;
+    QString Detail;
+};
+
+void ReadView(void* context, const char* label, const char* notice, const char* detail)
+{
+    LUDUS_ASSERT(context != nullptr && label != nullptr && notice != nullptr && detail != nullptr);
+    ViewReport& report = *static_cast<ViewReport*>(context);
+    report.Label = QString::fromUtf8(label);
+    report.Notice = QString::fromUtf8(notice);
+    report.Detail = QString::fromUtf8(detail);
+}
+
+extern "C" void LudusReadPoseView(void* handle, void* context, decltype(&ReadView) receive);
 extern "C" void LudusReadPoseHost(void* handle,
                                   void* context,
                                   bool isExtraction,
@@ -221,6 +252,25 @@ TrackerControls::TrackerControls(QWidget& inoutParent, RenderPreview& inoutPrevi
     buttons->addWidget(mEndCheck);
     buttons->addWidget(mDetails);
     buttons->addWidget(mRevoke);
+    mView = new QCheckBox(tr("Show on iPad"), this);
+    mView->setObjectName(QStringLiteral("trackerView"));
+    mView->setChecked(true);
+    mView->setToolTip(tr("Send this camera's picture to the paired iPad. Tracking continues when it is off."));
+    mViewNotice = new QLabel(this);
+    mViewNotice->setObjectName(QStringLiteral("trackerViewNotice"));
+    mViewNotice->setTextFormat(Qt::PlainText);
+    mViewNotice->setWordWrap(true);
+    QHBoxLayout* viewRow = new QHBoxLayout();
+    viewRow->addWidget(mView);
+    viewRow->addWidget(mViewNotice, 1);
+    layout->addLayout(viewRow);
+    connect(mView, &QCheckBox::toggled, this, [this](bool isChecked) {
+        if (mHostOrNull != nullptr)
+        {
+            LudusAllowPoseView(mHostOrNull, isChecked);
+            Refresh();
+        }
+    });
     connect(mMovement, &QPushButton::clicked, this, [this]() { beginCheck(false); });
     connect(mTravel, &QPushButton::clicked, this, [this]() { beginCheck(true); });
     connect(mSetMark, &QPushButton::clicked, this, [this]() {
@@ -332,6 +382,8 @@ void TrackerControls::revoke()
     mEndCheck->hide();
     mDetails->setChecked(false);
     mDetails->hide();
+    mView->hide();
+    mViewNotice->clear();
     mPair->show();
     mRevoke->hide();
     mApprove->hide();
@@ -372,6 +424,7 @@ void TrackerControls::pair()
     }
     ++mEpoch;
     mHostOrNull = LudusOpenPoseHost(gameplay::camera::MAX_TRACKING_AGE_US);
+    LudusAllowPoseView(mHostOrNull, mView->isChecked());
     mPair->hide();
     mRevoke->show();
     mInstruction->show();
@@ -497,6 +550,7 @@ void TrackerControls::Refresh(bool isExtraction)
         clearOffer();
     }
     showGuidance(snapshot.Message, snapshot.Prompt, snapshot.CanSetMark);
+    const QString viewDetail = refreshView();
     if (hasMeasurement == true)
     {
         snapshot.Message += tr(" · age %1 µs ± %2 · discarded %3 · holds %4")
@@ -505,7 +559,22 @@ void TrackerControls::Refresh(bool isExtraction)
                                 .arg(snapshot.Discarded)
                                 .arg(mLatest.Holds);
     }
+    if (viewDetail.isEmpty() == false)
+    {
+        snapshot.Message += QStringLiteral("\n") + viewDetail;
+    }
     mInformation->setText(snapshot.Message);
+}
+
+QString TrackerControls::refreshView()
+{
+    ViewReport report;
+    LudusReadPoseView(mHostOrNull, &report, ReadView);
+    mView->setText(report.Label);
+    mViewNotice->setText(report.Notice);
+    // Visible before approval, which also grants the picture while this is on.
+    mView->show();
+    return report.Detail;
 }
 
 gameplay::camera::CameraSample TrackerControls::Sample()
@@ -517,6 +586,23 @@ gameplay::camera::CameraSample TrackerControls::Sample()
         ++mEpoch;
     }
     return shot;
+}
+
+void TrackerControls::ShowOnTracker(const QImage& image, uint64 worldRevision)
+{
+    if (mHostOrNull == nullptr || image.isNull() == true || LudusHasPoseViewer(mHostOrNull) == false)
+    {
+        return;
+    }
+    // Format_RGB32 stores B, G, R, X bytes on every little-endian Mac.
+    const QImage pixels = image.convertToFormat(QImage::Format_RGB32);
+    LudusShowPoseView(mHostOrNull,
+                      pixels.constBits(),
+                      static_cast<isize>(pixels.bytesPerLine()),
+                      pixels.width(),
+                      pixels.height(),
+                      worldRevision,
+                      mCamera.IsTracking());
 }
 
 void TrackerControls::Published(const gameplay::camera::CameraSample& shot)
