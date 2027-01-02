@@ -13,6 +13,7 @@
 #include "player_sky_clock.h"
 #include "player_switch.h"
 
+#include <ludus/foundation/base/compiler.h>
 #include <ludus/gameplay/camera/control.hpp>
 #include <ludus/graphics/rhi/device.h>
 
@@ -28,7 +29,7 @@ public:
     [[nodiscard]] bool
     Prepare(std::string_view path, std::string_view spawnKey, bool shouldRunProjectBehavior) noexcept;
     /// Why the last Prepare returned false.
-    [[nodiscard]] PlayerFailure GetPrepareFailure() const noexcept
+    [[nodiscard]] LUDUS_INLINE PlayerFailure GetPrepareFailure() const noexcept
     {
         return mPrepareFailure;
     }
