@@ -4383,6 +4383,9 @@ TEST_CASE("World transform pointer ownership survives leaving the drawable and e
     QTemporaryDir directory;
     const QString path = Fixture(directory);
     const QString child = WriteNestedRotateWorld(directory, path, true);
+    // The Editor's own style: in the Windows default style the header loses height when its Cancel button hides, and
+    // the drawable then grows during the drag.
+    InstallEditorStyle();
     QMainWindow window;
     QWidget host;
     QVBoxLayout layout(&host);
