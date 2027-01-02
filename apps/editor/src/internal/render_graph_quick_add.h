@@ -109,7 +109,8 @@ public:
     void SetCategory(const QString& category);
     /// Keys of the listed result rows, in order; never more than MAX_ROWS.
     [[nodiscard]] QStringList GetListedKeys() const;
-    /// Matches beyond MAX_ROWS in the current category.
+    /// Matches beyond MAX_ROWS in the current category. In Suggested, the pinned templates that match the
+    /// current filters but do not fit below Recent; unknown keys and pins listed under Recent are not counted.
     [[nodiscard]] foundation::int32 GetHiddenCount() const noexcept;
     /// Key of the highlighted row; empty when nothing is listed.
     [[nodiscard]] QString GetHighlightedKey() const;
