@@ -1,5 +1,7 @@
-# The wasm build uses the same FreeType and HarfBuzz sources and feature set
-# as native Text. Only explicit browser bootstrap downloads the archives.
+# The wasm build uses the same HarfBuzz source and library features as native
+# Text. config/web_toolchain.json pins its FreeType archive separately from
+# conan.lock, so the two versions can differ. Only explicit browser bootstrap
+# downloads the archives.
 include_guard(GLOBAL)
 
 function(ludus_extract_web_font dependency outSource)

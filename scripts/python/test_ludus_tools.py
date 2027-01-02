@@ -410,7 +410,7 @@ class ManifestTemplate(unittest.TestCase):
         "LUDUS_SDK_COMPONENTS_JSON": '"FoundationBase", "GraphicsRhi", "Text"',
         "LUDUS_SDK_DEPENDENCIES_JSON": (
             '{"name": "volk", "version": "1.4.357.0", "licenses": "MIT", "kind": "bundled"}, '
-            '{"name": "freetype", "version": "2.14.3", "licenses": "FTL-or-GPLv2", "kind": "bundled"}'
+            '{"name": "freetype", "version": "2.15.0", "licenses": "FTL-or-GPLv2", "kind": "bundled"}'
         ),
         "LUDUS_SDK_SYSTEM_PREREQS_JSON": '"Vulkan loader", "POSIX threads"',
     }

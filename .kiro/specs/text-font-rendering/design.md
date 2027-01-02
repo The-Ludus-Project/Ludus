@@ -41,13 +41,13 @@ corrections. It need not reproduce the research or ask for the source books.
 
 ## 2. Build and third-party configuration
 
-Pin FreeType **2.14.3**, HarfBuzz **14.5.1**, and host shader compiler glslang
-**15.4.0**. F0 records real archive URLs, source commits, SHA-256 hashes, licenses,
+Pin FreeType **2.15.0** for native builds and **2.14.3** for the browser, HarfBuzz
+**14.5.1**, and host shader compiler glslang **15.4.0**. F0 records real archive URLs, source commits, SHA-256 hashes, licenses,
 and effective options. Never invent checksums or fetch a moving branch.
 
 Native dependency resolution stays in Conan 2 bootstrap, as ADR 0001 requires.
 If an exact recipe is unavailable, add a small local recipe for that pin; do not
-silently choose an older library. Web bootstrap obtains the same locked font
+silently choose an older library. Web bootstrap obtains its own locked font
 sources and builds them with the pinned Emscripten toolchain. Cache source
 archives before configure. No `FetchContent` network access during CMake
 configure/build, native library reuse inside wasm, or duplicate SDK font ports.

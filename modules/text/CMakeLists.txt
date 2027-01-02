@@ -1,7 +1,7 @@
 # Ludus::Text — CPU font bytes/faces, UTF-8 validation, HarfBuzz shaping,
 # FreeType metrics/rasterization. See .kiro/specs/text-font-rendering/design.md.
 #
-# FreeType (2.14.3) and HarfBuzz (14.5.1) are PRIVATE dependencies: their types
+# FreeType (2.15.0) and HarfBuzz (14.5.1) are PRIVATE dependencies: their types
 # never appear in a public header, and their headers are consumed as system
 # includes (Conan marks them SYSTEM) so the project warning/tidy policy is not
 # applied to vendored code (requirement T15, design section 2).
@@ -10,7 +10,7 @@ if(NOT EMSCRIPTEN)
     find_package(freetype CONFIG REQUIRED)
     find_package(harfbuzz CONFIG REQUIRED)
 
-    # Integration correction (recorded in the F0 evidence): the FreeType 2.14.3
+    # Integration correction (recorded in the F0 evidence): the FreeType
     # ConanCenter package consumed in this environment does not propagate its
     # `include/freetype2` directory through the imported target's interface include
     # dirs (the generated `freetype_INCLUDE_DIRS_*` is empty even though the recipe
@@ -121,6 +121,7 @@ if(LUDUS_BUILD_TESTS)
             tests/rasterization_tests.cpp
             tests/lifetime_tests.cpp
             tests/audit_tests.cpp
+            tests/untrusted_font_tests.cpp
     )
     target_include_directories(ludus_text_tests PRIVATE src tests)
     # Fixture font locations are injected so tests load real packaged bytes

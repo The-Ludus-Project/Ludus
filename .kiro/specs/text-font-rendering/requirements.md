@@ -36,8 +36,8 @@ headless font/layout operation and return a visible status.
 
 ### T02 — Reproducible dependencies and assets
 
-Use FreeType 2.14.3 and HarfBuzz 14.5.1 as the initial common source pins; use the
-configuration in the design. Resolve native dependencies through the existing
+Use HarfBuzz 14.5.1 everywhere, with FreeType 2.15.0 for native builds and 2.14.3 for
+the browser; use the configuration in the design. Resolve native dependencies through the existing
 Conan bootstrap and web dependencies through the separate pinned web bootstrap.
 Record verified source hashes, options, and font licenses before implementation
 depends on them. Configure/build shall work offline after bootstrap. Do not use

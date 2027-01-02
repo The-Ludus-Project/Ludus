@@ -19,7 +19,7 @@ authoritative, machine-readable inventory (names, versions, kinds) is the
 | Animation Compression Library (ACL) | 2.1.0 | MIT — `acl-LICENSE.txt` | `Ludus::Animation` (PRIVATE decoder) and `Ludus::AnimationCook` (PRIVATE compressor), header-only |
 | Realtime Math (RTM) | 2.2.0 | MIT — `rtm-LICENSE.txt` | ACL's math library, compiled into the same two targets, header-only |
 | volk | 1.4.357.0 | MIT | `Ludus::GraphicsRhi` (Vulkan loader meta-loader) |
-| FreeType | 2.14.3 | FTL **or** GPLv2 (dual) — see FreeType FTL | `Ludus::Text` (PRIVATE, part of the final link closure) |
+| FreeType | 2.15.0 (browser SDK: 2.14.3) | FTL **or** GPLv2 (dual) — see FreeType FTL | `Ludus::Text` (PRIVATE, part of the final link closure) |
 | HarfBuzz | 14.5.1 | "Old MIT" / modern MIT-style | `Ludus::Text` (PRIVATE, part of the final link closure) |
 
 > FreeType and HarfBuzz are **private** link dependencies of the static
