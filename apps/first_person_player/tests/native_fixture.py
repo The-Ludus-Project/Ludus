@@ -436,6 +436,62 @@ def drive_sky_session(argv, control, env, starting, scrubs, *, started_after):
             process.wait(timeout=15)
 
 
+def prepare_camera_shot(editor, fixture_world, root):
+    """Prepare a World whose switch starts a one-second shot that looks at the floor, away from the red gate."""
+    authored = json.loads(Path(fixture_world).read_text())
+    authored["entities"].append(dict(id="switch", name="Camera switch", components=dict(
+        transform=dict(x=0, y=1.6, z=0, rx=0, ry=0, rz=0, sx=1, sy=1, sz=1),
+        interactSequence=dict(clip="shot.luseq.json", reach=2))))
+    ticks = 48000
+    down = [-math.sqrt(.5), 0, 0, math.sqrt(.5)]
+    lens = dict(projection="perspective-finite", vertical_fov_radians=.9, vertical_span=14,
+                minimum_visible_width=0, near=.1, far=200)
+    keys = [dict(tick=tick, interpolation="linear", value=[x, 3, 2]) for tick, x in ((0, -.5), (ticks - 1, .5))]
+    shot = dict(
+        format="ludus.sequence", version=1, sequence="6e2a8c4f-1d3b-4a7e-9f5c-2b8d4e6a1c40",
+        world=dict(document="", path="fixture.world.json"),
+        ticks_per_second=ticks, playback=dict(start=0, end=ticks),
+        bindings=[dict(id=1, label="Handheld", kind="sequence-camera", camera=dict(
+            position=[-.5, 3, 2], rotation=down, lens=lens, output=1, revision=1))],
+        tracks=[dict(id=10, label="Position", binding=1, channel="camera-position", enabled=True, keys=keys)],
+        camera_selection=[dict(start=0, end=ticks, camera=1)])
+    world = root / "fixture.world.json"
+    world.write_text(json.dumps(authored))
+    shot["world"]["digest"] = hashlib.sha256(world.read_bytes()).hexdigest()
+    (root / "shot.luseq.json").write_text(json.dumps(shot))
+    snapshot = root / "fixture.luplay"
+    prepared = subprocess.run([editor, "--prepare-world", root, world.name, "raster", snapshot],
+                              cwd=root, capture_output=True, text=True, timeout=60)
+    if prepared.returncode != 0:
+        raise RuntimeError(f"Could not prepare the camera shot: {prepared.stdout}{prepared.stderr}")
+    return snapshot
+
+
+def verify_camera_shot(player, editor, fixture_world):
+    """Start a saved camera shot with E in the real player and return to the walking view when it ends."""
+    with tempfile.TemporaryDirectory() as directory:
+        output, _ = run_fixture(player, prepare_camera_shot(editor, fixture_world, Path(directory)), "entrance")
+    for message in ("switch / Interact Sequence camera started.", "switch / Interact Sequence camera completed.",
+                    "Interact Sequence presented its final pose"):
+        if output.count(message) != 1:
+            raise RuntimeError(f"Expected one '{message}': {output[-4000:]}")
+
+    def read_color(moment):
+        match = re.search(rf"Sequence fixture {moment} center RGB (\d+)", output)
+        if match is None:
+            raise RuntimeError(f"The player did not report the {moment} pixel: {output[-4000:]}")
+        value = int(match[1])
+        return value >> 16 & 255, value >> 8 & 255, value & 255
+
+    def is_red(color):
+        return color[0] > 2 * max(color[1], color[2], 1)
+
+    colors = {moment: read_color(moment) for moment in ("before", "during", "after")}
+    if [is_red(color) for color in colors.values()] != [True, False, True] or colors["before"] != colors["after"]:
+        raise RuntimeError(f"Expected the gate, the floor, then the same gate view: {colors}")
+    print(f"Native Play showed the saved shot and returned to the walking view: {colors}")
+
+
 def verify_day_night(editor, player, fixture_world):
     """Exercise the cooked World and the Play bar's commands through accepted Metal frames."""
     import os
@@ -520,6 +576,8 @@ if __name__ == "__main__":
         verify_door(*sys.argv[2:])
     elif sys.argv[1] == "--day-night":
         verify_day_night(sys.argv[3], sys.argv[2], sys.argv[4])
+    elif sys.argv[1] == "--camera-shot":
+        verify_camera_shot(*sys.argv[2:])
     elif sys.argv[1] == "--standalone-capture":
         verify_standalone_capture(sys.argv[2])
     else:

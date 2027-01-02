@@ -1451,7 +1451,22 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         else if (shouldVerifySequence == true)
         {
-            if (world.Sequences.HasCompletedClip() == true || world.CameraShots.HasCompletedShot() == true)
+            constexpr uint32 SHOT_PROBE_FRAME = 30;
+            const bool hasCompletedShot = world.CameraShots.HasCompletedShot();
+            if (frames == 0 || (frames == SHOT_PROBE_FRAME && world.CameraShots.IsPlaying() == true) ||
+                hasCompletedShot == true)
+            {
+                uint32 rgb = 0;
+                if (world.Renderer.ReadFixturePixel(width / 2, height / 2, rgb) == false)
+                {
+                    return false;
+                }
+                LUDUS_LOG_INFO(LOG_PLAYER,
+                               "Sequence fixture {} center RGB {}",
+                               frames == 0 ? "before" : (hasCompletedShot == true ? "after" : "during"),
+                               rgb);
+            }
+            if (world.Sequences.HasCompletedClip() == true || hasCompletedShot == true)
             {
                 LUDUS_LOG_INFO(LOG_PLAYER, "Interact Sequence presented its final pose at fixture frame {}.", frames);
                 return true;

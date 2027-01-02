@@ -61,10 +61,10 @@ public:
     {
         rhi::SurfaceHandle surface;
         if (player::ReadPlayerFile(path, player::MAX_PLAYABLE_SNAPSHOT_BYTES, mBytes) == false ||
-            player::DecodePlayableSnapshot(mBytes.AsView(), mSnapshot) == false || mSnapshot.Spawns.GetSize() != 1 ||
+            player::DecodePlayableSnapshot(mBytes.AsView(), mSnapshot) == false || mSnapshot.Spawns.IsEmpty() == true ||
             mSnapshot.Sequences.GetSize() != 1 || mScene.Build(mSnapshot) == false || Shots.Open(mSnapshot) == false)
         {
-            LUDUS_LOG_ERROR(LOG_TRIAL, "Prepare a World with one spawn and one Interact Sequence camera clip.");
+            LUDUS_LOG_ERROR(LOG_TRIAL, "Prepare a World with a spawn and one Interact Sequence camera clip.");
             return false;
         }
         if (rhi::CreateDevice({},

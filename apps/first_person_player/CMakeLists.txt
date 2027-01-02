@@ -456,6 +456,14 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
                     --day-night "$<TARGET_FILE:ludus_first_person_player>" "$<TARGET_FILE:ludus_editor>"
                     "${PROJECT_SOURCE_DIR}/tests/fixtures/first_play/first-play.world.json")
             set_tests_properties(ludus_first_person_world_day_night PROPERTIES TIMEOUT 360 LABELS "native;renderer;editor")
+            if(LUDUS_COMPILED_LOG_LEVEL LESS_EQUAL 2)
+                add_test(NAME ludus_first_person_world_camera_shot
+                    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
+                        --camera-shot "$<TARGET_FILE:ludus_first_person_player>" "$<TARGET_FILE:ludus_editor>"
+                        "${PROJECT_SOURCE_DIR}/tests/fixtures/first_play/first-play.world.json")
+                set_tests_properties(ludus_first_person_world_camera_shot PROPERTIES TIMEOUT 240
+                    LABELS "native;renderer;editor")
+            endif()
         endif()
         # G4 standalone fallback: one capture with Metal's capture layer, then exit.
         add_test(NAME ludus_first_person_standalone_capture
