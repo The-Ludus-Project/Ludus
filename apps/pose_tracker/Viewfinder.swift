@@ -133,6 +133,7 @@ final class Viewfinder {
     private var isTurnedOff = false
     private var attempts = 0
     private var hasPicture = false
+    private var isAdmitted = false
     private var lastRecordUs: UInt64 = 0
     private var decoding: [(sequence: UInt64, startUs: UInt64)] = []
     private var decoderEpoch = 0
@@ -204,6 +205,7 @@ final class Viewfinder {
         link = peer
         receiver = ViewReceiver(generation: target.generation)
         resetDecoder()
+        isAdmitted = false
         lastRecordUs = PosePolicy.now()
         peer.onReady = { [weak self, weak peer] in
             guard let self, let peer, self.link === peer else { return }
@@ -219,6 +221,8 @@ final class Viewfinder {
                     return
                 }
                 self.camera = welcome.camera
+                self.isAdmitted = true
+                self.lastRecordUs = PosePolicy.now()
                 self.attempts = 0
                 self.receive(from: peer)
             }
@@ -313,7 +317,8 @@ final class Viewfinder {
             }
             // A viewer sends nothing unprompted, so it cannot notice a dead path
             // by itself. This also limits an unanswered connection attempt.
-            if PosePolicy.now() - self.lastRecordUs >= ViewPolicy.expiryUs { self.link?.close() }
+            let limit = self.isAdmitted ? ViewPolicy.expiryUs : ViewPolicy.connectionUs
+            if PosePolicy.now() - self.lastRecordUs >= limit { self.link?.close() }
             self.refresh()
             self.checkTimer(for: generation)
         }

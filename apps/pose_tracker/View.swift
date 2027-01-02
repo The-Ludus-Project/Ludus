@@ -21,6 +21,8 @@ enum ViewPolicy {
     static let stallUs: UInt64 = 500_000
     // A viewer that acknowledges nothing for this long loses its connection only.
     static let expiryUs: UInt64 = 3_000_000
+    // Finding the Mac over a nearby peer link can take several seconds.
+    static let connectionUs: UInt64 = 12_000_000
     static let helloSeconds = 5
     static let serviceMilliseconds = 250
     static let statisticsCapacity = 300
