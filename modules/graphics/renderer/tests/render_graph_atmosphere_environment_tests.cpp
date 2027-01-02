@@ -114,15 +114,7 @@ struct EnvironmentScene final
     }
     [[nodiscard]] uint32 GetColorResource() const noexcept
     {
-        namespace format = ludus::content::render_graph_format;
-        for (const format::Pass& pass : Package->GetPlan().Passes)
-        {
-            if (pass.Program == format::Technique::ColorAndDepth)
-            {
-                return pass.Color;
-            }
-        }
-        return format::ABSENT;
+        return FindColorResource(*Package);
     }
     [[nodiscard]] renderer::ViewDescription& GetCamera() noexcept
     {
@@ -339,7 +331,8 @@ TEST_CASE("Atmosphere environment keys hold every evaluated input and ignore the
     CHECK(preserved == clear);
 }
 
-TEST_CASE("Project lighting edits reach surfaces with and without Atmosphere", "[render-graph][atmosphere][gpu]")
+TEST_CASE("Project lighting edits reach surfaces with and without Atmosphere",
+          "[render-graph][atmosphere][project-lighting][gpu]")
 {
     using renderer::DeferredLightingSource;
     using Frame = StaticArray<uint8, PIXEL_BYTES>;

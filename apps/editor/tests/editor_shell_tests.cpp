@@ -1125,6 +1125,7 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
                caption->text().contains(QStringLiteral("Lighting view hides graph lighting. Choose Final")) == true;
     });
     CHECK(caption->text().contains(QStringLiteral("Presented")) == false);
+    CHECK(caption->text().contains(QStringLiteral("Graph lighting bypassed")) == true);
     if (capture.isEmpty() == false)
     {
         REQUIRE(window.grab().save(capture + QStringLiteral("-lighting-view.png")) == true);
@@ -1240,12 +1241,26 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
         retained.show();
         GraphFrameOrigin frame = previewOrNull->GetPublishedOrigin();
         REQUIRE(frame.Generation != 0);
-        frame.LightingSource = DeferredLightingSource::Atmosphere;
-        retained.SetPresentedFrame(frame);
-        REQUIRE(QTest::qWaitFor([&]() {
-                    return retained.text().contains(QStringLiteral("Rebuild the graph to see lighting edits"));
-                }) == true);
-        CHECK(retained.text().contains(QStringLiteral("Presented")) == false);
+        struct Bypass final
+        {
+            DeferredLightingSource Source = DeferredLightingSource::None;
+            QString Advice;
+        };
+        // Atmosphere last: the checks below follow its warning to an ordinary frame.
+        const QList<Bypass> bypasses{
+            {DeferredLightingSource::Skin,
+             QStringLiteral("Skin diffusion replaces graph lighting. Set scattering distance to zero")},
+            {DeferredLightingSource::DiffuseBounce, QStringLiteral("GI replaces graph lighting. Choose Final")},
+            {DeferredLightingSource::LightingView, QStringLiteral("Lighting view hides graph lighting. Choose Final")},
+            {DeferredLightingSource::Atmosphere, QStringLiteral("Rebuild the graph to see lighting edits")}};
+        for (const Bypass& bypass : bypasses)
+        {
+            INFO(bypass.Advice.toStdString());
+            frame.LightingSource = bypass.Source;
+            retained.SetPresentedFrame(frame);
+            REQUIRE(QTest::qWaitFor([&]() { return retained.text().contains(bypass.Advice); }) == true);
+            CHECK(retained.text().contains(QStringLiteral("Presented")) == false);
+        }
         CHECK(retained.text().contains(QStringLiteral(" · Main / ")) == true);
         CHECK(retained.toolTip().contains(QStringLiteral("graphs/Main/main.lurender.json")) == true);
         frame.LightingSource = DeferredLightingSource::Package;

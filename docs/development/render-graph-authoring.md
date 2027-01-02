@@ -13035,8 +13035,8 @@ variant. Until then, an Atmosphere-lit view uses the built-in resolve.
 
 | Feature | Where lighting edits appear |
 | --- | --- |
-| Clear glass | **Final** uses the project callback for the opaque background. The glass pass samples that image and applies refraction and reflection separately. |
-| Skin diffusion | The diffusion pass needs separate diffuse and remaining radiance targets for the whole view. The single-colour callback cannot supply both. Disable diffusion to preview the edit. |
+| Clear glass | **Final** uses the project callback for the opaque background. The glass pass samples that image and applies refraction and reflection separately, then tone maps the result, so the callback returns linear colour. Clear glass cannot run with Atmosphere; the viewport keeps the last image and asks you to turn off glass refraction. |
+| Skin diffusion | The diffusion pass needs separate diffuse and remaining radiance targets for the whole view. The single-colour callback cannot supply both. One diffusing material drawn in the view is enough to replace the callback, with or without Atmosphere. Set the scattering distance of every skin material to zero to preview the edit. |
 | Live diffuse bounce (screen space or dynamic probes) | When active, the renderer writes direct radiance for the bounce calculation and composites indirect light in a separate pass. Turn off diffuse bounce to preview the edit. |
 | [Lighting views](#lighting-views) | Each diagnostic isolates a renderer term before the final callback. Select **Final** to see lighting edits. |
 

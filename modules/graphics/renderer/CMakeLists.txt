@@ -1217,7 +1217,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     # their usual time, and the group timed out there after 86 s in the batch before (batches 48503043844 and
     # 48402807006), so it runs as its own test, as it does in the DXIL suite.
     set(renderer_pixel_exclusions
-        "~[reference-compute]~[polygon-sampling]~[metropolis]~[steinberg-physical-optics]~[skin-parity]~[depth-separation]~[deferred-shadow-parity]~[terrain-layers]")
+        "~[reference-compute]~[polygon-sampling]~[metropolis]~[steinberg-physical-optics]~[skin-parity]~[depth-separation]~[deferred-shadow-parity]~[terrain-layers]~[project-lighting]")
     add_test(NAME ludus_renderer_pixels COMMAND ludus_renderer_render_tests
         "${renderer_pixel_exclusions}~[render-graph]" --durations yes)
     # The cloud-layer frame cases took about 55 s of the render-graph group on hosted macOS, which used 118.4 s and then
@@ -1302,11 +1302,15 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     add_test(NAME ludus_renderer_skin_parity COMMAND ludus_renderer_render_tests "[skin-parity]" --durations yes)
     add_test(NAME ludus_renderer_deferred_shadow_parity COMMAND ludus_renderer_render_tests "[deferred-shadow-parity]"
         --durations yes)
+    # Each project lighting case compiles the edited graph's own lighting pipelines beside the built-in ones. The skin
+    # case alone added 64 s to the atmosphere group's 178 s on lavapipe, so they run as their own test.
+    add_test(NAME ludus_renderer_project_lighting_pixels COMMAND ludus_renderer_render_tests "[project-lighting]"
+        --durations yes)
     # Layered terrain compares every pixel of about 150 images with a CPU oracle, outside the shared raster deadline.
     add_test(NAME ludus_renderer_terrain_layer_pixels COMMAND ludus_renderer_render_tests "[terrain-layers]"
         --durations yes)
     set_tests_properties(ludus_renderer_pixels ludus_renderer_graph_pixels ludus_renderer_cloud_layer_pixels
-        ludus_renderer_atmosphere_pixels ludus_renderer_clustered_deferred_pixels
+        ludus_renderer_atmosphere_pixels ludus_renderer_clustered_deferred_pixels ludus_renderer_project_lighting_pixels
         ludus_renderer_skin_parity ludus_renderer_deferred_shadow_parity ludus_renderer_terrain_layer_pixels
         PROPERTIES LABELS "renderer;gpu" TIMEOUT ${renderer_test_raster_timeout_seconds})
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN))
@@ -1316,7 +1320,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         # the renderer pixels took 160.7 s in the first.
         set_property(TEST ludus_renderer_pixels ludus_renderer_skin_parity ludus_renderer_graph_pixels
             ludus_renderer_cloud_layer_pixels ludus_renderer_atmosphere_pixels
-            ludus_renderer_clustered_deferred_pixels PROPERTY TIMEOUT 300)
+            ludus_renderer_clustered_deferred_pixels ludus_renderer_project_lighting_pixels PROPERTY TIMEOUT 300)
     endif()
     set_tests_properties(ludus_renderer_physical_optics_parity
         PROPERTIES LABELS "renderer;gpu" TIMEOUT 60)
@@ -1326,7 +1330,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         PROPERTIES LABELS "renderer;gpu" TIMEOUT ${renderer_test_case_timeout_seconds})
     if(APPLE)
         set_property(TEST ludus_renderer_pixels ludus_renderer_graph_pixels ludus_renderer_cloud_layer_pixels
-            ludus_renderer_atmosphere_pixels ludus_renderer_clustered_deferred_pixels
+            ludus_renderer_atmosphere_pixels ludus_renderer_clustered_deferred_pixels ludus_renderer_project_lighting_pixels
             ludus_renderer_skin_parity ludus_renderer_deferred_shadow_parity ludus_renderer_polygon_sampling_parity ludus_renderer_metropolis_parity
             ludus_renderer_physical_optics_parity ludus_renderer_terrain_layer_pixels
             APPEND PROPERTY LABELS macos)

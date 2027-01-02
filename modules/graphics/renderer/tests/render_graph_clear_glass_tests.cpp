@@ -18,6 +18,7 @@
 #include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/rhi/measurement.h>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 using namespace ludus::foundation;
@@ -500,6 +501,83 @@ TEST_CASE("clear glass raster moves a backplate feature through a closed pane",
     CHECK(fixture.Graph.GetLastRejection() == renderer::RenderGraphSceneRejection::ClearGlassProfile);
     ReadAtmosphereFrame(fixture);
     CHECK(GetRasterChannel(fixture, MID_COLUMN, RED) == missingBackgroundReflection);
+}
+
+TEST_CASE("Project lighting edits tint the background that clear glass transmits",
+          "[renderer][gpu][clear-glass][project-lighting]")
+{
+    // Issue 4766: the project's LightingMain lights the opaque background, and the glass pass then transmits that
+    // image and adds its own reflection. An edit must therefore show through the pane, and only through it.
+    constexpr usize CHANNELS = 3;
+    using Color = StaticArray<float32, CHANNELS>;
+    constexpr uint32 PLATE_DISTANCE_PIXELS = WIDTH / 6;
+    constexpr uint32 DARK_COLUMN = MID_COLUMN - PLATE_DISTANCE_PIXELS;
+    constexpr uint32 BRIGHT_COLUMN = MID_COLUMN + PLATE_DISTANCE_PIXELS;
+    struct Plates final
+    {
+        Color Dark{};
+        Color Bright{};
+    };
+    const auto draw = [](const PackageLocation& location) {
+        GraphGpuFixture fixture;
+        rhi::DeviceInfo device;
+        REQUIRE(rhi::GetDeviceInfo(fixture.Device, device) == rhi::DeviceStatus::Ready);
+        if (device.Startup.SelectedBackend != rhi::Backend::Vulkan &&
+            device.Startup.SelectedBackend != rhi::Backend::Metal)
+        {
+            SKIP("Clear glass trial requires Metal or Vulkan");
+        }
+        const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(location);
+        const uint32 color = FindColorResource(*package);
+        REQUIRE(color != format::ABSENT);
+        // These packages are staged with tone mapping off, so the readback is linear.
+        const renderer::RenderGraphPrograms programs =
+            package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+        REQUIRE(PollAtmosphereGraph(
+                    fixture,
+                    fixture.Graph.Initialize(fixture.Device, package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
+                Status::Ready);
+        const PaneScene scene(THICK_SLAB_METRES);
+        const renderer::ViewDescription camera = MakePaneCamera({ .ThicknessMetres = THICK_SLAB_METRES });
+        REQUIRE(UpdatePane(fixture, scene, camera, MATERIAL_COUNT, 1, 1) == Status::Ready);
+        CHECK(fixture.Graph.GetDrawableLightingSource(color) == renderer::DeferredLightingSource::Package);
+        ReadGraphColorFrame(fixture, color);
+        CHECK(fixture.Graph.GetAllocationReport().ClearGlassAttachmentBytes > 0);
+        Plates plates;
+        for (usize channel = 0; channel < CHANNELS; ++channel)
+        {
+            plates.Dark[channel] = GetRasterChannel(fixture, DARK_COLUMN, channel);
+            plates.Bright[channel] = GetRasterChannel(fixture, BRIGHT_COLUMN, channel);
+        }
+        return plates;
+    };
+    const Plates original = draw({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    const Plates edited = draw({LUDUS_RG3_EDITED_LIGHTING_DIRECTORY, "rg2_edited_lighting.lurgrt"});
+
+    // The plates emit only green, and the pane reflects only the red environment at normal incidence.
+    constexpr usize RED = 0;
+    constexpr usize GREEN = 1;
+    const float32 transmittance = original.Bright[GREEN] / ludus::examples::clear_glass::BRIGHT_TRANSMISSION_RADIANCE;
+    CHECK(transmittance > FEATURE_THRESHOLD);
+    CHECK(transmittance < 1);
+    CHECK(original.Bright[RED] > 0);
+    // fixtures/edited_lighting.lusl: saturate(colour) * EDIT_SCALE + EDIT_TINT.
+    constexpr float32 EDIT_SCALE = 0.125F;
+    constexpr Color EDIT_TINT{{0.125F, 0.5F, 0.75F}};
+    // Two RGBA8 codes for each readback the comparison combines.
+    constexpr float32 TOLERANCE = 4 / BYTE_MAXIMUM;
+    const auto checkEdit = [&](const Color& before, const Color& after, float32 emittedGreen) {
+        for (usize channel = 0; channel < CHANNELS; ++channel)
+        {
+            const float32 background = channel == GREEN ? emittedGreen : 0;
+            const float32 reflection = before[channel] - background * transmittance;
+            const float32 expected = (background * EDIT_SCALE + EDIT_TINT[channel]) * transmittance + reflection;
+            CAPTURE(channel, before[channel], after[channel], expected);
+            CHECK(math::Abs(after[channel] - expected) <= TOLERANCE);
+        }
+    };
+    checkEdit(original.Dark, edited.Dark, ludus::examples::clear_glass::DARK_TRANSMISSION_RADIANCE);
+    checkEdit(original.Bright, edited.Bright, ludus::examples::clear_glass::BRIGHT_TRANSMISSION_RADIANCE);
 }
 
 TEST_CASE("procedural water transmits opaque detail with depth tint", "[renderer][gpu][clear-glass][procedural-water]")
