@@ -49,7 +49,8 @@ PulseAudio or ALSA playback service. It reports startup failure explicitly.
 ## Composer workflow
 
 1. Export mono/stereo WAV or FLAC from REAPER or another DAW. Keep the DAW project
-   separately. For a MIDI score, you can also [render a WAV with the SDK](../architecture/midi.md#render-a-wav-on-the-host).
+   separately. For a MIDI score, [import it with the SDK](../architecture/midi.md#import-a-cue-into-content)
+   and continue at step 4 with its source ID.
    For an existing 48 kHz stereo Ogg Vorbis bed, follow the
    [native import steps](../architecture/audio-authoring.md#import-an-ogg-vorbis-bed).
    The editor converts it to PCM16 WAV using FFmpeg.
@@ -104,7 +105,8 @@ python3 generate_fixtures.py out/flac --flac
 ```
 
 The optional FLAC fixture generation uses host `ffmpeg`; playback has no ffmpeg
-dependency. For the proposed import and preview workflow, see the [MIDI design](../architecture/midi.md).
+dependency. To ship a MIDI score, [import it](../architecture/midi.md#import-a-cue-into-content)
+and package the Music definition that uses it. The package holds the rendered WAV only.
 Runtime MIDI synthesis and tracker playback remain outside this sample.
 To exercise packaged sound and music in Chromium or Firefox, follow the
 [browser audio example](../development/audio-content-evidence.md#c8-browser-content-playback).

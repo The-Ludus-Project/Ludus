@@ -40,6 +40,19 @@ struct PublicationResult final
     bool DirectorySynced = false; ///< Native parent sync acknowledged after publication.
     Result Cleanup{};             ///< Temporary unlink or descriptor close failure, if any; never hides Outcome.
 };
+/// Create the missing directories of relativePath below a trusted, existing native root.
+/// Walks one component at a time and never follows a symlink or Windows reparse point below
+/// the root. Existing directories are accepted, so repeating a successful call succeeds.
+/// Concurrent callers may create the same path. POSIX directories use mode 0777 filtered by
+/// the process umask; Windows directories inherit the parent ACL. No sync is requested.
+/// @param nativeRoot Nonempty UTF-8 native directory, at most MAX_ROOT_BYTES bytes.
+/// @param relativePath Path accepted by ValidPath; every component names a directory.
+/// @return Ok when the complete path is a directory. Otherwise InvalidArgument for a rejected path or
+/// a component that is not a directory, or the native failure. Directories already created remain.
+/// @note Supported on Windows, Linux, macOS, iOS, Android and the Emscripten session
+/// filesystem; other targets return Unsupported. Synchronous, without C++ allocation.
+[[nodiscard]] Result CreateDirectories(std::string_view nativeRoot, std::string_view relativePath) noexcept;
+
 /// Explicit host-selected write capability on Windows, Linux, macOS, iOS and Android.
 /// Other targets return Unsupported.
 /// Operates outside virtual mounts. Refuses child symlinks, Windows reparse points

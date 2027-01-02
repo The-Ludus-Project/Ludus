@@ -74,6 +74,17 @@ PublicationResult PublishFile(const Fixture& fixture, std::string_view path, std
 }
 } // namespace
 
+TEST_CASE("Windows creates nested directories and rejects a file in the way", "[windows]")
+{
+    Fixture fixture;
+    REQUIRE(CreateDirectories(fixture.Utf8Root, "nested/音/revision").Succeeded() == true);
+    REQUIRE(CreateDirectories(fixture.Utf8Root, "nested/音/revision").Succeeded() == true);
+    REQUIRE(std::filesystem::is_directory(fixture.Root / L"nested" / L"音" / L"revision") == true);
+    REQUIRE(fixture.Writer.Publish("nested/file", OLD_BYTES).Published == true);
+    REQUIRE(CreateDirectories(fixture.Utf8Root, "nested/file/child").Succeeded() == false);
+    REQUIRE(CreateDirectories(fixture.Utf8Root, "../escaped").Code == Status::InvalidArgument);
+}
+
 TEST_CASE("Windows publication preserves pinned roots and opened file revisions", "[windows][filesystem]")
 {
     Fixture fixture;

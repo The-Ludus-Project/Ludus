@@ -1,8 +1,10 @@
 #include "internal/bank.h"
+#include "internal/recipe.h"
 #include "internal/timeline.h"
 
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/base/core.h>
+#include <ludus/foundation/containers/span_compatibility.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
@@ -24,6 +26,9 @@ using ludus::content::JsonValue;
 constexpr Diagnostic OUT_OF_MEMORY{Status::OutOfMemory, {}, "Free memory and retry loading the bank."};
 constexpr Diagnostic CANCELLED{Status::Cancelled, {}, "Bank preparation cancelled. Retry to decode the samples."};
 constexpr Diagnostic BAD_AUDIO{Status::Malformed, {}, "Re-export this sample as finite mono 48 kHz WAV or FLAC."};
+constexpr Diagnostic BAD_MANIFEST{Status::Malformed,
+                                  {},
+                                  "Supply a project directory and a nonempty bank within the Content document limit."};
 
 Diagnostic CheckCount(usize count) noexcept
 {
@@ -92,10 +97,8 @@ Diagnostic DecodeFrames(ma_decoder& inoutDecoder, Patch& inoutPatch, Cancellatio
     return {};
 }
 
-Diagnostic LoadSample(foundation::BorrowedView<const char> root,
-                      Patch& inoutPatch,
-                      usize& inoutBytes,
-                      Cancellation cancellation) noexcept
+Diagnostic
+LoadSample(const SampleSource& source, Patch& inoutPatch, usize& inoutBytes, Cancellation cancellation) noexcept
 {
     const std::string_view path = inoutPatch.Sample.View();
     const bool isFlac = path.ends_with(".flac");
@@ -103,18 +106,14 @@ Diagnostic LoadSample(foundation::BorrowedView<const char> root,
     {
         return {Status::Malformed, {}, "Choose a project-relative .wav or .flac sample path without traversal."};
     }
-    ludus::content::Bytes encoded;
-    if (ludus::content::ReadFile({root.GetDataOrNull(), root.GetSize()}, path, BROWSER_ENCODED_CAP_BYTES, encoded) !=
-        ludus::content::Status::Ok)
+    foundation::BorrowedView<const uint8> encoded;
+    const Diagnostic loaded = source.Load(source.ContextOrNull, path, encoded);
+    if (loaded.Result != Status::Ok)
     {
-        return {Status::Malformed,
-                {},
-                "Restore a readable regular sample under the project root within the encoded size limit.",
-                0,
-                BROWSER_ENCODED_CAP_BYTES};
+        return loaded;
     }
     SourceInfo info;
-    if (InspectSource(encoded.Data(), isFlac == true ? SourceFormat::Flac : SourceFormat::Wav, info) !=
+    if (InspectSource(foundation::MakeSpan(encoded), isFlac == true ? SourceFormat::Flac : SourceFormat::Wav, info) !=
             audio::Status::Ok ||
         info.Channels != 1 || info.SampleRate != DEFAULT_SAMPLE_RATE)
     {
@@ -142,7 +141,7 @@ Diagnostic LoadSample(foundation::BorrowedView<const char> root,
     ma_decoder decoder{};
     ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);
     config.encodingFormat = isFlac == true ? ma_encoding_format_flac : ma_encoding_format_wav;
-    if (ma_decoder_init_memory(encoded.Data().data(), encoded.Data().size(), &config, &decoder) != MA_SUCCESS)
+    if (ma_decoder_init_memory(encoded.GetDataOrNull(), encoded.GetSize(), &config, &decoder) != MA_SUCCESS)
     {
         return BAD_AUDIO;
     }
@@ -151,11 +150,28 @@ Diagnostic LoadSample(foundation::BorrowedView<const char> root,
     return decoded;
 }
 
-template <typename Integer>
-bool ReadInteger(JsonValue row, const char* name, Integer& outValue) noexcept
+struct ProjectSamples final
 {
-    uint64 value = 0;
-    return row.Get(name).Integer(value) == true && foundation::TryIntegerCast(value, outValue) == true;
+    foundation::BorrowedView<const char> Root;
+    ludus::content::Bytes Encoded;
+};
+
+Diagnostic LoadProjectSample(void* contextOrNull,
+                             std::string_view path,
+                             foundation::BorrowedView<const uint8>& outEncoded) noexcept
+{
+    ProjectSamples& project = *static_cast<ProjectSamples*>(contextOrNull);
+    // Free the previous sample before reading the next one.
+    project.Encoded = ludus::content::Bytes();
+    if (ludus::content::ReadFile({project.Root.GetDataOrNull(), project.Root.GetSize()},
+                                 path,
+                                 BROWSER_ENCODED_CAP_BYTES,
+                                 project.Encoded) != ludus::content::Status::Ok)
+    {
+        return SAMPLE_UNREADABLE;
+    }
+    outEncoded = foundation::MakeBorrowedView(std::span<const uint8>(project.Encoded.Data()));
+    return {};
 }
 
 bool ReadPatch(JsonValue row, Patch& outPatch) noexcept
@@ -278,17 +294,28 @@ Diagnostic ReadBank(foundation::BorrowedView<const char> root,
                     Bank& inoutBank,
                     Cancellation cancellation) noexcept
 {
+    if (root.IsValid() == false || root.IsEmpty() == true || root.GetSize() > ludus::content::MAX_ROOT_BYTES)
+    {
+        return BAD_MANIFEST;
+    }
+    ProjectSamples project;
+    project.Root = root;
+    return ReadBankFrom({ .ContextOrNull = &project, .Load = LoadProjectSample }, manifest, inoutBank, cancellation);
+}
+
+Diagnostic internal::ReadBankFrom(const SampleSource& samples,
+                                  foundation::BorrowedView<const uint8> manifest,
+                                  Bank& inoutBank,
+                                  Cancellation cancellation) noexcept
+{
     if (IsCancelled(cancellation) == true)
     {
         return CANCELLED;
     }
-    if (root.IsValid() == false || root.IsEmpty() == true || root.GetSize() > ludus::content::MAX_ROOT_BYTES ||
-        manifest.IsValid() == false || manifest.IsEmpty() == true ||
+    if (manifest.IsValid() == false || manifest.IsEmpty() == true ||
         manifest.GetSize() > ludus::content::MAX_DOCUMENT_BYTES)
     {
-        return {Status::Malformed,
-                {},
-                "Supply a project directory and a nonempty bank within the Content document limit."};
+        return BAD_MANIFEST;
     }
     Bank candidate;
     ludus::content::JsonDocument document;
@@ -336,7 +363,7 @@ Diagnostic ReadBank(foundation::BorrowedView<const char> root,
                     source,
                     "Supply all version 1 patch fields with unsigned MIDI and frame values."};
         }
-        Diagnostic loaded = LoadSample(root, patch, bytes, cancellation);
+        Diagnostic loaded = LoadSample(samples, patch, bytes, cancellation);
         if (loaded.Result != Status::Ok)
         {
             loaded.Source = source;

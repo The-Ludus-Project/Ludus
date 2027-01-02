@@ -323,6 +323,27 @@ TEST_CASE("Reimport checks saved loop constraints and changing dependencies", "[
     CHECK(QString::fromUtf8(ReadCatalog(root.path()).Find("source/hit")->Path.Data) == oldPath);
 }
 
+TEST_CASE("An audio file cannot replace a source rendered from MIDI", "[editor][content]")
+{
+    QTemporaryDir root;
+    QTemporaryDir exported;
+    const QString file = WriteExportedWav(exported, 500);
+    const QString catalogPath = root.filePath(QStringLiteral("catalog.json"));
+    Write(catalogPath,
+          QByteArrayLiteral("{\"version\":1,\"resources\":[{\"id\":\"source/cue\",\"kind\":\"audio-source\","
+                            "\"path\":\"sources/midi/revision/mix.wav\"}]}\n"));
+    ContentImportGate gate;
+    const ContentImportResult refused =
+        ImportAudioSource({ .Root = root.path(), .File = file, .Id = QStringLiteral("source/cue") }, gate);
+    CHECK(refused.Status == content::Status::Conflict);
+    CHECK(refused.Message.contains(QStringLiteral("saved MIDI recipe")) == true);
+    CHECK(QString::fromUtf8(ReadCatalog(root.path()).Find("source/cue")->Path.Data) ==
+          QStringLiteral("sources/midi/revision/mix.wav"));
+    ContentImportGate other;
+    CHECK(ImportAudioSource({ .Root = root.path(), .File = file, .Id = QStringLiteral("source/hit") }, other).Status ==
+          content::Status::Ok);
+}
+
 TEST_CASE("Content model updates roles without resetting unchanged identities", "[editor][content][model]")
 {
     ContentCatalogModel model;

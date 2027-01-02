@@ -41,6 +41,8 @@ private:
                                NativeHandle& outChild) noexcept;
 [[nodiscard]] Result
 ResolveParent(HANDLE root, std::string_view path, NativeHandle& outParent, Component& outLeaf) noexcept;
+// Create each missing component below root. Reparse points and files in the way are rejected.
+[[nodiscard]] Result MakeDirectories(HANDLE root, std::string_view path) noexcept;
 [[nodiscard]] Result
 OpenRegular(HANDLE parent, std::wstring_view name, ACCESS_MASK access, ULONG options, NativeHandle& outFile) noexcept;
 [[nodiscard]] Result ObserveFile(HANDLE file, FileStamp& outStamp) noexcept;

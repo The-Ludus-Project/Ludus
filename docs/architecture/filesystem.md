@@ -403,6 +403,13 @@ this is cooperative optimistic admission, not an atomic digest compare-and-swap.
 Content still owns digest-level identity and its existing separately tested
 `SaveFile` adapter; F5 does not change that adapter's contract or temporary naming.
 
+`CreateDirectories(nativeRoot, relativePath)` creates the missing directories
+below an existing trusted root, so a caller can stage a new revision directory
+before `Publish`. It follows no symlink below the root and accepts directories
+that already exist, including ones another process creates at the same time. A
+failure can leave the parents it already created. The browser's session
+filesystem supports this call although `WriteDirectory` does not.
+
 `PublicationResult` distinguishes Outcome from Published, FileSynced,
 DirectorySynced and Cleanup. Before rename, failures preserve the destination and
 report owned temporary cleanup. After rename, a parent-sync error reports an

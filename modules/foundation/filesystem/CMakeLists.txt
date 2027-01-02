@@ -4,13 +4,13 @@ set_target_properties(ludus_foundation_filesystem PROPERTIES EXPORT_NAME Foundat
 if(EMSCRIPTEN)
     # Descriptor reads operate on the editor's session MEMFS. Durable publication,
     # host watches and native async I/O remain separate, unavailable services.
-    target_sources(ludus_foundation_filesystem PRIVATE src/posix.cpp src/persistence_unsupported.cpp)
+    target_sources(ludus_foundation_filesystem PRIVATE src/posix.cpp src/directories_posix.cpp src/persistence_unsupported.cpp)
 elseif(WIN32)
     target_sources(ludus_foundation_filesystem PRIVATE src/windows.cpp src/windows_files.cpp src/persistence_windows.cpp)
     target_link_libraries(ludus_foundation_filesystem PRIVATE ntdll)
     ludus_configure_win32_target(ludus_foundation_filesystem)
 elseif(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|iOS|Android)$")
-    target_sources(ludus_foundation_filesystem PRIVATE src/posix.cpp src/persistence_posix.cpp)
+    target_sources(ludus_foundation_filesystem PRIVATE src/posix.cpp src/directories_posix.cpp src/persistence_posix.cpp)
     target_compile_definitions(ludus_foundation_filesystem PRIVATE _FILE_OFFSET_BITS=64)
 else()
     target_sources(ludus_foundation_filesystem PRIVATE src/unsupported.cpp src/persistence_unsupported.cpp)

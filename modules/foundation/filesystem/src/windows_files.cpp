@@ -236,6 +236,45 @@ Result ResolveParent(HANDLE root, std::string_view path, NativeHandle& outParent
     }
 }
 
+Result MakeDirectories(HANDLE root, std::string_view path) noexcept
+{
+    if (ValidPath(path) == false)
+    {
+        return {Status::InvalidArgument};
+    }
+    NativeHandle parent;
+    usize begin = 0;
+    while (begin <= path.size())
+    {
+        const usize slash = path.find('/', begin);
+        const usize end = slash == std::string_view::npos ? path.size() : slash;
+        Component name;
+        if (DecodeComponent(path.substr(begin, end - begin), name) == false)
+        {
+            return {Status::InvalidArgument};
+        }
+        NativeHandle child;
+        Result result = OpenChild(parent.Get() == INVALID_HANDLE_VALUE ? root : parent.Get(),
+                                  name.GetData(),
+                                  FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+                                  SHARE_ALL,
+                                  FILE_OPEN_IF,
+                                  FILE_SYNCHRONOUS_IO_NONALERT | FILE_DIRECTORY_FILE,
+                                  child);
+        if (result.Succeeded() == true)
+        {
+            result = CheckType(child.Get(), true, true);
+        }
+        if (result.Succeeded() == false)
+        {
+            return result;
+        }
+        parent.Reset(child.Release());
+        begin = end + 1;
+    }
+    return {};
+}
+
 Result
 OpenRegular(HANDLE parent, std::wstring_view name, ACCESS_MASK access, ULONG options, NativeHandle& outFile) noexcept
 {

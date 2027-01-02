@@ -1071,7 +1071,7 @@ ludus_editor_add_objects(ludus_editor_content
     $<$<BOOL:${EMSCRIPTEN}>:src/browser_host_folder.cpp>)
 # Thumbnails decode cooked SceneFormat texture records; the scene catalog limits come from SceneCook's header only.
 target_link_libraries(ludus_editor_content PUBLIC ludus_editor_presentation Qt6::Core Qt6::Widgets
-    Ludus::AudioContent Ludus::FoundationFilesystem Ludus::FoundationMath Ludus::SceneFormat ludus_stb_image
+    Ludus::AudioContent Ludus::AudioImport Ludus::FoundationFilesystem Ludus::FoundationMath Ludus::SceneFormat ludus_stb_image
     PRIVATE "$<COMPILE_ONLY:Ludus::SceneCook>")
 # Share the production scheduler with its native recovery test. The cooperative
 # scheduler test compiles the same source in its own variant.

@@ -1,9 +1,11 @@
 # MIDI import, audition and playback
 
-**Desktop reader and renderer available.** [Render a WAV](#render-a-wav-on-the-host)
-with the installed SDK or [inspect and time a score](#read-a-score-on-the-host)
-in a host application. The [MIDI roadmap](audio-content-milestones.md#midi-delivery)
-tracks the planned editor controls and catalog import command.
+**Desktop reader, renderer and import command available.**
+[Import a cue](#import-a-cue-into-content) into your project or
+[render a WAV](#render-a-wav-on-the-host) with the installed SDK, or
+[inspect and time a score](#read-a-score-on-the-host) in a host application.
+The [MIDI roadmap](audio-content-milestones.md#midi-delivery) tracks the
+planned editor controls.
 
 A composer should be able to answer “What does this score sound like in my
 game?” before registering anything. A Standard MIDI File specifies events and
@@ -23,6 +25,82 @@ authoring, MIDI hardware, recording, a piano roll, DAW plug-ins, MIDI export and
 network generation are outside this delivery. Files from generators follow the
 same validation as any other file.
 
+## Import a cue into Content
+
+Run the native SDK's `bin/ludus-midi` from your project directory. This
+renders `harbor.mid`, saves everything needed to render it again and registers
+`source/harbor` in `content/catalog.json`.
+
+```sh
+ludus-midi import harbor.mid --id source/harbor --dry-run
+ludus-midi import harbor.mid --id source/harbor
+```
+
+The dry run reports the input digests, output frames, limits and revision key.
+It creates no file. Paths are relative to the working directory, and the
+content directory must exist. Next, save a Music definition that names
+`source/harbor` ([composer workflow](../examples/audio-content.md#composer-workflow))
+and [package it](../examples/audio-content.md#package-explicit-roots) like any other source.
+
+| Option | Use |
+| --- | --- |
+| `--id ID` | Stable source ID to add or replace. Required. |
+| `--content DIR` | Content directory. Default `content`. |
+| `--bank BANK` | `starter-v1` or a [project bank](#project-bank-version-1). Default: the saved bank, or `starter-v1` for a new ID. |
+| `--gain 0-1000` | Linear gain in thousandths. Default: the saved gain, or 1000 for a new ID. |
+| `--dry-run` | Render and report without publishing. |
+| `--accept-renderer` | Replace audio that this renderer no longer reproduces. |
+
+To replace a cue, import the new score under the same ID. It keeps the saved
+bank and gain unless you pass new ones. To rebuild from the saved inputs, leave
+out the score:
+
+```sh
+ludus-midi import --id source/harbor
+```
+
+If this SDK's renderer differs from the one that saved the cue, the rebuild
+stops and compares both frame counts. Listen to the active `mix.wav` and a
+[separate render](#render-a-wav-on-the-host) before passing `--accept-renderer`.
+
+Keep `content/sources/midi/` in source control. Earlier revisions stay there,
+so running games and old checkouts keep working. Delete one only when no
+catalog you still use names it.
+
+### When an import stops
+
+Every failure leaves the active catalog and Music definitions unchanged.
+The message names the stage, the input and the next step.
+
+| Exit status | Meaning |
+| ---: | --- |
+| 0 | Published, or the dry run succeeded. |
+| 1 | Invalid arguments, inputs or definitions, a limit, or a failed read or write. |
+| 2 | The log could not start. |
+| 3 | Conflict. An input or the catalog changed, the ID holds another kind of source, or the renderer differs. |
+
+- **The saved loop ends after the new cue.** The message names the Music or
+  Sound ID, the new frame count and the frame it needs. Choose a longer score,
+  or shorten the loop in that definition and repeat the command.
+- **A saved revision is incomplete or changed.** Restore the named file from
+  source control. Without a copy, pass the score, `--bank` and `--gain`
+  together to replace the revision.
+- **The ID holds an imported audio file.** Use a new ID. In the other
+  direction, the editor's audio import refuses to replace a MIDI source,
+  because that would lose its recipe.
+- **The process was killed.** Repeat the command. It verifies and completes the
+  partial revision. If the message names `catalog.json.ludus-save`, check that
+  no other tool is saving, delete that file and retry.
+
+### Publish from a tool
+
+Include `<ludus/audio/midi/import.h>` and call `ImportScore` on a worker. It
+runs the same operation as the command and returns the same stage, message and
+measurements. Supply `source_import::ImportCallbacks` for progress, cancellation
+and a final input check. To register another kind of audio, use
+`source_import::SourceReplacement` from the `AudioImport` component, which the
+editor's audio import also uses.
+
 ## Render a WAV on the host
 
 Use the native SDK's `bin/ludus-midi` from a directory containing the score.
@@ -40,9 +118,9 @@ ludus-midi render cue.mid custom.wav instruments.json
 The optional last argument is linear gain in thousandths, from 0 to 1000
 (default). For clipping, retry with the reported lower gain. For an unmapped
 attack, check the channel, bank and program or drum key at the reported tick.
-Open the resulting stereo 48 kHz PCM16 WAV in a player or
-[import the audio](../examples/audio-content.md#composer-workflow). The command
-creates no catalog entry or Music definition.
+Open the resulting stereo 48 kHz PCM16 WAV in a player and
+listen for clipping and balance. This form creates no catalog entry. To register
+the cue, [import it](#import-a-cue-into-content).
 
 ### Starter sounds and reuse
 
@@ -164,22 +242,18 @@ complete the same steps. Respect the editor's dirty switch and undo policies.
 | --- | --- | --- |
 | Host MIDI reader | Bounded score bytes to owned ordered events, tempo segments and diagnostics | Worker, independent of Qt and devices |
 | Host instrument renderer | Timeline, immutable patch data and recipe to staged PCM WAV, peaks and frame report | Cancellable job with reserved memory |
-| Content import service | Prepared artifacts and expected digests to registered sources | One publication gate shared by CLI and editor |
+| [Content import service](#publish-from-a-tool) | Prepared artifacts and expected digests to registered sources | One publication gate shared by CLI and editor |
 | Editor Audio workspace | Draft, job generations, playback commands and errors | GUI owns edits. The preview control worker owns AudioSystem |
 | AudioContent and Audio | Music ID to a leased stream and mixed output | Existing game and preview sessions |
 
-Extract the shared import operation from the editor's native import path.
-Keep Qt dialogs and progress presentation in the editor. The host library
-uses explicit statuses and owned inputs, with no engine exceptions. It links
-the existing audio inspection and Content services. The game, browser runtime
-and audio callback acquire no host tool dependency.
+`Ludus::AudioImport` holds the dependency checks and catalog switch for both the
+editor's audio import and `ludus-midi import`. Qt dialogs, Vorbis conversion and
+progress presentation stay in the editor. The library uses explicit statuses and
+owned inputs, with no engine exceptions. It links the existing audio inspection
+and Content services. The game, browser runtime and audio callback acquire no
+host tool dependency. Importing needs no UI, device or network.
 
-A proposed installed invocation is
-`ludus-midi import harbor.mid --bank starter-v1 --content content --id source/harbor`.
-A dry run reports the resolved inputs, limits, output frames and key without
-publishing. Rebuilding by ID uses the saved recipe. Return nonzero with the
-same stage, location and remedy as the editor on failure. No UI, device or
-network is required.
+The following draft lifecycle is planned with the editor controls.
 
 Each edit advances the draft generation. A job captures project epoch, source
 ID, generation and input digests. It moves through **Reading**, **Resolving**,
@@ -307,8 +381,8 @@ pedal or releases crossing a boundary and let the composer listen and adjust.
 
 ## Reproducible publication
 
-Keep a source's provenance reachable from its immutable catalog path. For
-example, the proposed source entry is
+A source's provenance is reachable from its immutable catalog path. For
+example, the source entry is
 
 ```json
 {
@@ -318,19 +392,38 @@ example, the proposed source entry is
 }
 ```
 
-Here `54c1` abbreviates a full SHA-256 key. Use a reserved directory layout
-for MIDI imports. Each directory contains the WAV, captured SMF, bank manifest,
-referenced sample snapshots and a versioned `recipe.json`. Keep them in source
-control. Validate project-relative paths through Content, forbid traversal and
+Here `54c1` abbreviates a full SHA-256 key. `sources/midi/` is reserved for MIDI
+imports. Each directory holds:
+
+| File | Contents |
+| --- | --- |
+| `mix.wav` | Rendered stereo 48 kHz PCM16 audio. The catalog names only this file. |
+| `score.mid` | Captured SMF. |
+| `bank/bank.json` | Project bank manifest, unchanged. Absent for `starter-v1`. |
+| `bank/<sample path>` | Each referenced sample once, at its manifest path. |
+| `recipe.json` | Recipe version 1. Written last, so it marks a complete revision. |
+
+Keep them in source control. Validate project-relative paths through Content, forbid traversal and
 reject incomplete or mismatched revisions. Identical audio from different
 scores can have different recipes. The catalog path identifies which one to
 reopen without a second mutable index.
 
 The recipe records schema version, input and bank digests, patch overrides,
 channel selection, render gain, renderer version, output profile, frame count
-and WAV digest. Compute the directory key over a canonical, length-delimited
-encoding of those fields in fixed order. Sort maps by key and omit host paths,
-timestamps and the directory key itself. A missing renderer version requires an
+and WAV digest. Version 1 always selects all 16 channels and has no overrides.
+The `starter-v1` digest covers its patch fields and samples. Host paths,
+timestamps and the directory key itself are omitted.
+
+The directory key is the SHA-256 of these fields in order. Integers are eight
+little-endian bytes. Text and raw digests follow their byte length, written the
+same way.
+
+1. `ludus-midi-recipe`, schema version, score digest, bank name, bank digest.
+2. Sample count, then each sample's path and digest in ascending path order.
+3. Override count, channel mask, gain, renderer version.
+4. Output rate, channel count, bits per sample, frame count, WAV digest.
+
+A missing renderer version requires an
 explicit rebuild and comparison before replacing the active revision. Only use
 instruments whose terms permit the intended source storage and rendered use.
 Track any required credits in the game distribution.
@@ -371,6 +464,11 @@ score and timeline, bank samples and rows, mixer, previous WAV and candidate.
 Bank preparation is a separate phase. The command releases JSON and encoded
 sample buffers before reading the score. See the
 [render measurements](../development/audio-content-evidence.md#midi-renderer-m2).
+
+An import also keeps the exact encoded samples it decoded, at most 64 MiB per
+revision. Bank sample paths must still fit Content's path limit after the
+revision directory is prepended. See the
+[import measurements](../development/audio-content-evidence.md#midi-import-m3).
 
 Reuse Audio's `BROWSER_ENCODED_CAP_BYTES` for each encoded source and Content's
 [document and save limits](content-resources.md#limit-ownership) independently.
