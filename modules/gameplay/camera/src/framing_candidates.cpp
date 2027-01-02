@@ -12,6 +12,7 @@
 #include <ludus/gameplay/camera/framing_candidates.hpp>
 
 #include "internal/composition.h"
+#include "internal/framing_group.h"
 #include "internal/visibility.h"
 
 #include <ludus/foundation/math/quaternion.hpp>
@@ -190,12 +191,7 @@ CameraStatus TryTurnFramingView(const CameraSample& nominalView,
     {
         return status;
     }
-    const float64 inverseCount = 1.0 / static_cast<float64>(targets.GetSize());
-    math::Vector3d centerWorld{};
-    for (const CameraFramingTarget& target : targets)
-    {
-        centerWorld = centerWorld + target.CenterWorld * inverseCount;
-    }
+    const math::Vector3d centerWorld = GetFramingCenter(ResolveFramingGroup(targets));
     CameraSample view = nominalView;
     math::Quaternion turn;
     if (math::TryFromAxisAngle({0, 1, 0}, yawRadians, turn) != math::MathStatus::Success)

@@ -522,8 +522,8 @@ Reviewed December 12, 2026. **Adopted** as guidance; no trial.
 
 #### Iterating on a Dynamic Camera System
 
-Reviewed December 20, 2026. **Adopted** one blend policy, **tracked** one framing
-gap, rest already covered or deferred.
+Reviewed December 20, 2026. **Adopted** one blend policy and prioritized group
+framing, rest already covered or deferred.
 
 1. **Source.** Phil Wilkins, *Iterating on a Dynamic Camera System*, GDC 2011,
    Sony Santa Monica: the God of War series camera. The slides and speaker notes
@@ -540,14 +540,15 @@ gap, rest already covered or deferred.
    the talk used to warn about fragile half-turn blends. See
    [transitions and cuts](camera-systems.md#transitions-and-cuts) and
    [#3911](https://github.com/The-Ludus-Project/Ludus/issues/3911).
-3. **Tracked.** Prioritized framing keeps the highest-priority target in frame
+3. **Adopted.** Prioritized framing keeps the highest-priority target in frame
    by framing lower levels first. It eases targets in from the hero, so a spawn
    at the frame edge does not pop, and it clamps targets in front of the camera
-   (slides 97-141). Ludus's C3 fit centers an unweighted mean without history
-   (`FitCameraFraming`). Read from the code, it shares all three failures; no
-   fixture reproduces them yet. Tracked in
-   [#3912](https://github.com/The-Ludus-Project/Ludus/issues/3912) for C8 and C9
-   group shots.
+   (slides 97-141). Ludus adds a priority and a game-eased weight to each framing
+   target. It moves the eye across the image instead of turning it, because C3
+   keeps the authored orientation, and it solves the fit without history. See
+   [rig recipes and composition](camera-systems.md#rig-recipes-and-composition) and
+   [#3912](https://github.com/The-Ludus-Project/Ludus/issues/3912). The C8 and C9
+   group shots will use it.
 4. **Already covered.** Priority selection and game-owned zones with filters
    (slides 3-7) match the director's override priority and zone adapter. A
    single fixed constraint order without oscillation-prone feedback (slide 63)
