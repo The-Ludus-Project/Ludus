@@ -2355,7 +2355,7 @@ L(lambda) = sum over paths of (product of U[f_i](lambda)) * U[L_e](lambda) * |u(
 - `s_c` is the camera's sensitivity: the CIE 1931 2° observer, from Wyman, Sloan and
   Shirley's fit, converted to linear sRGB with negative lobes clipped and each channel
   normalized so that a unit equal-energy spectrum reads white. It is the
-  [spectral camera](render-graph-authoring.md#what-the-passes-compute) of the Steinberg templates, from one
+  [spectral camera](render-graph-diffraction-templates.md#what-the-passes-compute) of the Steinberg templates, from one
   owner (`spectral_sensor.slang`, with the CPU twin `spectral_sensor.cpp`).
 - `U[x](lambda)` uplifts an authored linear RGB value `x` to a three-band spectrum.
   The sensor reads back `x` within numerical precision when all three computed band

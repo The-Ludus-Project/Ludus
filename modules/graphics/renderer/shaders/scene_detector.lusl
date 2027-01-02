@@ -138,7 +138,7 @@ extern slang "virtual_detector_layout.h"
 // scene_shader.slang includes this file. The host resolves the source and the grid (virtual_detector.cpp), whose CPU
 // oracle evaluates the same samples in binary64. No camera enters a measurement, so moving the view changes no sample or
 // value.
-// docs/development/render-graph-authoring.md, "Measure a field on a virtual detector", owns the model and its limits.
+// docs/development/render-graph-diffraction-templates.md, "Measure a field on a virtual detector", owns the model and its limits.
 //
 // The edge fields are Kouyoumjian and Pathak's, through EvaluateUtdUnboundedEdgeField (wave_utd_edge.slang);
 // wave_edge_diffraction.cpp cites the sources.

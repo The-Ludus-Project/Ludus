@@ -188,7 +188,7 @@ owns its conventions, materials and limits. A package names its providers in
 sphere codec stores three payload words and the plane, half-plane and mask codecs two, so
 codec revision 1 and the triangle form are unchanged.
 
-A [planar mask](../development/render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+A [planar mask](../development/render-graph-diffraction-templates.md#read-a-planar-mask-in-a-graph)
 (kind and codec 7) keeps its boundaries in unused lanes of the analytic record, so the
 record's size is unchanged. Closest and visibility queries, the edge list and both leg
 tests read that one list. A cooked graph that serves masks declares
@@ -475,7 +475,7 @@ TestVisibilityToEdge(scene, inout queries, SurfaceHit receiver, EdgeHit edge) ->
    faces and three or more owners. Other instances remain occluders.
    Analytic boundaries, mixed providers and edge-to-edge chains are
    outside this first overload. The
-   [virtual detector](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector)
+   [virtual detector](../development/render-graph-diffraction-templates.md#measure-a-field-on-a-virtual-detector)
    tests the legs of a half-plane's or planar mask's unbounded edges itself.
 3. Check finite coordinates, nondegenerate geometry and the projected
    along-edge interval and perpendicular residual using bounds from the

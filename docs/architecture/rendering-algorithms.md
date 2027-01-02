@@ -69,7 +69,7 @@ requires a different implementation for each boundary representation.
 | [Exclusive triangle traversal slots](../development/render-graph-authoring.md#bind-triangle-query-providers) and their component dependencies | [A project direction proposal with paired density evaluation](../development/render-graph-authoring.md#bind-a-direction-proposal) in shader manifest v2 |
 | [Scene query v2](../development/render-graph-authoring.md#query-scenes-through-interface-v2) with a finite list of built-in representations | Independently authored providers and reducers over admitted data |
 | [Scene roles](../development/render-graph-authoring.md#declare-scene-domains-per-role) and [empty raster work](../development/render-graph-authoring.md#empty-work) in direct, ordered and merged execution | Effect checks for other operations and custom reducers |
-| [Matched primary visibility](../development/render-graph-authoring.md#share-primary-interactions-between-hybrid-visibility-and-ray-only-paths) and [separate detector power](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector) | Checked composition of estimates of a common measurement |
+| [Matched primary visibility](../development/render-graph-authoring.md#share-primary-interactions-between-hybrid-visibility-and-ray-only-paths) and [separate detector power](../development/render-graph-diffraction-templates.md#measure-a-field-on-a-virtual-detector) | Checked composition of estimates of a common measurement |
 
 A project can implement operations over data it can already read. A new
 World storage format, acceleration build command or GPU binding still needs
@@ -162,7 +162,7 @@ missing geometry.
 
 ### Test contribution ownership
 
-The [host measurement audit](../development/render-graph-authoring.md#audit-measurement-ownership)
+The [host measurement audit](../development/render-graph-diffraction-templates.md#audit-measurement-ownership)
 checks finite partitions and calibrated channels in the SDK. Automatic
 graph composition and Editor controls remain proposed.
 
@@ -581,7 +581,7 @@ diffracted fields before measuring power. Add powers across independent
 groups. Convert to a common sensor response, units and linear color space
 before any image combination. Apply display conversion once.
 
-The [virtual detector](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector)
+The [virtual detector](../development/render-graph-diffraction-templates.md#measure-a-field-on-a-virtual-detector)
 ships this example for one coherent light and absorbing half-planes, as a separate
 output in relative units. It does not combine with camera radiance.
 
@@ -608,7 +608,7 @@ geometry and transport pair. Account for null outcomes and verify density
 replay. An unavailable map rejects that proposal. Ordinary integration can
 remain a separate authored choice.
 
-The [knife-edge slice experiment](../development/render-graph-authoring.md#qualify-an-incoherent-source-at-a-knife-edge)
+The [knife-edge slice experiment](../development/render-graph-diffraction-templates.md#qualify-an-incoherent-source-at-a-knife-edge)
 audits a proposed replacement with `CheckOpticalOwnership`. The selected
 emitter, detector centre and direct event would require removing both camera
 NEE and continuation hits. Every other connection retains the camera pair.
@@ -854,7 +854,7 @@ independently after the same simple scenes pass.
 [FoundationGeometry evaluates parallel strips](../modules/foundation/geometry.md#evaluate-a-parallel-slit-screen)
 and [rectangular openings](../modules/foundation/geometry.md#evaluate-a-rectangular-opening)
 in plane coordinates. A [World construction](../development/editor-workspace.md#save-a-planar-construction)
-can publish parallel strips through the [planar mask provider](../development/render-graph-authoring.md#read-a-planar-mask-in-a-graph).
+can publish parallel strips through the [planar mask provider](../development/render-graph-diffraction-templates.md#read-a-planar-mask-in-a-graph).
 [Edit strips in the viewport](../development/editor-workspace.md#edit-strips-in-the-viewport)
 describes parallel cuts. Rectangular cutters remain a separate step in
 [#4213](https://github.com/The-Ludus-Project/Ludus/issues/4213).

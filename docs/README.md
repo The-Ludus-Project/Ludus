@@ -94,6 +94,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Trace scene optical connections](development/wave-optics-rendering.md)
 - [Troubleshooting](wiki/guides/troubleshooting.md)
 - [Use deterministic randomness](wiki/guides/randomness.md)
+- [Use diffraction templates and detectors](development/render-graph-diffraction-templates.md)
 - [Use high-resolution time](wiki/guides/time.md)
 - [Village and route construction kit](development/village-construction-kit.md)
 - [Vulkan and Wayland](development/vulkan-wayland.md)

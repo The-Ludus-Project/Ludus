@@ -3,7 +3,7 @@
 /// @file
 /// A zero-thickness screen in local z = 0. Parallel slits use open intervals along X and extend along Y.
 /// Rectangular cuts use directed loops in XY, including the outer loop for a finite plate. Both representations
-/// keep rims opaque. See "Read a planar mask in a graph" in docs/development/render-graph-authoring.md.
+/// keep rims opaque. See "Read a planar mask in a graph" in docs/development/render-graph-diffraction-templates.md.
 
 #include <ludus/content/scene_format/limits.h>
 #include <ludus/foundation/base/types.h>

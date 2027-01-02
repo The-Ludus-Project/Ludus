@@ -1537,7 +1537,7 @@ behind the mask, with a point light half a metre in front:
 
 ![Relative power behind a double slit: two fringed peaks where the light is directly visible, weak fringes in the shaded centre](../assets/editor/planar-mask-double-slit.png)
 
-[Read a planar mask in a graph](render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+[Read a planar mask in a graph](render-graph-diffraction-templates.md#read-a-planar-mask-in-a-graph)
 lists the conventions, shader functions and where masks are available. Existing Worlds
 open unchanged. Changing an Analytic Surface's **Shape** to **Planar Mask** starts from
 the 50 mm slit. A project with its own `render.preview.json` reads masks after you add
@@ -1655,7 +1655,7 @@ touching cuts to merge. For a [screen assembled from opaque pieces](../architect
 use false and join the pieces with `union`.
 
 The World allows 256 nodes, 32 levels, 4,096 expanded node visits and 4 MiB
-for evaluation scratch and result arrays per construction. The [mask provider](render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+for evaluation scratch and result arrays per construction. The [mask provider](render-graph-diffraction-templates.md#read-a-planar-mask-in-a-graph)
 holds up to two openings in one record. Version 2 packs larger results as
 one record per disjoint opaque interval. Three separated cuts use four
 records. The World shares a budget of 256 analytic surfaces, so a screen
@@ -6532,8 +6532,8 @@ cells. The saved cell flags keep bit 0 for direct visibility, bit 1 for blocked
 geometry and bit 2 for omitted edges. The CPU control always includes every
 screen edge. Compare full fields with all edges selected.
 
-[What a cell holds](render-graph-authoring.md#what-a-cell-holds) defines the values,
-and [Virtual detector limits](render-graph-authoring.md#virtual-detector-limits) lists what is not measured.
+[What a cell holds](render-graph-diffraction-templates.md#what-a-cell-holds) defines the values,
+and [Virtual detector limits](render-graph-diffraction-templates.md#virtual-detector-limits) lists what is not measured.
 
 **Replay an extended-source proposal.** Open the knife-edge World below and
 choose **Measure**. The report adds a separate **Optical slice** experiment
@@ -6547,7 +6547,7 @@ metre. **Save…** includes that report in the optional `sliceReplay` field.
 Compare the first successful draw with the first null and the deliberately
 short one-step solve. A null counts as zero. An exhausted solve invalidates
 the estimate. Opening the slit instead reports a missing geometry mapping.
-See [the integral and limits](render-graph-authoring.md#qualify-an-incoherent-source-at-a-knife-edge)
+See [the integral and limits](render-graph-diffraction-templates.md#qualify-an-incoherent-source-at-a-knife-edge)
 before interpreting the draw.
 
 #### Inspect a detector row and sweep the opening
@@ -6667,7 +6667,7 @@ To build the knife edge from an empty project:
 A detector takes at most 65,536 samples, so 121 × 121 cells allow only one footprint
 sample. To average each cell over 4 × 4 points, set **Columns** and **Rows** to 61 first.
 
-To [compare detector responses](render-graph-authoring.md#calibrate-a-planar-detector)
+To [compare detector responses](render-graph-diffraction-templates.md#calibrate-a-planar-detector)
 in the saved single slit, set **Columns** and **Rows** to 5 and **Footprint
 samples** to 4. Measure with `uniformV1`, save the result, then change only
 **Power response** to `linearXV1`. Apply, save and reopen the World and measure

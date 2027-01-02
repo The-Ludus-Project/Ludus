@@ -185,7 +185,7 @@ The four-edge limit includes unselected screens. The estimator evaluates
 the straight path once, tests both legs of each selected term against the
 whole scene, adds complex fields, then squares. A screen blocking another
 edge requires multiple diffraction and leaves the sample unresolved.
-See the [detector operations](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector).
+See the [detector operations](../development/render-graph-diffraction-templates.md#measure-a-field-on-a-virtual-detector).
 
 - **Match the control.** Cover negative X for the
   [knife control](scene-source-format.md#analytic-diffraction-controls).
@@ -335,7 +335,7 @@ parameter programs and label missing optical responses per consumer.
 Inspect the [slice proposal](../development/render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling)
 for a directional panel. In the [Detector tab](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector),
 replay the fixed knife-edge crossing map, including the null and failed-solver
-controls. The [qualification fixture](../development/render-graph-authoring.md#qualify-an-incoherent-source-at-a-knife-edge)
+controls. The [qualification fixture](../development/render-graph-diffraction-templates.md#qualify-an-incoherent-source-at-a-knife-edge)
 compares its raw power with uniform area sampling and quadrature.
 
 **Proposed.** Select the proposal role, outcome and probability measure.

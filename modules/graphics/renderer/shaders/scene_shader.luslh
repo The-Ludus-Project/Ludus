@@ -1560,7 +1560,7 @@ extern slang
         PlanarMask = 7,
     };
     /// A screen has either unbounded edges along local Y or directed finite sides. Its rim is opaque.
-    /// See "Read a planar mask in a graph" in render-graph-authoring.md.
+    /// See "Read a planar mask in a graph" in render-graph-diffraction-templates.md.
     struct ScenePlanarMask
     {
         float32x4 BoundariesLocal;
@@ -1642,7 +1642,7 @@ extern slang
     SceneFieldSample EvaluateSceneField(in SceneField field, in float32x3 positionLocal);
     bool TryGetSceneFieldNormal(in SceneField field, in float32x3 positionLocal, out float32x3 outNormalLocal);
     /// The virtual detector (scene_detector.slang) and the unbounded edges it measures. The guide "Measure a field on a
-    /// virtual detector" in render-graph-authoring.md owns the model and its limits.
+    /// virtual detector" in render-graph-diffraction-templates.md owns the model and its limits.
     /// The edge line of an opaque half-plane (wave_utd_edge.slang): a point, unit tangent and unit direction into the
     /// half-plane.
     struct UtdUnboundedEdge

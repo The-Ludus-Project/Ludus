@@ -319,7 +319,7 @@ A knife edge, a single slit and a double slit ship as editable Worlds in
 [Measure the shipped diffraction Worlds](../development/editor-workspace.md#measure-the-shipped-knife-edge-and-slit)
 to open and change them.
 The finite `.luscene.json` inputs above remain for mesh import, endpoint and
-wall-radiance checks. A [virtual detector](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector)
+wall-radiance checks. A [virtual detector](../development/render-graph-diffraction-templates.md#measure-a-field-on-a-virtual-detector)
 is a measurement in the World. It needs no diffuse material or receiver
 triangles, and adds no keys to the scene source format.
 
@@ -338,7 +338,7 @@ the screen at one third of the detector x coordinate. These intervals predict
 | Double slit | (−0.12, −0.08) and (0.08, 0.12) | 4 | (−0.36, −0.24) and (0.24, 0.36) | `authoring/double-slit.world.json` |
 
 The first two Worlds build their screens from half-planes. The double slit is one
-[planar mask](../development/render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+[planar mask](../development/render-graph-diffraction-templates.md#read-a-planar-mask-in-a-graph)
 whose list of openings supplies the opaque central strip. Its boundaries 0 to 3 lie at
 x = −0.12, −0.08, 0.08 and 0.12 m.
 
@@ -390,7 +390,7 @@ numbers.
 runs the Editor checks, and `tests/sdk_consumer/diffraction_worlds` reads the
 same saved files with an installed SDK. The
 [coverage ledger](../development/gpu-coverage-ledger.md) lists the adapters.
-[Unresolved cells](../development/render-graph-authoring.md#unresolved-cells)
+[Unresolved cells](../development/render-graph-diffraction-templates.md#unresolved-cells)
 lists the failures and their repairs.
 
 To repeat the raw CPU and GPU comparison, configure the consumer against an installed
@@ -415,7 +415,7 @@ GPU's three, the exact real and imaginary parts, and the power without interfere
 `python tests/sdk_consumer/diffraction_worlds/plot.py knife.log slit.log double.log plot.png`
 draws the figure above from three such logs with Matplotlib.
 
-The SDK [compares detector responses](../development/render-graph-authoring.md#calibrate-a-planar-detector)
+The SDK [compares detector responses](../development/render-graph-diffraction-templates.md#calibrate-a-planar-detector)
 on each saved World. With the screen and light fixed, it switches from uniform
 to linear sensitivity on a 5 × 5 grid of 4 × 4 footprints, then moves only the
 detector 0.1 m along X. Worlds without `virtualDetector.response`

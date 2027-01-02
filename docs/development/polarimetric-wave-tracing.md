@@ -33,7 +33,7 @@ settings default to `0`, the linear polarizers of issue #2282; see
 
 Light is described by Stokes vectors `S = (S0, S1, S2, S3)` and scattering by Mueller
 matrices, as in the
-[`steinberg-physical-optics` template](render-graph-authoring.md#render-practical-physical-optics), whose
+[`steinberg-physical-optics` template](render-graph-diffraction-templates.md#render-practical-physical-optics), whose
 conventions these are. A camera path does not carry a Stokes vector: it starts at
 the sensor, where the light it will meet is not yet known. It carries the sensor's
 **adjoint Stokes covector** `c` instead. The measured intensity of light `S`
