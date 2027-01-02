@@ -341,7 +341,7 @@ the download and builds without the denoiser and its runtime; editors and games
 then show Denoise nodes unfiltered with a note. Linux, browser and Windows
 setups always build without it, which init reports instead of failing; only an
 explicit `--with-denoiser` on those presets is an error. See
-[Denoise ray output with OIDN](render-graph-scene-shaders.md#denoise-ray-output-with-oidn).
+[Denoise ray output with OIDN](render-graph-output.md#denoise-ray-output-with-oidn).
 
 Editor setup also keeps this checkout's engine installs current. Game projects
 build against an installed engine below `out/install/` (selected in their

@@ -243,7 +243,7 @@ recheck after changing installations outside the editor.
 **Stop** use the existing controller commands and their capability gates. Dirty
 settings must be saved before checks/repair/build. Save settings saves the project
 descriptor and pending edits in the active renderer graph, including the
-[output resolution and render scale](render-graph-authoring.md#output-and-render-resolution)
+[output resolution and render scale](render-graph-output.md#output-and-render-resolution)
 shown in this tab. Audio, World documents, scripts and configuration keep their own
 save owners. Opening a project still does not configure, download, repair or build it.
 Repair's browser checkbox and engine selection retain their explicit behavior.
@@ -3409,7 +3409,7 @@ saved with viewport navigation and defaults to **Fast**. To compare the modes
 on a native World, choose a [built-in debug view such as Debug:
 Albedo](render-graph-authoring.md#world-viewport-output-selector). **Final
 output** and **Play This World** follow the active render graph's
-[Antialias node](render-graph-scene-shaders.md#antialias-raster-output) instead,
+[Antialias node](render-graph-output.md#antialias-raster-output) instead,
 which the engine default sets to **Fast**. To change it, customize the default
 graph and edit the node's **Mode** on the graph canvas.
 
@@ -6154,7 +6154,7 @@ The PNG and the window show the reference the way the viewport displays its
 output when the capture starts. When a ToneMap draws that output, they use its
 curve and the viewport's **Exposure** choice: **Automatic**, **Physical camera**
 or graph exposure, plus the compensation in stops (see
-[render-graph authoring](render-graph-authoring.md)). Otherwise they use exposure
+[render-graph authoring](render-graph-output.md#tone-map-ray-output-explicitly)). Otherwise they use exposure
 one and Khronos PBR Neutral. sRGB follows in both cases. The status line names the
 exposure, and the comparison JSON records it as `displayExposure` and
 `displayCurve`. The linear `LUHDR01` file is never scaled.

@@ -1486,7 +1486,7 @@ preparation before buffers or the private queue are destroyed. Prefix command
 buffers remain
 retained for error checks. The renderer owns OIDN policy and library objects; RHI
 contains no denoising dependency. Vulkan/browser adapters are unsupported.
-See the [OIDN graph contract](../development/render-graph-scene-shaders.md#denoise-ray-output-with-oidn)
+See the [OIDN graph contract](../development/render-graph-output.md#denoise-ray-output-with-oidn)
 for quality, signal and accounting limitations.
 
 ## Native spatial reconstruction
@@ -1507,4 +1507,4 @@ depth/stencil, and requires BeginRasterPass before subsequent raster draws.
 Framework-private GPU allocations are opaque, and cannot be reported as measured
 texture bytes. Prepare/reuse effects outside frames because creation may compile
 vendor pipelines. See [graph integration](render-graph-authoring.md#upscaling-operations-and-presets)
-and the [authoring workflow](../development/render-graph-authoring.md#run-metalfx-spatial).
+and the [authoring workflow](../development/render-graph-output.md#run-metalfx-spatial).

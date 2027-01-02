@@ -367,13 +367,13 @@ compare overlapping physical regions on grids without shared cell centres.
 ### Reconstruction
 
 **Today.** Compare a raw accumulated output with a supported
-[Denoise route](../development/render-graph-scene-shaders.md#denoise-ray-output-with-oidn),
+[Denoise route](../development/render-graph-output.md#denoise-ray-output-with-oidn),
 [replay one frozen raw input through two reconstruction routes](../development/editor-workspace.md#replay-one-raw-input-through-two-reconstruction-routes)
 in Capture images → **Reconstruction comparison** (with synchronized pixel
 inspection across input, output and residual, SHA-256 source-byte verification,
 separate timing and memory readouts, declared history-input validation with cut
 and resize resets, and offline save/reopen of `.lurecon.json` processing chains),
-or exercise a [spatial upscale](../development/render-graph-authoring.md#upscaling-presets).
+or exercise a [spatial upscale](../development/render-graph-output.md#upscaling-presets).
 
 **Proposed.** Extend frozen-input reconstruction with auxiliary albedo/normal
 guide ports and native GPU temporal reprojection providers once those engine

@@ -1830,7 +1830,7 @@ gives mode, sample, width, height, GPU duration and elapsed time in nanoseconds.
 The 50% control uses the graph resource resolver with a 1/2 scale and feeds
 that extent to the same raster graph. Both targets follow RenderSize and
 this graph has no upscale pass. This isolates the sizing effect without
-saving a graph edit. See [output and render resolution](render-graph-authoring.md#output-and-render-resolution).
+saving a graph edit. See [output and render resolution](render-graph-output.md#output-and-render-resolution).
 
 | Display | Fill | 50% | Logical | 720p |
 | --- | --- | --- | --- | --- |

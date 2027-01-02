@@ -638,8 +638,8 @@ of any scene wavelength scale used to make edge diffraction visible.
 1. Retain a floating-point image of the pinhole samples. Specify the
    conversion from scene radiance to the linear input energy per cell,
    including the pixel footprint and the chosen exposure convention.
-   The current ray dispatch fuses [accumulation](../development/render-graph-scene-shaders.md#accumulate-ray-samples-explicitly)
-   and [tone mapping](../development/render-graph-scene-shaders.md#tone-map-ray-output-explicitly).
+   The current ray dispatch fuses [accumulation](../development/render-graph-output.md#accumulate-ray-samples-explicitly)
+   and [tone mapping](../development/render-graph-output.md#tone-map-ray-output-explicitly).
    A spatial pass needs an explicit resource before display conversion.
 2. Sum complex amplitudes across the pupil for **one** input point, then
    square the magnitude to obtain its intensity point-spread function.

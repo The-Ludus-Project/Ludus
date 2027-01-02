@@ -916,7 +916,7 @@ can report an incomplete draft's interface without requiring execution-ready inp
 Compilation never removes or rewrites unused authored nodes, ports or wires.
 
 The target-derived launch mode uses each target's resolved extent, including
-[shared and view-relative render sizes](render-graph-authoring.md#share-render-sizes). Runtime launch coverage
+[shared and view-relative render sizes](render-graph-output.md#share-render-sizes). Runtime launch coverage
 follows the instantiated color extent; adaptive resolution remains separate work.
 
 The profile admits up to four consecutive ray invocations per configuration, up to
@@ -1029,7 +1029,7 @@ to scene generation, camera, extent or reservoir layout. A previous-frame resour
 is the persistent allocation's contents; do not draw a cyclic edge back into the
 same frame's first pass.
 
-Without an [Accumulate node](render-graph-scene-shaders.md#accumulate-ray-samples-explicitly), this profile
+Without an [Accumulate node](render-graph-output.md#accumulate-ray-samples-explicitly), this profile
 executes every frame and presents that frame's radiance without color averaging. `launch.SampleIndex` is a bit-preserved
 32-bit invocation counter that starts at zero with each new scene job and wraps;
 it is not a persistent-buffer validity flag. `HasPendingSamples()` stays true for

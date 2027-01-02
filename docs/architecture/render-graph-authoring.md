@@ -2292,7 +2292,7 @@ interpretation is explicit; neither mode inserts AA, tone mapping or encoding.
 Vendor-private memory is opaque and is not fabricated into texture byte accounting;
 the normal per-kind resource bound limits effect instances.
 
-See [upscaling presets](../development/render-graph-authoring.md#upscaling-presets)
+See [upscaling presets](../development/render-graph-output.md#upscaling-presets)
 for the interface, references and editing workflow.
 
 ### Output and render size ownership
@@ -2315,7 +2315,7 @@ scaled view as its output reference, avoiding hidden chains of rounding.
 
 Upscaling presets add their providers and paired targets as one document/history
 transaction, preserving existing execution paths and capacity-failure rollback.
-They remain authoring-only. See [resolution settings](../development/render-graph-authoring.md#output-and-render-resolution)
+They remain authoring-only. See [resolution settings](../development/render-graph-output.md#output-and-render-resolution)
 for source examples and configuration controls.
 
 ### Connection domains and supporting operations
@@ -2382,7 +2382,7 @@ values, and subgraph interfaces may pass them between caller instances. The
 compiler resolves size dependencies before publishing nominal resource extents;
 metadata-only target descriptions need no GPU allocation. The same explicit edge
 and cycle rules apply to size dependencies. Fixed array extents remain compatible.
-The [size workflow](../development/render-graph-authoring.md#share-render-sizes)
+The [size workflow](../development/render-graph-output.md#share-render-sizes)
 owns the source syntax and editor instructions. A view-relative RenderSize carries
 an integer scale ratio into numeric plan version 3 and runtime package version 4.
 The per-instance drawable reference comes from the viewport/export request, with
@@ -2969,7 +2969,7 @@ has no depth-only form, and every raster pipeline targets one to four color
 formats. Removing it needs a depth-only RHI attachment and color-less pipelines
 on every backend, which is RHI work outside this slice. The original RG4a
 measurement used cooked generations rewritten with unexported scratch backings.
-A cooked [bilinear upscale](../development/render-graph-authoring.md#run-a-bilinear-upscale)
+A cooked [bilinear upscale](../development/render-graph-output.md#run-a-bilinear-upscale)
 now has a sampled intermediate. Its color and private depth share a backing
 that can enter the pool when both aspects stay internal.
 
@@ -3587,9 +3587,9 @@ headers are global; unique callback sources occupy distinct namespaces. A job's
 immutable parameters select its callback set without changing shader artifacts
 or descriptor layouts per frame. The extended kernel writes current-frame
 radiance and advances a uint32 counter. Color averaging and its stop limit require
-an explicit [Accumulate node](../development/render-graph-scene-shaders.md#accumulate-ray-samples-explicitly).
+an explicit [Accumulate node](../development/render-graph-output.md#accumulate-ray-samples-explicitly).
 Display conversion likewise requires an explicit
-[ToneMap node](../development/render-graph-scene-shaders.md#tone-map-ray-output-explicitly).
+[ToneMap node](../development/render-graph-output.md#tone-map-ray-output-explicitly).
 The logical plan retains both operations and their color resource versions;
 execution fuses them into the ray producer in linear-mean, exposure, Reinhard,
 sRGB order before the RGBA8 write. Without ToneMap, the graph clamps linear RGB
@@ -3597,7 +3597,7 @@ at that write. In-place version ownership rejects readers of an intermediate
 raw version alongside a transformed version. This bounded profile accepts ray
 color only; it does not promise a general HDR raster post-processing pipeline.
 
-An [Antialias node](../development/render-graph-scene-shaders.md#antialias-raster-output)
+An [Antialias node](../development/render-graph-output.md#antialias-raster-output)
 follows ToneMap for a clustered deferred pass and is fused into it: the plan keeps the
 node, its order and its resource version, and `Pass::Antialiasing` carries the mode. The
 renderer draws the pass into a private image and filters that into the output, so the

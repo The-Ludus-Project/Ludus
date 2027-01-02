@@ -806,7 +806,7 @@ nearest sampler is unchanged and the pair average costs two loads. The editor's
 [built-in raster preview](../development/editor-workspace.md#earlier-built-in-viewport-profile)
 starts with Fast and saves the View menu choice with navigation. A native World
 render graph filters its Final output with the same edge search through its
-[Antialias node](../development/render-graph-scene-shaders.md#antialias-raster-output),
+[Antialias node](../development/render-graph-output.md#antialias-raster-output),
 which the default graph sets to Fast
 ([below](#antialiasing-in-the-default-world-graph)). SDK callers
 select the mode through `LightingOutput` or `RasterViewport::Initialize`, which
@@ -889,7 +889,7 @@ Vulkan. Its values are not recorded here.
 
 The default graph applies the same edge search
 ([spatial_antialiasing.luslh](../../modules/graphics/renderer/shaders/spatial_antialiasing.luslh))
-through its [Antialias node](../development/render-graph-scene-shaders.md#antialias-raster-output).
+through its [Antialias node](../development/render-graph-output.md#antialias-raster-output).
 The clustered deferred pass draws its finished image, overlays included, into a
 private RGBA8 image with depth. A fullscreen draw then filters the colour into the
 graph output and copies the depth, so later passes and editor overlays still test
@@ -5496,7 +5496,7 @@ Reset on any change that alters the sampled integral; changing only display
 exposure need not reset unexposed data. Overlays never enter accumulated radiance.
 Raw, independently sampled accumulation is the validation output; a denoised
 preview is an additional image. The optional graph
-[Denoise operation](../development/render-graph-scene-shaders.md#denoise-ray-output-with-oidn)
+[Denoise operation](../development/render-graph-output.md#denoise-ray-output-with-oidn)
 uses OIDN on linear HDR color before display conversion and leaves the accumulation
 unfiltered. Its initial native sharing profile is Metal on Apple silicon. Measure convergence across multiple seeds.
 Nonfinite contributions or broken density invariants invalidate a reference
@@ -6537,7 +6537,7 @@ large-footprint effects such as light shafts, the bloom mask and depth of field
 flicker. Each of those inputs received its own reduced TAA (slides 33–37).
 Frame generation also needed distortion vectors, physical-only motion and an
 attenuated vignette (slides 47–62). Ludus has no temporal resolve yet. The
-render-graph [upscaling presets](../development/render-graph-authoring.md#upscaling-presets)
+render-graph [upscaling presets](../development/render-graph-output.md#upscaling-presets)
 are authoring-only and declare no reactive input. The resolve-side cases are in
 [#1513](https://github.com/The-Ludus-Project/Ludus/issues/1513). The secondary
 spatial ratio is in [#3224](https://github.com/The-Ludus-Project/Ludus/issues/3224),
