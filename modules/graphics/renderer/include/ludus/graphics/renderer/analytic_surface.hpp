@@ -11,8 +11,8 @@
 
 /// @file
 /// Analytic surfaces: spheres, unbounded planes, half-planes and planar masks that scene query interface v2 intersects
-/// directly, without triangles. docs/development/render-graph-authoring.md, "Trace analytic spheres and planes", owns
-/// their conventions, supported materials and limits, and "Read a planar mask in a graph" the diffraction edges.
+/// directly, without triangles. docs/development/render-graph-scene-shaders.md, "Trace analytic spheres and planes",
+/// owns their conventions, supported materials and limits, and "Read a planar mask in a graph" the diffraction edges.
 namespace ludus::graphics::renderer
 {
 /// Maximum analytic surfaces of one scene, the cooked format's limit. Every query tests each of them, so this is a

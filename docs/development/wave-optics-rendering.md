@@ -1815,7 +1815,7 @@ also source [light vertices](#bidirectional-optical-connections):
   light from next-event estimation's distribution: a point of a sun's disk, the delta
   direction of a directional light without a disk, or the environment's direction.
   Reference captures and the template both importance-sample an environment map
-  ([Sample the environment](render-graph-authoring.md#sample-the-environment)) and sample a constant
+  ([Sample the environment](render-graph-scene-shaders.md#sample-the-environment)) and sample a constant
   environment uniformly.
   These directions do not depend on the receiver, so next-event estimation at the light
   vertex `y_1` proposes the same `t` with the same density.

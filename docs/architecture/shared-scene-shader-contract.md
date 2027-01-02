@@ -1,7 +1,7 @@
 # Shared scene, material and lighting shader contract
 
 Status: initial portable scene-ray interface implemented, October 20, 2026.
-Read [author scene-aware ray shaders](../development/render-graph-authoring.md#author-scene-aware-ray-shaders)
+Read [author scene-aware ray shaders](../development/render-graph-scene-shaders.md)
 for exact delivered manifest fields, signatures, material defaults/errors and
 limits. The remaining design below records the broader shared-interface target;
 its generic capability declarations, arbitrary payload grammar, raster-stage
@@ -43,7 +43,7 @@ when choosing one light at each surface. It does not require recursive callbacks
 A full Scene port binds one immutable extraction generation and selects Geometry,
 Materials and Lights. The delivered editor can expand a direct Scene-to-pipeline
 wire into typed members and preserve a selected subset in the compiled pass.
-See [connect or expand a Scene bundle](../development/render-graph-authoring.md#connect-or-expand-a-scene-bundle)
+See [connect or expand a Scene bundle](../development/render-graph-scene-shaders.md#connect-or-expand-a-scene-bundle)
 for the current groups, dependency rules and canvas workflow. The finer capability
 model below remains a broader target:
 
@@ -89,7 +89,7 @@ and platform evidence; this proposal does not invent unverified new capacities.
 
 ## Mixed geometry queries (proposed v2)
 
-See [the delivered v2 profile](../development/render-graph-authoring.md#query-scenes-through-interface-v2)
+See [the delivered v2 profile](../development/render-graph-scene-shaders.md#query-scenes-through-interface-v2)
 for supported calls. The [Stage 2 proposal](rendering-algorithms.md#resolve-one-choice-or-many)
 uses these hit and exclusion rules when reducing project-defined collections.
 The broader contract below includes proposed extensions.
@@ -170,7 +170,7 @@ a forced failure and an empty representation. Reuse the
 
 The triangle provider and its v1 adapter ship as `scene_query.slang`
 ([issue 3682](https://github.com/The-Ludus-Project/Ludus/issues/3682)); usage is in
-[Query scenes through interface v2](../development/render-graph-authoring.md#query-scenes-through-interface-v2).
+[Query scenes through interface v2](../development/render-graph-scene-shaders.md#query-scenes-through-interface-v2).
 
 | Contract value | Shipped triangle form |
 | --- | --- |
@@ -182,7 +182,7 @@ The triangle provider and its v1 adapter ship as `scene_query.slang`
 
 The analytic provider for spheres, unbounded planes, half-planes and planar masks ships as
 `scene_analytic.slang` ([issue 3684](https://github.com/The-Ludus-Project/Ludus/issues/3684));
-[Trace analytic spheres and planes](../development/render-graph-authoring.md#trace-analytic-spheres-and-planes)
+[Trace analytic spheres and planes](../development/render-graph-scene-shaders.md#trace-analytic-spheres-and-planes)
 owns its conventions, materials and limits. A package names its providers in
 `scene_query_providers`. `TriangleScan` is the full-scan control of the BVH. The
 sphere codec stores three payload words and the plane, half-plane and mask codecs two, so
@@ -195,12 +195,12 @@ tests read that one list. A cooked graph that serves masks declares
 `SCENE_RESOURCE_PLANAR_MASK_QUERIES`; one without the bit refuses a scene with a mask
 before drawing.
 
-The [voxel provider](../development/render-graph-authoring.md#trace-voxel-grids)
+The [voxel provider](../development/render-graph-scene-shaders.md#trace-voxel-grids)
 uses all four payload words for the cell and entered face. The V1 CPU cell
 oracle checks its hierarchical traversal independently. A voxel can emit on
 a hit and has zero probability under the scene light proposal.
 
-The [bounded field provider](../development/render-graph-authoring.md#trace-bounded-distance-fields)
+The [bounded field provider](../development/render-graph-scene-shaders.md#trace-bounded-distance-fields)
 ([issue 3686](https://github.com/The-Ludus-Project/Ludus/issues/3686)) marches
 rounded boxes within an authored step budget. Its codec stores the local position
 in three payload words. An exhausted march or a hit without a normal is a query
@@ -218,7 +218,7 @@ Shared primary interaction resolution between hybrid raster visibility and
 ray-only path tracing ships in `scene_query.slang` and `visibility_buffer.slang`
 ([issue 3687](https://github.com/The-Ludus-Project/Ludus/issues/3687)); usage,
 contract validation and measured Apple M5 Metal parity/cost results are in
-[Share primary interactions between hybrid visibility and ray-only paths](../development/render-graph-authoring.md#share-primary-interactions-between-hybrid-visibility-and-ray-only-paths).
+[Share primary interactions between hybrid visibility and ray-only paths](../development/render-graph-scene-shaders.md#share-primary-interactions-between-hybrid-visibility-and-ray-only-paths).
 
 ## Surface and material values
 
@@ -254,7 +254,7 @@ optional maps use their documented neutral factors; missing required attributes
 or unsupported blended alpha/rough transmission/deformation rejects the scene profile.
 Smooth `Dielectric` and `ThinDielectric` materials enter the profile; the reference
 tracers render their transmission, and so do the render graph templates that
-[treat glass](../development/render-graph-authoring.md#how-the-built-in-templates-treat-glass)
+[treat glass](../development/render-graph-scene-shaders.md#how-the-built-in-templates-treat-glass)
 through `FollowSpecularChain` and `SampleStandardBsdfTransport`. Shaders without
 transmission shade the record's legacy metallic/roughness fields.
 `SceneShaderMaterial::IsAlphaMasked` and `AlphaCutoff` select the existing mask
@@ -605,7 +605,7 @@ area is A, conditional area density is `1/A`; splitting a triangle does not chan
 the group's selection probability or spatial density. A constant environment has
 uniform-sphere directional sampling, density `1/(4*pi)`. An HDR environment is
 sampled in proportion to texel luminance times solid angle
-([Sample the environment](../development/render-graph-authoring.md#sample-the-environment)),
+([Sample the environment](../development/render-graph-scene-shaders.md#sample-the-environment)),
 so its density depends on the direction. Other distributions can be added by
 versioned policy, without changing the meaning of the PDF API.
 

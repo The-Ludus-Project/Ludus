@@ -806,7 +806,7 @@ nearest sampler is unchanged and the pair average costs two loads. The editor's
 [built-in raster preview](../development/editor-workspace.md#earlier-built-in-viewport-profile)
 starts with Fast and saves the View menu choice with navigation. A native World
 render graph filters its Final output with the same edge search through its
-[Antialias node](../development/render-graph-authoring.md#antialias-raster-output),
+[Antialias node](../development/render-graph-scene-shaders.md#antialias-raster-output),
 which the default graph sets to Fast
 ([below](#antialiasing-in-the-default-world-graph)). SDK callers
 select the mode through `LightingOutput` or `RasterViewport::Initialize`, which
@@ -889,7 +889,7 @@ Vulkan. Its values are not recorded here.
 
 The default graph applies the same edge search
 ([spatial_antialiasing.luslh](../../modules/graphics/renderer/shaders/spatial_antialiasing.luslh))
-through its [Antialias node](../development/render-graph-authoring.md#antialias-raster-output).
+through its [Antialias node](../development/render-graph-scene-shaders.md#antialias-raster-output).
 The clustered deferred pass draws its finished image, overlays included, into a
 private RGBA8 image with depth. A fullscreen draw then filters the colour into the
 graph output and copies the depth, so later passes and editor overlays still test
@@ -3350,7 +3350,7 @@ Approximated or Not rendered. `RenderGraphReport::UnrenderedWorldFeatures`
 names the features the World uses and the graph does not draw. The editor
 reports those as a warning, not a rejection. The functions, their limits and the
 editor's table are described under
-[World features](../development/render-graph-authoring.md#world-features).
+[World features](../development/render-graph-scene-shaders.md#world-features).
 
 ### Shared atmospheric environment
 
@@ -5496,7 +5496,7 @@ Reset on any change that alters the sampled integral; changing only display
 exposure need not reset unexposed data. Overlays never enter accumulated radiance.
 Raw, independently sampled accumulation is the validation output; a denoised
 preview is an additional image. The optional graph
-[Denoise operation](../development/render-graph-authoring.md#denoise-ray-output-with-oidn)
+[Denoise operation](../development/render-graph-scene-shaders.md#denoise-ray-output-with-oidn)
 uses OIDN on linear HDR color before display conversion and leaves the accumulation
 unfiltered. Its initial native sharing profile is Metal on Apple silicon. Measure convergence across multiple seeds.
 Nonfinite contributions or broken density invariants invalidate a reference
@@ -5633,7 +5633,7 @@ incompatible material/light/geometry versions. Reflection motion may require hit
 surface motion in addition to the primary surface. A stable camera alone does not
 make a lighting history valid. Bound history memory separately for each view.
 
-The first RT2 effect is the [hybrid shadows template](../development/render-graph-authoring.md#shadow-analytic-lights-with-rays):
+The first RT2 effect is the [hybrid shadows template](../development/render-graph-scene-shaders.md#shadow-analytic-lights-with-rays):
 raster first hits and one shadow ray for each of up to 16 contributing analytic
 lights per pixel. Its regression compares an offscreen blocker's shadow with a
 geometric projection, the default graph's shadow map and the paired RT1 direct
@@ -5763,7 +5763,7 @@ loaded machine.
 
 #### Roughness-aware reflections
 
-The [hybrid reflections template](../development/render-graph-authoring.md#trace-rough-reflections)
+The [hybrid reflections template](../development/render-graph-scene-shaders.md#trace-rough-reflections)
 traces one ray per pixel from the first surface's GGX specular lobe and accumulates
 it. The `[hybrid-reflections]` fixture
 ([`hybrid_reflection_tests.cpp`](../../modules/graphics/renderer/tests/hybrid_reflection_tests.cpp))
@@ -5828,7 +5828,7 @@ pass's GPU time varied between the two runs with the device clock.
 
 #### Bounded one-bounce indirect diffuse
 
-The [hybrid indirect diffuse graph](../development/render-graph-authoring.md#trace-one-diffuse-bounce)
+The [hybrid indirect diffuse graph](../development/render-graph-scene-shaders.md#trace-one-diffuse-bounce)
 estimates the first diffuse interreflection from raster first hits. At the first
 surface it adds one next-event estimate of direct light. At a cosine-weighted
 secondary hit it estimates the next light connection with the diffuse lobe,
@@ -6514,7 +6514,7 @@ resolution before upscaling left aliased shadow edges (bonus slides 79–80). It
 interpolated frames warp with both motion vectors and optical flow, because motion
 vectors miss moving shadows (slides 59–62). Paced presentation adds latency in
 exchange for even intervals (slide 68). Ludus's
-[hybrid shadows](../development/render-graph-authoring.md#shadow-analytic-lights-with-rays)
+[hybrid shadows](../development/render-graph-scene-shaders.md#shadow-analytic-lights-with-rays)
 ray-shadow only the first 16 contributing analytic lights. The stochastic alternative is
 [#3719](https://github.com/The-Ludus-Project/Ludus/issues/3719), and the joint
 reconstruction comparison is [#2480](https://github.com/The-Ludus-Project/Ludus/issues/2480).

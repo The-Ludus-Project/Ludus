@@ -172,7 +172,7 @@ LTC_TABLE_STRIDE = 16
 # Per-job failure summary (LUDUS_GRAPH_FAILURE_BINDING); one uint count per LUDUS_SCENE_FAILURE_* reason.
 FAILURE_SLOT = 14
 FAILURE_STRIDE = 4
-# World-feature tables (renderer_gpu_preview_layout.h; docs/development/render-graph-authoring.md#world-features).
+# World-feature tables (renderer_gpu_preview_layout.h; docs/development/render-graph-scene-shaders.md#world-features).
 # Scene compute kernels bind each float4 table only when they call its scene function, so reflection keeping a slot
 # records the graph's support. Native ray stages reserve slot 11 for their function table and define neither slot.
 AERIAL_PERSPECTIVE_SLOT = 11
@@ -214,7 +214,7 @@ DEFAULT_KERNEL_LINKING = 'Merged'
 # scene_interface.scene_query_providers: the representations interface v2 queries serve, in evaluation order. One
 # triangle provider is required; the packed BVH is the default and the linear scan its full-scan control. "Analytic" adds
 # spheres and unbounded planes, "Voxel" cooked grids and "Field" bounded distance fields. The order never changes a result.
-# docs/development/render-graph-authoring.md#trace-analytic-spheres-and-planes.
+# docs/development/render-graph-scene-shaders.md#trace-analytic-spheres-and-planes.
 TRIANGLE_QUERY_PROVIDERS = ('TriangleBvh', 'TriangleScan')
 ANALYTIC_QUERY_PROVIDER = 'Analytic'
 VOXEL_QUERY_PROVIDER = 'Voxel'

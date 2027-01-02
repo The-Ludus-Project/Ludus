@@ -49,6 +49,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 
 ## Guides and workflows
 
+- [Author scene-aware ray shaders](development/render-graph-scene-shaders.md)
 - [Benchmark scenes and system test suites](development/benchmark-scenes.md)
 - [Best-effort scene import (pbrt-v4, glTF 2.0, OBJ, voxel files)](development/best-effort-scene-import.md)
 - [Browser editor](wiki/guides/browser-editor.md)

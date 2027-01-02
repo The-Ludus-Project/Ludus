@@ -12034,7 +12034,7 @@ void WriteLinearImage(const char* directoryOrNull, const std::string& name, cons
 // the same template cooked from an earlier SDK revision. LUDUS_ENVIRONMENT_SAMPLING_BASELINE names the directory that
 // holds that revision's rg2_compute_ray_tracing_bvh_template.lurgrt; LUDUS_ENVIRONMENT_SAMPLING_IMAGES optionally names
 // one for the linear images. As in the Veach and Guibas template, the first kernel traces and the second shades.
-// Method and recorded results: docs/development/render-graph-authoring.md, "Sample the environment".
+// Method and recorded results: docs/development/render-graph-scene-shaders.md, "Sample the environment".
 TEST_CASE("Measure the environment proposal's error against an earlier template at equal samples and GPU time",
           "[.environment-sampling-benchmark]")
 {

@@ -1486,7 +1486,7 @@ preparation before buffers or the private queue are destroyed. Prefix command
 buffers remain
 retained for error checks. The renderer owns OIDN policy and library objects; RHI
 contains no denoising dependency. Vulkan/browser adapters are unsupported.
-See the [OIDN graph contract](../development/render-graph-authoring.md#denoise-ray-output-with-oidn)
+See the [OIDN graph contract](../development/render-graph-scene-shaders.md#denoise-ray-output-with-oidn)
 for quality, signal and accounting limitations.
 
 ## Native spatial reconstruction

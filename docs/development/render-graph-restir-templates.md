@@ -245,7 +245,7 @@ Repeated application is harmless; a missing helper beside an already-current
 callback is repaired. Failed publication rolls back this operation's writes if
 those bytes have not changed externally. Keep the graph closed during the update,
 then reopen it and rebuild so the editor captures the updated include closure. If the package predates
-named arguments, run [`migrate-arguments`](render-graph-authoring.md#migrate-calls-to-direction-operators) before rebuilding: the
+named arguments, run [`migrate-arguments`](render-graph-scene-shaders.md#migrate-calls-to-direction-operators) before rebuilding: the
 new helpers name the parameters of the package's other copied helpers.
 
 The opt-in native editor test `[.restir-benchmark]` compares baseline/candidate

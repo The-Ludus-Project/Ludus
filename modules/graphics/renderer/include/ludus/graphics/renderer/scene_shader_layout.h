@@ -30,7 +30,7 @@
 
 // Why an invocation failed, recorded by FailSceneQuery with queries.HasFailed. The renderer counts the pixels
 // that latch each reason, so the editor can name the failing check; see
-// docs/development/render-graph-authoring.md, "Explain failed pixels". Reasons below
+// docs/development/render-graph-scene-shaders.md, "Explain failed pixels". Reasons below
 // LUDUS_SCENE_FAILURE_AUTHORED_FIRST are the scene interface's; authored shaders may report their own in
 // [LUDUS_SCENE_FAILURE_AUTHORED_FIRST, LUDUS_SCENE_FAILURE_REASON_COUNT).
 #define LUDUS_SCENE_FAILURE_UNSPECIFIED 0      // A shader set queries.HasFailed without a reason.

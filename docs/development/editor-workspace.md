@@ -1474,7 +1474,7 @@ imported geometry. Like the other presets, apertures need a default World.
 
 An analytic surface is an exact sphere, an unbounded plane, a half-plane or a
 [planar mask](#place-a-planar-mask) without a mesh. It is drawn only by a render graph that declares the
-[`Analytic` query provider](render-graph-authoring.md#trace-analytic-spheres-and-planes).
+[`Analytic` query provider](render-graph-scene-shaders.md#trace-analytic-spheres-and-planes).
 The built-in Raster view and raster graphs omit it.
 
 1. Choose **Add World Preset → Analytic Sphere**, **Analytic Plane** or **Analytic
@@ -1763,7 +1763,7 @@ case and its limits.
 
 The **Mixed geometry** ray template traces the grid natively and displays base
 color plus emission. Surfaces that the World's first directional light does not
-reach are darker. See [Trace voxel grids](render-graph-authoring.md#trace-voxel-grids)
+reach are darker. See [Trace voxel grids](render-graph-scene-shaders.md#trace-voxel-grids)
 for query limits and material behavior. Raster graphs draw the same grid from
 its cached chunk meshes (without duplicating geometry in graphs that trace
 `VoxelGrids` natively).
@@ -1909,7 +1909,7 @@ A Distance Field needs its own entity, without Renderable, Terrain, Aperture,
 Absorbing Medium, Voxel Grid, Analytic Surface or imported geometry. A World holds
 at most 64 of them. The built-in Raster view and Play omit them, and they do not
 collide. See
-[Trace bounded distance fields](render-graph-authoring.md#trace-bounded-distance-fields)
+[Trace bounded distance fields](render-graph-scene-shaders.md#trace-bounded-distance-fields)
 for the convergence and failure rules.
 
 ### Absorbing media
@@ -3100,7 +3100,7 @@ budget that the scene's emissive triangles exceed. Graphs cooked before failure
 reasons name nothing; rebuild them. When the status says the reason is
 unspecified, a shader set `queries.HasFailed` directly: build the graph, and the
 Error List shows a warning at each such line. See
-[Explain failed pixels](render-graph-authoring.md#explain-failed-pixels) for the
+[Explain failed pixels](render-graph-scene-shaders.md#explain-failed-pixels) for the
 reasons and how a shader names its own.
 
 ### Select and transform objects in the World viewport
@@ -3409,7 +3409,7 @@ saved with viewport navigation and defaults to **Fast**. To compare the modes
 on a native World, choose a [built-in debug view such as Debug:
 Albedo](render-graph-authoring.md#world-viewport-output-selector). **Final
 output** and **Play This World** follow the active render graph's
-[Antialias node](render-graph-authoring.md#antialias-raster-output) instead,
+[Antialias node](render-graph-scene-shaders.md#antialias-raster-output) instead,
 which the engine default sets to **Fast**. To change it, customize the default
 graph and edit the node's **Mode** on the graph canvas.
 
@@ -4890,7 +4890,7 @@ pick a directional light in Properties.
 
 Clustered deferred raster configurations draw the whole Atmosphere. A
 ray-traced configuration draws the parts its ray kernels call
-[scene functions](render-graph-authoring.md#world-features) for. Most ray
+[scene functions](render-graph-scene-shaders.md#world-features) for. Most ray
 templates show the sky, without the night sky, and light the scene with it and
 the dimmed Sun, but add no haze. A forward configuration still draws the rest
 of the World. Its background is the World environment, and the linked Sun is
@@ -7255,7 +7255,7 @@ metre right and down. The cooked graph in `tests/sdk_consumer/raster_baseline/la
 has two static raster passes from the same camera and extent. `Main/labels`
 writes the visibility-buffer identity. Alpha is the object's position among the
 World's renderables plus one, RGB is its mesh-local triangle, and the cleared
-background is zero in every channel. The [visibility codec](render-graph-authoring.md#raster-first-hits-and-secondary-rays)
+background is zero in every channel. The [visibility codec](render-graph-scene-shaders.md#raster-first-hits-and-secondary-rays)
 reserves alpha 255 for invalid data. Above 254 renderables the graph rejects
 the extraction before either export and the preview keeps the previous view.
 Reduce the renderables in the view or switch to a configuration without visibility.

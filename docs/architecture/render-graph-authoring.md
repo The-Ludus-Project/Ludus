@@ -953,7 +953,7 @@ within this project. Each default names a root and its exact configuration.
    other legal configurations selectable.
 4. Check the selected configuration's existing target, capability and scene
    contracts. Membership alone cannot guarantee a graph draws every World
-   feature. Retain [World feature reporting](../development/render-graph-authoring.md#world-features)
+   feature. Retain [World feature reporting](../development/render-graph-scene-shaders.md#world-features)
    and existing configuration rules. Explain an unavailable choice and offer
    eligible alternatives. Never silently choose a different root.
 
@@ -2487,7 +2487,7 @@ author declares additive/compositional participation.
 Report Covered, Unsupported (reason and rejected route), Conflicting, or
 IntentionallyExcluded, and Unknown or Pending where the declarations or the
 stream do not settle it. A Scene
-[declares its classes per role](../development/render-graph-authoring.md#declare-scene-domains-per-role).
+[declares its classes per role](../development/render-graph-scene-shaders.md#declare-scene-domains-per-role).
 Ordinary visibility/occlusion culling is an execution
 outcome, not proof of an unsupported layout. Report against graph, scene, view,
 material/schema and capability revisions; streaming/new content invalidates
@@ -2700,7 +2700,7 @@ intersection/visibility queries for authored raygen and closest-hit shaders.
 The delivered scene-ray profile keeps NEE and bounce policy in user shader sources.
 A full Scene connection selects every data group; expanded Geometry, Materials and
 Lights wires retain one scene identity and select the pass's data mask. The
-[authoring guide](../development/render-graph-authoring.md#connect-or-expand-a-scene-bundle)
+[authoring guide](../development/render-graph-scene-shaders.md#connect-or-expand-a-scene-bundle)
 owns the exact delivered workflow and limits.
 
 Define fields, stable IDs, units/defaults, resource kinds and packing policy once
@@ -3587,9 +3587,9 @@ headers are global; unique callback sources occupy distinct namespaces. A job's
 immutable parameters select its callback set without changing shader artifacts
 or descriptor layouts per frame. The extended kernel writes current-frame
 radiance and advances a uint32 counter. Color averaging and its stop limit require
-an explicit [Accumulate node](../development/render-graph-authoring.md#accumulate-ray-samples-explicitly).
+an explicit [Accumulate node](../development/render-graph-scene-shaders.md#accumulate-ray-samples-explicitly).
 Display conversion likewise requires an explicit
-[ToneMap node](../development/render-graph-authoring.md#tone-map-ray-output-explicitly).
+[ToneMap node](../development/render-graph-scene-shaders.md#tone-map-ray-output-explicitly).
 The logical plan retains both operations and their color resource versions;
 execution fuses them into the ray producer in linear-mean, exposure, Reinhard,
 sRGB order before the RGBA8 write. Without ToneMap, the graph clamps linear RGB
@@ -3597,7 +3597,7 @@ at that write. In-place version ownership rejects readers of an intermediate
 raw version alongside a transformed version. This bounded profile accepts ray
 color only; it does not promise a general HDR raster post-processing pipeline.
 
-An [Antialias node](../development/render-graph-authoring.md#antialias-raster-output)
+An [Antialias node](../development/render-graph-scene-shaders.md#antialias-raster-output)
 follows ToneMap for a clustered deferred pass and is fused into it: the plan keeps the
 node, its order and its resource version, and `Pass::Antialiasing` carries the mode. The
 renderer draws the pass into a private image and filters that into the output, so the
@@ -3620,14 +3620,14 @@ two input slots per pass. It is written only when a pass reads an
 [external input](#bind-a-named-read-only-input), so other graphs keep their
 package version and bytes.
 
-A [Switch](../development/render-graph-authoring.md#switch-between-color-inputs)
+A [Switch](../development/render-graph-scene-shaders.md#switch-between-color-inputs)
 selects a one-based color input during graph compilation. Structural validation
 covers all inputs before route selection. Only the selected input creates a
 dependency for this consumer. Its initialized value reaches downstream nodes
 with the original resource version, camera and producer, so Accumulate can
 still fuse into the selected transport. A Switch adds no runtime operation.
 
-Any node can be [disabled](../development/render-graph-authoring.md#disable-a-node).
+Any node can be [disabled](../development/render-graph-scene-shaders.md#disable-a-node).
 The compiler checks the authored graph before resolving requested outputs
 for each instance. It skips disabled effects and descends only into retained
 Subgraphs. Consumers of a disabled output use the paired input's existing
@@ -3831,13 +3831,13 @@ cannot mutate the current job. Replacement scene/camera/extent/generation starts
 fresh storage; RHI retirement protects outstanding producer uses on release.
 Shader code owns bounds and races, including ping-pong choice and zero-history
 handling. This adds no global dispatch synchronization, buffer exports or arbitrary
-compute/raster execution. See the [authoring workflow](../development/render-graph-authoring.md#create-structured-reservoir-buffers).
+compute/raster execution. See the [authoring workflow](../development/render-graph-scene-shaders.md#create-structured-reservoir-buffers).
 
 ## Ray path inspection (proposed)
 
 **Status: the renderer, builder and editor slices are implemented** for one pixel
 at 16 samples. Vulkan parity is established by batch CI. The
-[authoring guide](../development/render-graph-authoring.md#capture-ray-paths-for-inspection)
+[authoring guide](../development/render-graph-scene-shaders.md#capture-ray-paths-for-inspection)
 documents usage. [Decisions](#ray-path-inspection-decisions) records the answers to
 the review's open questions and how the implementation differs from this design.
 
@@ -3895,7 +3895,7 @@ A capture records each `Trace()` call made by a selected invocation:
 | `SourceId` | World extraction identity of the hit, read from the packed triangle words |
 | Rejected candidates | Count of candidates refused by the alpha test before the commit |
 
-Scene shaders can also [report estimator decisions](../development/render-graph-authoring.md#capture-ray-paths-for-inspection).
+Scene shaders can also [report estimator decisions](../development/render-graph-scene-shaders.md#capture-ray-paths-for-inspection).
 The version 2 diagnostic buffer shares the six-word event prefix and the
 22-word record size across rays and decisions. The high bits of the kind word
 identify the active callback. The capture sidecar maps the expanded pass and

@@ -3771,5 +3771,5 @@ is the imported image's final consumer. The ordered graph checks the selected
 aspect's initialization, keeps its raster writer live, orders attachment writes
 before compute loads, and retains the views and backing through completion.
 Color initialization alone does not permit a depth load after depth Discard.
-See [raster first hits](render-graph-authoring.md#raster-first-hits-and-secondary-rays)
+See [raster first hits](render-graph-scene-shaders.md#raster-first-hits-and-secondary-rays)
 for the renderer-owned visibility/depth integration.

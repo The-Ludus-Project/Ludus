@@ -958,7 +958,7 @@ depend on the style setting.
 Each of the three errors has a [fix](#fixes) and names the
 [argument migration](#argument-migration), which rewrites a file or a whole
 project. To upgrade a render graph copied from an older SDK, follow
-[Migrate calls to direction operators](../../development/render-graph-authoring.md#migrate-calls-to-direction-operators).
+[Migrate calls to direction operators](../../development/render-graph-scene-shaders.md#migrate-calls-to-direction-operators).
 
 Built-in functions take positional arguments, except that the
 [atomic operations](#resources-and-bindings) also have labels. Most lower to the Slang intrinsic of the same name.
@@ -1321,7 +1321,7 @@ the place, the reason and the owner or manual fix:
 
 Three tools use it. [`luslc migrate`](#luslc) takes files, the
 [language server](#language-server) offers it at a call or for the open file, and
-[`ludus render-graph migrate-arguments`](../../development/render-graph-authoring.md#migrate-calls-to-direction-operators)
+[`ludus render-graph migrate-arguments`](../../development/render-graph-scene-shaders.md#migrate-calls-to-direction-operators)
 migrates a project's render graph, including one copied from a template.
 
 ## Resources and bindings
@@ -2188,7 +2188,7 @@ The SDK scene header documents `TestVisibility` this way: pass a `SurfaceHit` as
 `SpawnSurfaceRay`'s offset, an `EdgeHit` for a checked diffraction point on a
 mesh edge, or `originWorld` for an exact free point; all take
 an `IncidentLightSample` or a legacy `LightSample`. See
-[Choose a visibility receiver](../../development/render-graph-authoring.md#choose-a-visibility-receiver).
+[Choose a visibility receiver](../../development/render-graph-scene-shaders.md#choose-a-visibility-receiver).
 
 `luslc_tests` checks the scene header's overloads for positional, named,
 reordered and mixed calls, unfinished calls, a nested call, a line with
@@ -2371,7 +2371,7 @@ wrapper includes `scene_shader.slang` before any callback:
   `SampleSceneWeightedIndex`;
 - the failure reasons as LUSL constants (`SCENE_FAILURE_AUTHORED_FIRST`, ...).
 
-See [Migrate existing shader draws](../../development/render-graph-authoring.md#migrate-existing-shader-draws)
+See [Migrate existing shader draws](../../development/render-graph-scene-shaders.md#migrate-existing-shader-draws)
 for the call replacements in existing Slang and LUSL projects.
 
 It includes `foundation_math.luslh`. A scene-interface program includes

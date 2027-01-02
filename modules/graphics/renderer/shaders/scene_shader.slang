@@ -13,7 +13,7 @@
 // 12.6 (https://pbr-book.org/4ed/Light_Sources/Light_Interface), for separating source selection from incident
 // sampling and distinguishing delta mass from solid-angle density. Ludus uses packed scene indices and addressed
 // draws. See docs/architecture/renderer-systems.md#unified-light-discovery-and-incident-sampling.
-// World features (graphics::renderer::WorldFeature; docs/development/render-graph-authoring.md#world-features). A
+// World features (graphics::renderer::WorldFeature; docs/development/render-graph-scene-shaders.md#world-features). A
 // renderer-owned table backs each feature's function. The scene ray wrapper defines a table's slot only for kernels
 // that can bind it, and reflection keeps the table exactly when the kernel calls the function, which is how the
 // builder records the graph's support. Without the slot each function keeps its plain behaviour. The tables come

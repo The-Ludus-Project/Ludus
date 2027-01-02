@@ -146,7 +146,7 @@ graph; it adds no structure and no preparation work. The kernel shares its node
 walk and float32 port of Woop, Benthin and Wald's watertight triangle test with the
 [GPU-compute RT1 reference](../architecture/renderer-systems.md#gpu-compute-reference)
 (`ray_bvh_traversal.slang`, which reads nodes through `ray_bvh_nodes.slang`, shared
-with the [line query](render-graph-authoring.md#find-the-visible-parts-of-a-segment)). Its ray interval is closed: a hit exactly at the
+with the [line query](render-graph-scene-shaders.md#find-the-visible-parts-of-a-segment)). Its ray interval is closed: a hit exactly at the
 maximum distance is accepted, and equal-distance hits keep the lowest packed
 triangle. Candidates pass the same fixed-mip material alpha acceptance as the other
 strategies. Each ray's traversal stack holds 64 nodes, and the builder's 48-level
@@ -282,7 +282,7 @@ the reference path tracers unchanged.
 ## Resolve proposals by scene role
 
 Use this form in a manifest v2 compute program when the implementation depends
-on the [declared Scene classes](render-graph-authoring.md#declare-scene-domains-per-role). For example,
+on the [declared Scene classes](render-graph-scene-shaders.md#declare-scene-domains-per-role). For example,
 admit `Opaque` and `Analytic` receivers and give the program this binding.
 
 ```json
@@ -1029,7 +1029,7 @@ to scene generation, camera, extent or reservoir layout. A previous-frame resour
 is the persistent allocation's contents; do not draw a cyclic edge back into the
 same frame's first pass.
 
-Without an [Accumulate node](render-graph-authoring.md#accumulate-ray-samples-explicitly), this profile
+Without an [Accumulate node](render-graph-scene-shaders.md#accumulate-ray-samples-explicitly), this profile
 executes every frame and presents that frame's radiance without color averaging. `launch.SampleIndex` is a bit-preserved
 32-bit invocation counter that starts at zero with each new scene job and wraps;
 it is not a persistent-buffer validity flag. `HasPendingSamples()` stays true for
@@ -1521,7 +1521,7 @@ is owned by a node, as in a graph that has only scene compute passes.
 ```
 
 The function has the ray-generation signature and the whole
-[scene shader API](render-graph-authoring.md#read-surfaces-sample-sources-and-trace-visibility):
+[scene shader API](render-graph-scene-shaders.md#read-surfaces-sample-sources-and-trace-visibility):
 
 ```slang
 float3 ShadeSceneInfo(SceneContext scene, RayLaunch launch, inout RayQueryContext queries)
@@ -1584,7 +1584,7 @@ surfaces make the same undoable document edit, and **Save** publishes it.
    makes the node a generic draft again with `[1, 1, 1]` group size and
    dimensions.
 3. Connect the Scene node's `scene` output to `scene`, or use
-   [Expand Scene Bundle](render-graph-authoring.md#connect-or-expand-a-scene-bundle) to connect only
+   [Expand Scene Bundle](render-graph-scene-shaders.md#connect-or-expand-a-scene-bundle) to connect only
    some members. Connect the active camera's `view` output to `view`.
 4. In **Writable Resources**, add the RGBA8Unorm color row with **Clear**/**Store**,
    and up to two **Buffer** rows with **Load**/**Store**. Connect them as for a

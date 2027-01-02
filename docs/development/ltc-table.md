@@ -398,7 +398,7 @@ Metal buffers in declaration order rather than by the declared slot.
 
 Render-graph shaders request the table with `"polygonal_light_sampling": true`
 in the ray technique's `scene_interface`
-([authoring](render-graph-authoring.md#select-the-interface-in-the-manifest)).
+([authoring](render-graph-scene-shaders.md#select-the-interface-in-the-manifest)).
 The graph wrapper then defines the binding as slot 13 and includes
 `ltc_table.slang` before the authored callbacks, which call `LookupSpecularLtc`
 directly. The renderer

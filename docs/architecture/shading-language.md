@@ -741,7 +741,7 @@ unrelated identifiers such as `outgoingWorld`.
    label that keeps a prefix its parameter dropped names that parameter, so
    `render-graph migrate-arguments` also upgrades projects copied before the SDK
    parameters were renamed
-   ([upgrade steps](../development/render-graph-authoring.md#migrate-calls-to-direction-operators)).
+   ([upgrade steps](../development/render-graph-scene-shaders.md#migrate-calls-to-direction-operators)).
 
 #### Const parameters
 

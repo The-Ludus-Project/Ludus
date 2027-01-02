@@ -331,11 +331,11 @@
 #define LUDUS_GRAPH_FAILURE_WORD_BYTES 4
 #define LUDUS_GRAPH_FAILURE_BYTES (LUDUS_GRAPH_FAILURE_WORDS * LUDUS_GRAPH_FAILURE_WORD_BYTES)
 
-// World-feature tables (graphics::renderer::WorldFeature; docs/development/render-graph-authoring.md#world-features).
-// The renderer binds each read-only float4 table only to a scene compute kernel whose reflection keeps its slot, which
-// happens exactly when the kernel calls the scene function that reads it. Native ray stages reserve slot 11 for their
-// function table and bind neither. Both tables live in the job's scene buffer at a
-// LUDUS_GRAPH_WORLD_TABLE_ALIGNMENT_BYTES-aligned offset, after the scene words.
+// World-feature tables (graphics::renderer::WorldFeature;
+// docs/development/render-graph-scene-shaders.md#world-features). The renderer binds each read-only float4 table only
+// to a scene compute kernel whose reflection keeps its slot, which happens exactly when the kernel calls the scene
+// function that reads it. Native ray stages reserve slot 11 for their function table and bind neither. Both tables live
+// in the job's scene buffer at a LUDUS_GRAPH_WORLD_TABLE_ALIGNMENT_BYTES-aligned offset, after the scene words.
 //
 // Aerial perspective, read by ApplyAerialPerspective: a header of LUDUS_AERIAL_PERSPECTIVE_HEADER_WORDS words (word 0
 // x = 1 when present, 0 omits the haze; word 1 xyz = outward up; word 2 xyz = unit direction toward the Sun), then two

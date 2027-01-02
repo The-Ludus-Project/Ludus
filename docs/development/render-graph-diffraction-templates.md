@@ -473,7 +473,7 @@ count here. Test them with `TestRayVisibility`.
 | Cooked scenes | Intervals from v25 and contours from [LUSCN v26](../architecture/content-resources.md#typed-source-materials-luscn-v7). A scene without a mask keeps its earlier version and bytes |
 | Ray graphs with the `Analytic` provider | Yes, through interface v2. Graphs built before masks refuse the World and ask for a build |
 | Virtual detector, CPU and GPU | Up to four unbounded edges. Finite contours report unmodelled geometry. The detector itself exists only in the Editor and is not cooked |
-| Raster passes, CPU reference capture, wave power | No, as for [every analytic surface](render-graph-authoring.md#trace-analytic-spheres-and-planes) |
+| Raster passes, CPU reference capture, wave power | No, as for [every analytic surface](render-graph-scene-shaders.md#trace-analytic-spheres-and-planes) |
 
 Limits:
 

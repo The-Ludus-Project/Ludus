@@ -261,7 +261,7 @@ The independent shadow and coherent-sum checks run with
 [Invocation → Ray traversal](../development/render-graph-ray-passes.md#reuse-ray-callbacks-in-compute-pipelines)
 to compare TriangleLoop and ComputeBvh. Record [CPU and GPU profiling](../development/editor-workspace.md#recording-cpu-and-gpu-profiling).
 
-For a raster pass, [inspect camera culling](../development/render-graph-authoring.md#see-how-one-object-takes-part)
+For a raster pass, [inspect camera culling](../development/render-graph-scene-shaders.md#see-how-one-object-takes-part)
 and use **Show in World** to locate the receiver. The
 [host preparation program](rendering-algorithms.md#raster-camera-preparation)
 can replace receiver selection without changing the shadow or ray domain.
@@ -291,7 +291,7 @@ role list. A field without sharp features can still block light.
 ### Light transport
 
 **Today.** Open a [compute ray graph](../development/render-graph-templates.md#use-the-compute-ray-tracing-template),
-edit its shading program and [capture ray paths](../development/render-graph-authoring.md#capture-ray-paths-for-inspection)
+edit its shading program and [capture ray paths](../development/render-graph-scene-shaders.md#capture-ray-paths-for-inspection)
 for a pixel. Select a sample and bounce to inspect the graph's recorded
 estimator terms, probabilities, weights and termination. The details identify
 the manifest program, expanded pass and frozen revision.
@@ -367,7 +367,7 @@ compare overlapping physical regions on grids without shared cell centres.
 ### Reconstruction
 
 **Today.** Compare a raw accumulated output with a supported
-[Denoise route](../development/render-graph-authoring.md#denoise-ray-output-with-oidn),
+[Denoise route](../development/render-graph-scene-shaders.md#denoise-ray-output-with-oidn),
 [replay one frozen raw input through two reconstruction routes](../development/editor-workspace.md#replay-one-raw-input-through-two-reconstruction-routes)
 in Capture images → **Reconstruction comparison** (with synchronized pixel
 inspection across input, output and residual, SHA-256 source-byte verification,
@@ -397,9 +397,9 @@ selected configuration. Hand the applied plan and limits to the SDK consumer.
 ### Technical artist
 
 **Today.** Use [World Lists → Materials](../development/editor-workspace.md#browse-a-worlds-material-resources)
-to find shared assignments and [World features](../development/render-graph-authoring.md#world-features)
+to find shared assignments and [World features](../development/render-graph-scene-shaders.md#world-features)
 to understand a preview limitation. Right-click an object and choose
-[Show Render Participation](../development/render-graph-authoring.md#see-how-one-object-takes-part)
+[Show Render Participation](../development/render-graph-scene-shaders.md#see-how-one-object-takes-part)
 to follow its primary, shadow and reflection participation into the graph and
 back. The panel separates an intentionally excluded object, an approximation, a
 culled primary and an unsupported role, and repairs the Scene's declaration

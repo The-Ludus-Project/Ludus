@@ -5,7 +5,7 @@
 // recorded hits in later passes. Every scene compute program receives this file through scene_shader.slang;
 // the caller passes the render-graph Buffer that holds the records (for example resources.Hits.Words), sized with
 // PRIMARY_HIT_RECORD_BYTES per pixel. See
-// docs/development/render-graph-authoring.md#share-primary-hit-records-between-passes. Thanks to Samuli Laine, Tero
+// docs/development/render-graph-scene-shaders.md#share-primary-hit-records-between-passes. Thanks to Samuli Laine, Tero
 // Karras and Timo Aila, "Megakernels Considered Harmful: Wavefront Path Tracing on GPUs", HPG 2013,
 // https://doi.org/10.1145/2492045.2492060 : their stage split motivates generating hits and shading them in separate
 // kernels. These records cover every pixel; there are no ray queues or compaction. Thanks to Christopher A. Burns and

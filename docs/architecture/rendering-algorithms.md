@@ -11,7 +11,7 @@ that can move behind the camera and still cast a shadow.
 
 This page owns the composition and planning decisions. Names and examples
 below describe proposed contracts. For shipping syntax use the
-[authoring guide](../development/render-graph-authoring.md#author-scene-aware-ray-shaders).
+[authoring guide](../development/render-graph-scene-shaders.md).
 The current [custom traversal](../development/render-graph-ray-passes.md#reuse-ray-callbacks-in-compute-pipelines)
 still returns a packed World triangle. Adding a new traversal flag alone
 cannot represent this scene.
@@ -53,7 +53,7 @@ for the example of integrating light sampling and continuation in one loop.
 
 The [exclusive direction proposal](../development/render-graph-ray-passes.md#bind-a-direction-proposal)
 supports [nested role and class resolution](../development/render-graph-ray-passes.md#resolve-proposals-by-scene-role)
-for scene compute. [Mixed query collections](../development/render-graph-authoring.md#reduce-mixed-scene-queries)
+for scene compute. [Mixed query collections](../development/render-graph-scene-shaders.md#reduce-mixed-scene-queries)
 bind the built-in surface and blocker reducers. Editor inspection below remains proposed.
 
 A researcher supplies a second
@@ -67,9 +67,9 @@ requires a different implementation for each boundary representation.
 | Available in the authoring guide | Stage 2 extends it to |
 | --- | --- |
 | [Exclusive triangle traversal slots](../development/render-graph-ray-passes.md#bind-triangle-query-providers) and their component dependencies | [A project direction proposal with paired density evaluation](../development/render-graph-ray-passes.md#bind-a-direction-proposal) in shader manifest v2 |
-| [Scene query v2](../development/render-graph-authoring.md#query-scenes-through-interface-v2) with a finite list of built-in representations | Independently authored providers and reducers over admitted data |
-| [Scene roles](../development/render-graph-authoring.md#declare-scene-domains-per-role) and [empty raster work](../development/render-graph-authoring.md#empty-work) in direct, ordered and merged execution | Effect checks for other operations and custom reducers |
-| [Matched primary visibility](../development/render-graph-authoring.md#share-primary-interactions-between-hybrid-visibility-and-ray-only-paths) and [separate detector power](../development/render-graph-diffraction-templates.md#measure-a-field-on-a-virtual-detector) | Checked composition of estimates of a common measurement |
+| [Scene query v2](../development/render-graph-scene-shaders.md#query-scenes-through-interface-v2) with a finite list of built-in representations | Independently authored providers and reducers over admitted data |
+| [Scene roles](../development/render-graph-scene-shaders.md#declare-scene-domains-per-role) and [empty raster work](../development/render-graph-scene-shaders.md#empty-work) in direct, ordered and merged execution | Effect checks for other operations and custom reducers |
+| [Matched primary visibility](../development/render-graph-scene-shaders.md#share-primary-interactions-between-hybrid-visibility-and-ray-only-paths) and [separate detector power](../development/render-graph-diffraction-templates.md#measure-a-field-on-a-virtual-detector) | Checked composition of estimates of a common measurement |
 
 A project can implement operations over data it can already read. A new
 World storage format, acceleration build command or GPU binding still needs
@@ -101,7 +101,7 @@ The table shows one admissible result of the offline build.
 | Requirement | Participating implementations | Combination |
 | --- | --- | --- |
 | One direction proposal at a scattering vertex | The selected material proposal or the project proposal | Bind exactly one sample and replay pair for this call |
-| Closest surface along a continuation ray | One of triangle scan or BVH, plus analytic and bounded field queries | Minimum accepted world distance with the [v2 identity rules](../development/render-graph-authoring.md#query-scenes-through-interface-v2) |
+| Closest surface along a continuation ray | One of triangle scan or BVH, plus analytic and bounded field queries | Minimum accepted world distance with the [v2 identity rules](../development/render-graph-scene-shaders.md#query-scenes-through-interface-v2) |
 | Visibility of a connection | Every admitted blocker class, including the field | Any certified blocker within the segment |
 | Optical boundary candidates | Mesh feature extraction and analytic screen contours | Ordered union by physical feature identity with explicit seam ownership |
 
@@ -284,10 +284,10 @@ its `Component` dependencies. The build generates and lowers one concrete LUSL
 entry per binding and checks conformance, role, stage, profiles, declared
 resources against reflected engine calls, and the specialization budget. The
 pass cooks as a `Custom` traversal, so the runtime format is unchanged.
-[Scene compute collections](../development/render-graph-authoring.md#reduce-mixed-scene-queries)
+[Scene compute collections](../development/render-graph-scene-shaders.md#reduce-mixed-scene-queries)
 bind engine-owned representations per role in manifest v2. Projects can also
 keep the shared manifest list `scene_query_providers`
-([Trace analytic spheres and planes](../development/render-graph-authoring.md#trace-analytic-spheres-and-planes)).
+([Trace analytic spheres and planes](../development/render-graph-scene-shaders.md#trace-analytic-spheres-and-planes)).
 
 Here is a proposed slot binding for the worked example. The names are local
 to the package. This is design notation, **not accepted JSON**.
@@ -416,12 +416,12 @@ intact. Record the reason and saved work for each skipped operation. In the
 Editor expose the dependency path, covered and excluded counts, active
 provider and suggested repair at the affected node, including modal Details.
 Canvas and Properties share validation, undo and save. Preserve the accepted
-draft on error. See the [World feature disclosure](../development/render-graph-authoring.md#world-features).
+draft on error. See the [World feature disclosure](../development/render-graph-scene-shaders.md#world-features).
 
 **Implemented** ([#3685](https://github.com/The-Ludus-Project/Ludus/issues/3685)):
 receiver, blocker, surface and boundary intent on the Scene node, checked at
 build time and reported per object at runtime. Its rules and limits are in
-[Declare scene domains per role](../development/render-graph-authoring.md#declare-scene-domains-per-role).
+[Declare scene domains per role](../development/render-graph-scene-shaders.md#declare-scene-domains-per-role).
 Intent per primitive, provider or detector remains proposed.
 
 ### Updating a prepared generation
@@ -480,7 +480,7 @@ table can refit instance bounds after a transform edit. A content update
 rebuilds the raster snapshot. Neither a failed reload nor a pending update
 replaces the drawing generation's results. In-flight views keep their own
 packets. Overlays, foliage, light views and ray queries retain independent
-traversal. The [Editor inspector](../development/render-graph-authoring.md#see-how-one-object-takes-part)
+traversal. The [Editor inspector](../development/render-graph-scene-shaders.md#see-how-one-object-takes-part)
 looks up the drawing extraction on demand.
 
 #### Reproduce the comparison
@@ -595,7 +595,7 @@ explicitly selects that model.
 **Implemented** ([#3686](https://github.com/The-Ludus-Project/Ludus/issues/3686)):
 one bounded field, a rounded box, that keeps its occlusion role while its edges
 are excluded or reported as unsupported. See
-[Trace bounded distance fields](../development/render-graph-authoring.md#trace-bounded-distance-fields).
+[Trace bounded distance fields](../development/render-graph-scene-shaders.md#trace-bounded-distance-fields).
 
 For [slice sampling](../development/render-graph-templates.md#sample-a-directional-luminaire-with-slice-sampling),
 first choose the random variable and measure. Sampling the emitter point
@@ -638,8 +638,8 @@ of any scene wavelength scale used to make edge diffraction visible.
 1. Retain a floating-point image of the pinhole samples. Specify the
    conversion from scene radiance to the linear input energy per cell,
    including the pixel footprint and the chosen exposure convention.
-   The current ray dispatch fuses [accumulation](../development/render-graph-authoring.md#accumulate-ray-samples-explicitly)
-   and [tone mapping](../development/render-graph-authoring.md#tone-map-ray-output-explicitly).
+   The current ray dispatch fuses [accumulation](../development/render-graph-scene-shaders.md#accumulate-ray-samples-explicitly)
+   and [tone mapping](../development/render-graph-scene-shaders.md#tone-map-ray-output-explicitly).
    A spatial pass needs an explicit resource before display conversion.
 2. Sum complex amplitudes across the pupil for **one** input point, then
    square the magnitude to obtain its intensity point-spread function.

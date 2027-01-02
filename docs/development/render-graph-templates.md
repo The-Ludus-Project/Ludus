@@ -138,7 +138,7 @@ pass.
 | `primary` | `main_shaders/primary.slang` (`TracePrimaryHit`) | Call `TraceAndStorePrimaryHit`: draw a subpixel jitter, trace the camera ray and write the hit record. Returns `float3(0)`. | One surface query |
 | `shade` | `main_shaders/shade.slang` (`ShadeRecordedHit`) | Rebuild the recorded surface with `LoadPrimaryHitSurface`, then return the surface emission plus one light sample: `SampleLight` chooses and samples it, `TestVisibility` traces the shadow ray from the surface, and `EvaluateStandardBsdf` weights it. A miss returns `EvaluateEnvironment`. | One visibility query |
 
-The passes share the engine's [primary hit records](render-graph-authoring.md#share-primary-hit-records-between-passes):
+The passes share the engine's [primary hit records](render-graph-scene-shaders.md#share-primary-hit-records-between-passes):
 `primary` calls `TraceAndStorePrimaryHit` and `shade` calls `LoadPrimaryHitSurface`,
 which restores the incoming ray, distance and front-face flag on the reconstructed hit.
 The shade pass shows the magenta error color for a record from another sample, a
@@ -375,9 +375,10 @@ The **Tiled vbuffer NEE — many-light direct lighting** template (`tiled-vbuffe
 amortizes emitter importance over screen tiles. Scoring every emitter triangle for
 every pixel costs O(emissive triangles) per sample; this template scores each emitter
 once per 16 × 16 tile and leaves the pixel an O(log emitters) CDF lookup. Create it from
-**New Render Graph → Template**, the CLI command above, or **Apply Configuration
+**New Render Graph → Template**, the
+[CLI command](render-graph-scene-shaders.md#raster-first-hits-and-secondary-rays), or **Apply Configuration
 Template...** (also in Quick Add), which inserts the `TiledVbufferNee` configuration with
-the [visibility template ports](render-graph-authoring.md#raster-first-hits-and-secondary-rays).
+the [visibility template ports](render-graph-scene-shaders.md#raster-first-hits-and-secondary-rays).
 
 The library holds the visibility raster producer, one `table` **Buffer**
 (`bytes_per_pixel: 32`, `extent: "RenderSize"`) and three visibility-driven ray
@@ -1328,7 +1329,7 @@ Scope and limits. Lines are chords of one emitter triangle in one direction;
 chords across coplanar triangles and the paper's solid-angle strategy are not part
 of this template. The paper's second line direction and MIS with BSDF samples are in
 the [point-and-line template](#combine-point-and-line-samples). Line queries walk
-the packed BVH ([Find the visible parts of a segment](render-graph-authoring.md#find-the-visible-parts-of-a-segment)),
+the packed BVH ([Find the visible parts of a segment](render-graph-scene-shaders.md#find-the-visible-parts-of-a-segment)),
 but the template's rays use `TriangleLoop`, which scans every triangle, so for large
 scenes set each pass's `invocation.traversal` to `ComputeBvh`.
 

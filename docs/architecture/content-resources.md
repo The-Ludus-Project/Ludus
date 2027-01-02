@@ -651,7 +651,7 @@ index and the local-to-world transform. World assembly selects v21 only when the
 World has an enabled Analytic Surface. The decoder rejects a zero or repeated
 identity, an unknown kind, a missing material and a transform without an inverse.
 Scene bounds omit planes. See
-[Trace analytic spheres and planes](../development/render-graph-authoring.md#trace-analytic-spheres-and-planes).
+[Trace analytic spheres and planes](../development/render-graph-scene-shaders.md#trace-analytic-spheres-and-planes).
 
 LUSCN v20 appends one little-endian binary32 tile width in metres to every
 material after any program or spectrum. World assembly selects v20 only
