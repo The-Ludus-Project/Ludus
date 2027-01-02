@@ -1,0 +1,152 @@
+{
+  "version": 1,
+  "schema": "ludus.world.default.v1",
+  "entities": [
+    {
+      "id": "4cb4c8cc-2560-5667-8155-12ded9457e6c",
+      "name": "Knife",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 0,
+          "z": 0,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "analyticSurface": {
+          "shape": "halfPlane",
+          "enabled": true,
+          "r": 0.8,
+          "g": 0.8,
+          "b": 0.8,
+          "metallic": 0,
+          "roughness": 0.5
+        }
+      }
+    },
+    {
+      "id": "7f58bbe8-0279-5dae-82a0-b5477ad61ade",
+      "name": "Point source",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 0,
+          "z": 0.5,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "light": {
+          "kind": "point",
+          "enabled": true,
+          "r": 1,
+          "g": 1,
+          "b": 1,
+          "intensity": 0.5,
+          "startsOffInPlay": false,
+          "range": 10,
+          "innerAngle": 25,
+          "outerAngle": 30
+        }
+      }
+    },
+    {
+      "id": "2881d1f4-6843-5dbd-bec8-55c733cd17e7",
+      "name": "Virtual Detector",
+      "components": {
+        "transform": {
+          "x": 0,
+          "y": 0,
+          "z": -1,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "virtualDetector": {
+          "enabled": true,
+          "width": 0.8,
+          "height": 0.8,
+          "columns": 1,
+          "rows": 1,
+          "footprint": 1,
+          "wavelength": 0.005,
+          "geometry": "blockOnly"
+        }
+      }
+    },
+    {
+      "id": "b5f3321c-4b35-4715-b17c-179adb074357",
+      "name": "Receiver",
+      "components": {
+        "transform": {
+          "x": -0.55,
+          "y": 0,
+          "z": -0.1,
+          "rx": 90,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "renderable": {
+          "mesh": "mesh.plane",
+          "texture": "",
+          "visible": true,
+          "r": 0.25,
+          "g": 0.55,
+          "b": 0.9,
+          "metallic": 0,
+          "roughness": 0.6,
+          "coverage": {
+            "mode": "opaque",
+            "values": {
+              "Mask.Threshold": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "88522538-5a62-4587-ba4f-b81675f31c77",
+      "name": "Off-camera blocker",
+      "components": {
+        "transform": {
+          "x": 0.25,
+          "y": 0,
+          "z": 0.25,
+          "rx": 0,
+          "ry": 0,
+          "rz": 0,
+          "sx": 1,
+          "sy": 1,
+          "sz": 1
+        },
+        "distanceField": {
+          "halfX": 0.01,
+          "halfY": 0.025,
+          "halfZ": 0.001,
+          "radius": 0,
+          "maximumSteps": 256,
+          "enabled": true,
+          "excludeDiffraction": true,
+          "r": 0.8,
+          "g": 0.3,
+          "b": 0.2,
+          "metallic": 0,
+          "roughness": 0.6
+        }
+      }
+    }
+  ]
+}
