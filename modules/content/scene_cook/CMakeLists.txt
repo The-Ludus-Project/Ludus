@@ -243,7 +243,8 @@ if(LUDUS_BUILD_TESTS)
         LUDUS_TEST_SCENES_DIR="${PROJECT_SOURCE_DIR}/tests/scenes")
     target_link_libraries(ludus_scene_import_tests PRIVATE
         Ludus::GameplayCamera Ludus::SceneCook Ludus::SceneFormat Ludus::Resources Ludus::FoundationMath Ludus::FoundationStrings
-        Ludus::FoundationThreading Ludus::ContentVoxel ludus_voxel_golden_corpus ludus_test_files Catch2::Catch2WithMain)
+        Ludus::FoundationThreading Ludus::ContentVoxel ludus_voxel_golden_corpus ludus_stb_image ludus_test_files
+        Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_scene_import_tests)
     ludus_enable_test_exceptions(ludus_scene_import_tests)
     add_test(NAME ludus_scene_import_tests COMMAND ludus_scene_import_tests)

@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <stb_image_config.h>
 
 namespace
 {
@@ -226,4 +227,264 @@ TEST_CASE("JPEG baseline and progressive match an independent decoder", "[scene_
         CHECK(DecodeImage(name, AsBytes(std::string_view(bytes).substr(0, 40)), image, message) ==
               ImageResult::Invalid);
     }
+}
+
+namespace
+{
+/// Decode `bytes` and check that the decoder kept none of its own memory.
+ImageResult DecodeReleasingMemory(std::string_view bytes, DecodedImage& outImage)
+{
+    std::string_view message;
+    const ImageResult result = DecodeImage("image", AsBytes(bytes), outImage, message);
+    CHECK(ludus_stbi_get_live_bytes() == 0);
+    // A rejected image names the cause.
+    CHECK((result == ImageResult::Ok || message.empty() == false));
+    return result;
+}
+
+void AppendBigEndian(std::string& inoutBytes, uint32 value)
+{
+    for (const uint32 shift : {24U, 16U, 8U, 0U})
+    {
+        inoutBytes.push_back(static_cast<char>((value >> shift) & 0xFFU));
+    }
+}
+
+/// Append a PNG chunk. The checksum stays zero because stb_image does not read it.
+void AppendPngChunk(std::string& inoutBytes, std::string_view type, std::string_view data)
+{
+    AppendBigEndian(inoutBytes, static_cast<uint32>(data.size()));
+    inoutBytes.append(type);
+    inoutBytes.append(data);
+    AppendBigEndian(inoutBytes, 0);
+}
+
+struct PngCase
+{
+    const char* Name;
+    uint32 Width;
+    uint8 Depth;
+    uint8 ColourType;
+    std::string_view Palette;
+    std::string_view Transparency;
+    /// One scanline without its filter byte.
+    std::string_view Scanline;
+    /// Expected RGBA8 texels; empty when the file must be rejected.
+    std::string_view Expected;
+};
+
+/// One-row PNG whose zlib stream is a single stored block.
+std::string MakePng(const PngCase& png)
+{
+    std::string header;
+    AppendBigEndian(header, png.Width);
+    AppendBigEndian(header, 1);
+    header.push_back(static_cast<char>(png.Depth));
+    header.push_back(static_cast<char>(png.ColourType));
+    header.append(3, '\0');
+    const uint32 length = static_cast<uint32>(png.Scanline.size()) + 1;
+    std::string stream("\x78\x01\x01", 3);
+    stream.push_back(static_cast<char>(length));
+    stream.push_back('\0');
+    stream.push_back(static_cast<char>(~length));
+    stream.push_back('\xFF');
+    stream.push_back('\0');
+    stream.append(png.Scanline);
+    AppendBigEndian(stream, 0);
+    std::string bytes("\x89PNG\r\n\x1a\n", 8);
+    AppendPngChunk(bytes, "IHDR", header);
+    if (png.Palette.empty() == false)
+    {
+        AppendPngChunk(bytes, "PLTE", png.Palette);
+    }
+    if (png.Transparency.empty() == false)
+    {
+        AppendPngChunk(bytes, "tRNS", png.Transparency);
+    }
+    AppendPngChunk(bytes, "IDAT", stream);
+    AppendPngChunk(bytes, "IEND", {});
+    return bytes;
+}
+
+template <usize Size>
+constexpr std::string_view Literal(const char (&text)[Size])
+{
+    return {text, Size - 1};
+}
+} // namespace
+
+TEST_CASE("Progressive JPEG decodes to the same pixels as its baseline encoding", "[scene_cook][images]")
+{
+    // stb_image 2.34 as tagged rejects or corrupts these files: its end-of-data test ignores
+    // the bits that are still buffered. Ludus pins a later revision with the fix.
+    struct Pair
+    {
+        const char* Baseline;
+        const char* Progressive;
+    };
+    for (const Pair& pair : {Pair{"images/pattern-baseline.jpg", "images/pattern-progressive.jpg"},
+                             Pair{"images/pattern-restart-baseline.jpg", "images/pattern-restart-progressive.jpg"}})
+    {
+        INFO(pair.Progressive);
+        DecodedImage baseline;
+        DecodedImage progressive;
+        REQUIRE(DecodeReleasingMemory(ReadFileText(GetFixture(pair.Baseline)), baseline) == ImageResult::Ok);
+        REQUIRE(DecodeReleasingMemory(ReadFileText(GetFixture(pair.Progressive)), progressive) == ImageResult::Ok);
+        REQUIRE(progressive.Width == baseline.Width);
+        REQUIRE(progressive.Height == baseline.Height);
+        REQUIRE(progressive.Texels.GetSize() == baseline.Texels.GetSize());
+        usize differentBytes = 0;
+        for (usize i = 0; i < baseline.Texels.GetSize(); ++i)
+        {
+            differentBytes += progressive.Texels[i] != baseline.Texels[i] ? 1 : 0;
+        }
+        CHECK(differentBytes == 0);
+    }
+}
+
+TEST_CASE("Damaged JPEG data is rejected and releases decoder memory", "[scene_cook][images]")
+{
+    constexpr usize END_MARKER_BYTES = 2;
+    for (const char* name : {"images/pattern-baseline.jpg",
+                             "images/pattern-progressive.jpg",
+                             "images/pattern-restart-baseline.jpg",
+                             "images/pattern-restart-progressive.jpg"})
+    {
+        INFO(name);
+        const std::string bytes = ReadFileText(GetFixture(name));
+        const std::string_view complete(bytes);
+        REQUIRE(complete.size() > END_MARKER_BYTES);
+        DecodedImage image;
+        // Every truncation fails, including one that removes only the end-of-image marker.
+        usize acceptedTruncations = 0;
+        for (usize length = 0; length < complete.size(); ++length)
+        {
+            acceptedTruncations += DecodeReleasingMemory(complete.substr(0, length), image) == ImageResult::Ok ? 1 : 0;
+        }
+        CHECK(acceptedTruncations == 0);
+        // 0x02 is a reserved marker code.
+        std::string reserved(complete.substr(0, complete.size() - END_MARKER_BYTES));
+        reserved.append("\xFF\x02\x00\x02\xFF\xD9", 6);
+        CHECK(DecodeReleasingMemory(reserved, image) == ImageResult::Invalid);
+        // Bytes after the end-of-image marker stay harmless.
+        CHECK(DecodeReleasingMemory(bytes + std::string(16, '\0'), image) == ImageResult::Ok);
+        // A damaged byte may still decode. It must neither leak nor leave the declared bounds.
+        for (usize i = 0; i < bytes.size(); ++i)
+        {
+            std::string damaged = bytes;
+            damaged[i] = static_cast<char>(damaged[i] ^ 0x5A);
+            (void)DecodeReleasingMemory(damaged, image);
+        }
+    }
+}
+
+TEST_CASE("PNG colour types and depths convert to RGBA8", "[scene_cook][images]")
+{
+    const PngCase cases[] = {
+        {"1-bit gray",
+         4,
+         1,
+         0,
+         {},
+         {},
+         Literal("\xA0"),
+         Literal("\xFF\xFF\xFF\xFF\x00\x00\x00\xFF\xFF\xFF\xFF\xFF\x00\x00\x00\xFF")},
+        {"2-bit gray", 2, 2, 0, {}, {}, Literal("\x60"), Literal("\x55\x55\x55\xFF\xAA\xAA\xAA\xFF")},
+        {"4-bit gray", 2, 4, 0, {}, {}, Literal("\x1E"), Literal("\x11\x11\x11\xFF\xEE\xEE\xEE\xFF")},
+        {"8-bit gray with a transparent value",
+         2,
+         8,
+         0,
+         {},
+         Literal("\x00\x07"),
+         Literal("\x07\x08"),
+         Literal("\x07\x07\x07\x00\x08\x08\x08\xFF")},
+        {"16-bit gray", 1, 16, 0, {}, {}, Literal("\x12\xFF"), Literal("\x12\x12\x12\xFF")},
+        {"8-bit gray and alpha", 1, 8, 4, {}, {}, Literal("\x20\x30"), Literal("\x20\x20\x20\x30")},
+        {"8-bit RGB", 1, 8, 2, {}, {}, Literal("\x01\x02\x03"), Literal("\x01\x02\x03\xFF")},
+        {"16-bit RGBA", 1, 16, 6, {}, {}, Literal("\x11\x00\x22\x00\x33\x00\x44\x00"), Literal("\x11\x22\x33\x44")},
+        {"2-bit palette with partial transparency",
+         2,
+         2,
+         3,
+         Literal("\x01\x02\x03\x04\x05\x06"),
+         Literal("\x40"),
+         Literal("\x10"),
+         Literal("\x01\x02\x03\x40\x04\x05\x06\xFF")},
+        {"4-bit RGB is not a PNG format", 1, 4, 2, {}, {}, Literal("\x12\x30"), {}},
+        {"16-bit palette is not a PNG format", 1, 16, 3, Literal("\x01\x02\x03"), {}, Literal("\x00\x00"), {}},
+        {"palette image without a palette", 1, 8, 3, {}, {}, Literal("\x00"), {}},
+        {"scanline shorter than the declared width", 4, 8, 2, {}, {}, Literal("\x01\x02\x03"), {}},
+    };
+    for (const PngCase& png : cases)
+    {
+        INFO(png.Name);
+        DecodedImage image;
+        const ImageResult result = DecodeReleasingMemory(MakePng(png), image);
+        if (png.Expected.empty() == true)
+        {
+            CHECK(result == ImageResult::Invalid);
+            continue;
+        }
+        REQUIRE(result == ImageResult::Ok);
+        CHECK(image.Width == png.Width);
+        CHECK(image.Height == 1);
+        REQUIRE(image.Texels.GetSize() == png.Expected.size());
+        for (usize i = 0; i < png.Expected.size(); ++i)
+        {
+            INFO("byte " << i);
+            CHECK(image.Texels[i] == static_cast<uint8>(png.Expected[i]));
+        }
+    }
+}
+
+TEST_CASE("Radiance images may change from RLE to flat scanlines", "[scene_cook][images]")
+{
+    constexpr usize WIDTH = 8;
+    std::string bytes(Literal("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 8\n"
+                              "\x02\x02\x00\x08"
+                              "\x88\x10\x88\x20\x88\x30\x88\x88"));
+    for (usize x = 0; x < WIDTH; ++x)
+    {
+        bytes.append(Literal("\x40\x50\x60\x88"));
+    }
+    DecodedLightingImage image;
+    std::string_view message;
+    REQUIRE(DecodeLightingImage("mixed.hdr", {AsBytes(bytes).data(), bytes.size()}, image, message) == ImageResult::Ok);
+    CHECK(ludus_stbi_get_live_bytes() == 0);
+    REQUIRE(image.Height == 2);
+    REQUIRE(image.Rgb.GetSize() == WIDTH * 2 * LIGHTING_IMAGE_CHANNEL_COUNT);
+    // The shared exponent 0x88 makes one mantissa step 1.0; values are bin centres.
+    const float32 rows[2][LIGHTING_IMAGE_CHANNEL_COUNT] = {{16.5F, 32.5F, 48.5F}, {64.5F, 80.5F, 96.5F}};
+    for (usize i = 0; i < image.Rgb.GetSize(); ++i)
+    {
+        INFO("value " << i);
+        CHECK(image.Rgb[i] == rows[i / (WIDTH * LIGHTING_IMAGE_CHANNEL_COUNT)][i % LIGHTING_IMAGE_CHANNEL_COUNT]);
+    }
+}
+
+TEST_CASE("The stb_image allocator accounts for every live byte", "[scene_cook][images]")
+{
+    constexpr usize SMALL_BYTES = 100;
+    constexpr usize LARGE_BYTES = 1000;
+    REQUIRE(ludus_stbi_get_live_bytes() == 0);
+    // Requests above the live limit, and sizes that would overflow with the header, fail unaccounted.
+    for (const usize size : {LUDUS_STBI_MAX_LIVE_BYTES, LUDUS_STBI_MAX_LIVE_BYTES + 1, ~usize{0}})
+    {
+        CHECK(ludus_stbi_malloc(size) == nullptr);
+        CHECK(ludus_stbi_get_live_bytes() == 0);
+    }
+    void* blockOrNull = ludus_stbi_malloc(SMALL_BYTES);
+    REQUIRE(blockOrNull != nullptr);
+    CHECK(ludus_stbi_get_live_bytes() == SMALL_BYTES);
+    static_cast<uint8*>(blockOrNull)[SMALL_BYTES - 1] = 7;
+    // A refused growth leaves the block and its accounting intact.
+    CHECK(ludus_stbi_realloc(blockOrNull, LUDUS_STBI_MAX_LIVE_BYTES) == nullptr);
+    CHECK(ludus_stbi_get_live_bytes() == SMALL_BYTES);
+    void* grownOrNull = ludus_stbi_realloc(blockOrNull, LARGE_BYTES);
+    REQUIRE(grownOrNull != nullptr);
+    CHECK(static_cast<uint8*>(grownOrNull)[SMALL_BYTES - 1] == 7);
+    CHECK(ludus_stbi_get_live_bytes() == LARGE_BYTES);
+    ludus_stbi_free(grownOrNull);
+    CHECK(ludus_stbi_get_live_bytes() == 0);
 }
