@@ -320,6 +320,7 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     // Disabled authored lights stay listed, and switchable, beside the imported ones.
     inoutScene.LightBinding = authored.LightBinding;
     inoutScene.LightFixtures = authored.LightFixtures;
+    inoutScene.FixtureGlowLights = authored.FixtureGlowLights;
     inoutScene.LightNames = authored.LightNames;
     // Keep the cooked placement (including any fixture transform) and restore only the optical metadata.
     inoutScene.LightWavelengthsWorld = authored.LightWavelengthsWorld;
@@ -2070,6 +2071,15 @@ bool RenderScene::Load(const QString& root,
         {
             hasAuthoredLighting = true;
             const QJsonObject values = Values(entity, lightBinding);
+            const QJsonObject fixtureLight = components.value(QStringLiteral("light")).toObject();
+            const QString glowFixture = fixtureLight.value(WORLD_LIGHT_FIXTURE_MESH).toString();
+            if (world.HasBuiltInSchema() == true && glowFixture.isEmpty() == false &&
+                fixtureLight.value(WORLD_LIGHT_FIXTURE_GLOW).toBool() == true)
+            {
+                candidate.FixtureGlowLights.insert(glowFixture, ComputeSourceId(id));
+                assetsIdentity +=
+                    QJsonDocument(QJsonObject{{WORLD_LIGHT_FIXTURE_GLOW, glowFixture}}).toJson(QJsonDocument::Compact);
+            }
             // A light attached to a hidden fixture mesh is hidden with it; the fixture has no cooked placement.
             const bool isFixtureHidden = hiddenSceneEntities.contains(
                 components.value(QStringLiteral("light")).toObject().value(WORLD_LIGHT_FIXTURE_MESH).toString());
@@ -3368,6 +3378,23 @@ float64 RenderScene::MeterDirectionalIlluminance(math::Vector3 upWorld) const no
         }
     }
     return illuminance;
+}
+
+bool RenderScene::IsFixtureGlowDark(const QString& entityId) const noexcept
+{
+    const QHash<QString, uint64>::const_iterator link = FixtureGlowLights.constFind(entityId);
+    if (link == FixtureGlowLights.constEnd())
+    {
+        return false;
+    }
+    for (uint32 index = 0; index < AuthoredLights.Count; ++index)
+    {
+        if (AuthoredLights.Lights[index].SourceId == link.value())
+        {
+            return AuthoredLights.Lights[index].Intensity <= 0;
+        }
+    }
+    return true;
 }
 
 bool RenderScene::ShouldUseEmptyWorldView() const noexcept

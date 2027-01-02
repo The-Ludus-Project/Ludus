@@ -538,6 +538,90 @@ TEST_CASE("A hidden mesh takes its collider and attached fixture light with it",
     CHECK(hidden.LightFixtures.isEmpty() == true);
 }
 
+TEST_CASE("One light drives a lamp's glow, and a hidden, disabled or copied light keeps the link valid",
+          "[editor][world][lighting][fixture-glow]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    WorldDocument document;
+    LoadShaftWorld(document);
+    QString error;
+    const QString lamp = QStringLiteral("shaft");
+    const QJsonObject shaft = document.Entity(lamp);
+    QJsonObject placement = ReadWorldSceneSlot(shaft);
+    placement.insert(QStringLiteral("emission_mode"), QStringLiteral("display_only"));
+    REQUIRE(document.Edit(lamp,
+                          shaft.value(QStringLiteral("components")).toObject(),
+                          shaft.value(QStringLiteral("name")).toString(),
+                          error,
+                          &placement) == true);
+    const ludus::foundation::identity::EntropySource entropy = ludus::platform::GetSystemEntropySource();
+    const auto editLight = [&document, &error](const QString& key, const QJsonObject& values) {
+        const QJsonObject entity = document.Entity(key);
+        QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+        QJsonObject light = components.value(QStringLiteral("light")).toObject();
+        for (QJsonObject::const_iterator value = values.constBegin(); value != values.constEnd(); ++value)
+        {
+            light.insert(value.key(), value.value());
+        }
+        components.insert(QStringLiteral("light"), light);
+        return document.Edit(key, components, entity.value(QStringLiteral("name")).toString(), error);
+    };
+    const auto readLight = [&document](const QString& key) {
+        return document.Entity(key)
+            .value(QStringLiteral("components"))
+            .toObject()
+            .value(QStringLiteral("light"))
+            .toObject();
+    };
+    QString driver;
+    QString other;
+    REQUIRE(CreateWorldObject(document, entropy, QStringLiteral("Point Light"), driver, error) == true);
+    REQUIRE(CreateWorldObject(document, entropy, QStringLiteral("Spot Light"), other, error) == true);
+    REQUIRE(editLight(driver, {{WORLD_LIGHT_FIXTURE_MESH, lamp}}) == true);
+    REQUIRE(editLight(other, {{WORLD_LIGHT_FIXTURE_MESH, lamp}}) == true);
+    const auto findGlowLight = [&directory, &document, &error, &lamp]() {
+        RenderScene scene;
+        REQUIRE(RenderScene::Load(directory.path(), document, scene, error, false) == true);
+        return scene.FixtureGlowLights.value(lamp);
+    };
+    // The glow is constant by default. A disabled light still drives its lamp, which is then dark.
+    CHECK(findGlowLight() == 0);
+    REQUIRE(editLight(driver, {{WORLD_LIGHT_FIXTURE_GLOW, true}}) == true);
+    CHECK(findGlowLight() == ComputeEntitySourceId(driver));
+    REQUIRE(editLight(driver, {{QStringLiteral("enabled"), false}}) == true);
+    CHECK(findGlowLight() == ComputeEntitySourceId(driver));
+    REQUIRE(editLight(driver, {{QStringLiteral("enabled"), true}}) == true);
+
+    // A second driver is refused. The message names both lights, the lamp and the repair.
+    const QJsonObject accepted = document.Draft();
+    CHECK(editLight(other, {{WORLD_LIGHT_FIXTURE_GLOW, true}}) == false);
+    for (const QString& name : {document.Entity(driver).value(QStringLiteral("name")).toString(),
+                                document.Entity(other).value(QStringLiteral("name")).toString(),
+                                shaft.value(QStringLiteral("name")).toString(),
+                                QStringLiteral("Clear Glow follows light")})
+    {
+        CAPTURE(name.toStdString(), error.toStdString());
+        CHECK(error.contains(name) == true);
+    }
+    CHECK(document.Draft() == accepted);
+
+    // A copied light stays on the original lamp without taking over its glow.
+    QString copy;
+    REQUIRE(document.DuplicateEntity(entropy, error, driver, copy) == true);
+    CHECK(readLight(copy).value(WORLD_LIGHT_FIXTURE_MESH).toString() == lamp);
+    CHECK(readLight(copy).value(WORLD_LIGHT_FIXTURE_GLOW).toBool() == false);
+    CHECK(readLight(driver).value(WORLD_LIGHT_FIXTURE_GLOW).toBool() == true);
+    // A lamp copied with its light keeps its own link.
+    QStringList copies;
+    const bool hasCopied = document.DuplicateEntities(entropy, {driver, lamp}, copies, error);
+    INFO(error.toStdString());
+    REQUIRE(hasCopied == true);
+    REQUIRE(copies.size() == 2);
+    CHECK(readLight(copies[0]).value(WORLD_LIGHT_FIXTURE_MESH).toString() == copies[1]);
+    CHECK(readLight(copies[0]).value(WORLD_LIGHT_FIXTURE_GLOW).toBool() == true);
+}
+
 TEST_CASE("The entity list eye and context menu hide an imported mesh from the World viewport",
           "[editor][world][visibility]")
 {

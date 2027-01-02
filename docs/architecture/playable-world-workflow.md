@@ -816,6 +816,22 @@ The entity's scene objects have `staticCollider: false`, because the cells colli
 instead. A snapshot holds at most 16 grids and 128 MiB of cells, and no cooked
 lighting. Without a colliding grid, the snapshot keeps its earlier version.
 
+### Lamps that follow a light
+
+A World with a lamp whose
+[glow follows its light](../development/editor-workspace.md#make-a-lamps-glow-follow-its-light)
+is written as version 17. It has every member of version 16, with `null` for those
+the World does not use. Without voxel grids, `voxelGrids` is `null` and
+`sceneBytes` is the size of the LUSCN payload when cooked lighting follows it, or
+`null`.
+
+The lamp's `objects` record adds `glowLightSourceId`, the `lightSourceId` of the
+light as a decimal string. The decoder rejects a record that names no light in
+`entities`, belongs to a material that is not Display-only, or appears in an older
+version. A light that is disabled is absent from the LUSCN payload, and its lamp is
+dark. Objects without the member, and every object of an older version, keep a
+constant glow. Other Worlds keep their earlier version.
+
 The redistributable acceptance fixture uses SceneCook's CC0 `gltf/maps` source. It checks a
 moved instance, mapped material textures, lighting, spawn identity and collider membership
 through the runtime decoder. The installed-SDK game and relocated Release qualification

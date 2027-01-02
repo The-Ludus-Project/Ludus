@@ -652,6 +652,10 @@ struct RenderGraphItem final
     foundation::float32 FoliageLodPixels = 0;
     /// Optional wind deformation profile for FoliageOrNull. Trunks set IsAnchored = true.
     FoliageWindProfile FoliageWind{};
+    /// Share of the emission that this item's Display-only materials show in the scene-material raster profiles, in
+    /// [0,1]. Other values are rejected. Physical emission ignores it, because its mesh lights would not follow.
+    /// Belongs to the Lights revision, so a lamp can follow its light without a new geometry or shadow generation.
+    foundation::float32 DisplayEmissionScale = 1;
 };
 /// @brief Lets a large ray scene read the borrowed inputs of one RenderGraph::Update after Update returns.
 ///
@@ -795,10 +799,11 @@ enum class RenderGraphCoveragePolicy : foundation::uint8
 /// exact immutable mesh/texture content can still reuse the graph-local cache.
 struct RenderGraphSceneRevisions final
 {
-    foundation::uint64 Geometry = 0;    ///< Mesh attributes, topology and slot mapping.
-    foundation::uint64 Instances = 0;   ///< Transforms, exclusions, coverage, per-draw values and analytic surfaces.
-    foundation::uint64 Materials = 0;   ///< Material values, assignments, samplers and texture content.
-    foundation::uint64 Lights = 0;      ///< Complete analytic light set and its authored values.
+    foundation::uint64 Geometry = 0;  ///< Mesh attributes, topology and slot mapping.
+    foundation::uint64 Instances = 0; ///< Transforms, exclusions, coverage, per-draw values and analytic surfaces.
+    foundation::uint64 Materials = 0; ///< Material values, assignments, samplers and texture content.
+    /// Complete analytic light set, its authored values and every item's DisplayEmissionScale.
+    foundation::uint64 Lights = 0;
     foundation::uint64 Environment = 0; ///< Constant/HDR environment values and image content.
     /// Compare domain identities; this does not compare source bytes or validate caller promises.
     [[nodiscard]] LUDUS_INLINE bool operator==(const RenderGraphSceneRevisions&) const noexcept = default;

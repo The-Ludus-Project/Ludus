@@ -19,6 +19,9 @@ namespace ludus::editor
 class WorldDocument;
 struct RenderScene;
 inline constexpr QLatin1StringView WORLD_LIGHT_FIXTURE_MESH{"fixtureMesh"};
+/// Whether the displayed glow of the light's Fixture mesh follows the light's current brightness. Absent means
+/// constant.
+inline constexpr QLatin1StringView WORLD_LIGHT_FIXTURE_GLOW{"fixtureGlow"};
 /// Create an editable analytic light and set the selected imported slot to Display-only in one World undo step.
 /// The initial position and photometry are estimated from the presented mesh. Failure preserves the World.
 [[nodiscard]] bool CreateWorldSubstituteLight(WorldDocument& inoutWorld,

@@ -94,6 +94,13 @@ struct PlayerLightFlicker final
     gameplay::world::LightFlicker Settings; ///< Authored flicker settings.
 };
 
+/// A Display-only lamp whose glow follows one authored light. At most one record names each object.
+struct PlayerFixtureGlow final
+{
+    foundation::usize ObjectIndex = 0;    ///< Index into the decoded scene's objects.
+    foundation::uint64 LightSourceId = 0; ///< Stable source identifier. The scene omits a light authored as disabled.
+};
+
 /// Fluid settings applied to one object in the decoded scene.
 struct PlayerFluidSurface final
 {
@@ -165,6 +172,8 @@ struct PlayableSnapshot final
     /// Analytic sources whose authored light component disables raster shadow casting.
     foundation::Array<foundation::uint64> RasterUnshadowedLightIds;
     foundation::Array<PlayerLightFlicker> LightFlickers; ///< Flickering lights.
+    foundation::Array<PlayerFixtureGlow>
+        FixtureGlows; ///< Lamps that dim with their light; the others keep a constant glow.
     foundation::Array<PlayerFluidSurface> FluidSurfaces; ///< Fluid surface settings.
     /// Collidable voxel grids. Their scene objects are not in ColliderObjects: the cells collide.
     foundation::Array<PlayerVoxelGrid> VoxelGrids;

@@ -3915,7 +3915,8 @@ void WorldWorkspace::addMaterialGroup()
         mode->addItem(QStringLiteral("Display-only"), QStringLiteral("display_only"));
         mode->setCurrentIndex(mode->findData(scene.value(QStringLiteral("emission_mode")).toString()));
         mode->setToolTip(QStringLiteral("Display-only keeps the authored glow in direct Raster views. "
-                                        "It emits no light in reflections, bakes, or reference views."));
+                                        "It emits no light in reflections, bakes, or reference views. To dim the glow "
+                                        "with a linked light, select the light and turn on Glow follows light."));
         connect(mode, &QComboBox::currentIndexChanged, this, &WorldWorkspace::markInspectorPending);
         Fields_.insert(key, mode);
         AddInspectorRow(*rows, QStringLiteral("Emission mode"), *mode);
@@ -6271,6 +6272,10 @@ void WorldWorkspace::RenderInspector()
                 refresh();
             }
         }
+        if (Document_.HasBuiltInSchema() == true && cid == QStringLiteral("light"))
+        {
+            configureFixtureGlowField(*group, *rows);
+        }
         if (IsBuiltInWorld(Document_) == true && cid == RENDERABLE_COMPONENT)
         {
             addCoverageRows(cid, GetWorldCoverageKey(), values.value(GetWorldCoverageKey()), *group, *rows);
@@ -6655,9 +6660,11 @@ void WorldWorkspace::Changed(const QString& message)
     const QWidget* lengthOrNull =
         cycleOrNull != nullptr ? Fields_.value(FieldKey(lightComponent, WORLD_DAY_LENGTH)) : nullptr;
     const bool canEditDayLength = cycleOrNull == nullptr || cycleOrNull->isChecked() == true;
+    const QWidget* glowOrNull = Fields_.value(FieldKey(lightComponent, QString(WORLD_LIGHT_FIXTURE_GLOW)));
     for (QWidget* field : Fields_)
     {
-        field->setEnabled(canEditSingleFields == true && (field != lengthOrNull || canEditDayLength == true));
+        field->setEnabled(canEditSingleFields == true && (field != lengthOrNull || canEditDayLength == true) &&
+                          (field != glowOrNull || mCanDriveFixtureGlow == true));
     }
     if (mPropertyEditorOrNull != nullptr)
     {
@@ -7038,6 +7045,48 @@ void WorldWorkspace::configureProbeVolumeFields(QWidget& inoutGroup,
                                     isCountsLayout == false && isAuthoredLayout == true && isCoverageLimited == true);
         };
     connect(layoutOrNull, &QComboBox::currentIndexChanged, summary, refresh);
+    refresh();
+}
+
+void WorldWorkspace::configureFixtureGlowField(QWidget& inoutGroup, QFormLayout& inoutRows)
+{
+    const QString light = QStringLiteral("light");
+    QComboBox* fixtureOrNull =
+        qobject_cast<QComboBox*>(Fields_.value(FieldKey(light, QString(WORLD_LIGHT_FIXTURE_MESH))));
+    QCheckBox* glowOrNull = qobject_cast<QCheckBox*>(Fields_.value(FieldKey(light, QString(WORLD_LIGHT_FIXTURE_GLOW))));
+    if (fixtureOrNull == nullptr || glowOrNull == nullptr)
+    {
+        return;
+    }
+    // Name of the other light that drives each lamp.
+    QHash<QString, QString> otherDrivers;
+    for (const QJsonValue entry : Document_.Draft().value(QStringLiteral("entities")).toArray())
+    {
+        const QJsonObject entity = entry.toObject();
+        const QJsonObject values = entity.value(QStringLiteral("components")).toObject().value(light).toObject();
+        if (Document_.GetEntityKey(entity) != Selected_ && values.value(WORLD_LIGHT_FIXTURE_GLOW).toBool() == true)
+        {
+            otherDrivers.insert(values.value(WORLD_LIGHT_FIXTURE_MESH).toString(),
+                                entity.value(QStringLiteral("name")).toString());
+        }
+    }
+    const QString help = glowOrNull->toolTip();
+    QFormLayout* rows = &inoutRows;
+    const auto refresh = [this, fixtureOrNull, glowOrNull, rows, otherDrivers, help]() {
+        const QString fixture = fixtureOrNull->currentData().toString();
+        const QString driver = fixture.isEmpty() == true ? QString() : otherDrivers.value(fixture);
+        rows->setRowVisible(glowOrNull, fixture.isEmpty() == false);
+        // A checked box stays enabled, so a conflict can be cleared here.
+        mCanDriveFixtureGlow = driver.isEmpty() == true || glowOrNull->isChecked() == true;
+        glowOrNull->setEnabled(mCanDriveFixtureGlow);
+        glowOrNull->setToolTip(driver.isEmpty() == true
+                                   ? help
+                                   : QStringLiteral("“%1” already drives this lamp's glow. Clear Glow follows light on "
+                                                    "that light to use this one.")
+                                         .arg(driver));
+    };
+    connect(fixtureOrNull, &QComboBox::currentIndexChanged, &inoutGroup, refresh);
+    connect(glowOrNull, &QCheckBox::toggled, &inoutGroup, refresh);
     refresh();
 }
 

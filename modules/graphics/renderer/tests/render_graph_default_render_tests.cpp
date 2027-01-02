@@ -40,6 +40,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 using namespace ludus::foundation;
 using namespace ludus::graphics::renderer::testing;
@@ -925,6 +926,149 @@ TEST_CASE("Deferred scenes that share materials and G-buffers draw the same pixe
                           pixels[0].GetData() + (step - 1) * PIXEL_BYTES,
                           PIXEL_BYTES) != 0);
     }
+}
+
+TEST_CASE("A Display-only glow follows its item's scale without new geometry, shadow maps or mesh lights",
+          "[render-graph][clustered-deferred][gpu]")
+{
+    GraphGpuFixture fixture;
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    const auto settle = [&fixture](rhi::RasterStatus status) -> rhi::RasterStatus {
+        constexpr usize POLL_ATTEMPTS = 10000;
+        for (usize attempt = 0; attempt < POLL_ATTEMPTS && status == rhi::RasterStatus::Pending; ++attempt)
+        {
+            threading::SleepFor(timing::Milliseconds(1));
+            status = fixture.Graph.Poll();
+        }
+        return status;
+    };
+    REQUIRE(settle(fixture.Graph.Initialize(fixture.Device, package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
+            rhi::RasterStatus::Ready);
+    // Two lamps of one black, emissive material: only their glow reaches the camera.
+    constexpr usize LAMP_COUNT = 2;
+    const StaticArray<math::Vector3, 3> normals{{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}}};
+    renderer::RenderGraphMesh& mesh = fixture.Meshes[0];
+    mesh.Geometry.Normals = normals.GetData();
+    const uint32 materialIndex = 0;
+    mesh.MaterialBindings = {&materialIndex, 1};
+    renderer::SceneShaderMaterial material;
+    material.BaseColor = {};
+    material.Emission = {0.6F, 0.4F, 0.2F};
+    material.IsEmissionTwoSided = true;
+    material.IsEmissionDisplayOnly = true;
+    StaticArray<renderer::RenderGraphItem, LAMP_COUNT> lamps{};
+    for (usize lamp = 0; lamp < LAMP_COUNT; ++lamp)
+    {
+        lamps[lamp] = fixture.Items[0];
+        lamps[lamp].SourceId = lamp + 1;
+        lamps[lamp].MeshToWorld.Translation = {lamp == 0 ? -0.5F : 0.5F, 0, 0};
+    }
+    renderer::SceneShaderInputs inputs;
+    inputs.Materials = {&material, 1};
+    renderer::Renderer compositor;
+    REQUIRE(compositor.Initialize(fixture.Device, programs.ColorVertex, programs.ColorFragment) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(compositor.InitializeViews(shaders::renderer_composite::Vertex(),
+                                       shaders::renderer_composite::Fragment()) == rhi::RasterStatus::Ready);
+    renderer::ViewMapping mapping;
+    REQUIRE(renderer::ResolveViewMapping({WIDTH, HEIGHT, renderer::ScreenFit::Stretch},
+                                         {0, 0, WIDTH, HEIGHT},
+                                         WIDTH,
+                                         HEIGHT,
+                                         mapping) == rhi::RasterStatus::Ready);
+    rhi::TextureHandle texture;
+    rhi::TextureAspect aspect;
+    REQUIRE(fixture.Graph.GetExportAllocation(0, texture, aspect) == rhi::RasterStatus::Ready);
+    renderer::Presentation presentation;
+    REQUIRE(compositor.PreparePresentation(texture, mapping, presentation) == rhi::RasterStatus::Ready);
+    renderer::RenderGraphSceneRevisions revisions{1, 1, 1, 1, 1};
+    uint64 sceneRevision = 0;
+    const auto update = [&]() {
+        renderer::RenderGraphReport report;
+        ++sceneRevision;
+        return settle(fixture.Graph.Update({fixture.Meshes.GetData(), fixture.Meshes.GetSize()},
+                                           {lamps.GetData(), lamps.GetSize()},
+                                           {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                           sceneRevision,
+                                           renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                           report,
+                                           &inputs,
+                                           sceneRevision,
+                                           revisions));
+    };
+    const auto render = [&]() {
+        REQUIRE(rhi::BeginFrame(fixture.Device, fixture.Surface) == rhi::DeviceStatus::Ready);
+        REQUIRE(fixture.Graph.Encode(fixture.Surface) == rhi::RasterStatus::Ready);
+        REQUIRE(compositor.DrawPresentation(presentation) == rhi::RasterStatus::Ready);
+        rhi::SubmissionToken completion;
+        REQUIRE(rhi::EndFrame(fixture.Device, completion) == rhi::RasterStatus::Ready);
+        const rhi::RasterStatus confirmed = fixture.Graph.ConfirmSubmission(completion);
+        REQUIRE((confirmed == rhi::RasterStatus::Ready || confirmed == rhi::RasterStatus::Pending));
+        REQUIRE(rhi::backend::ReadHeadlessPixels(MakeSpan(fixture.Pixels)) == true);
+    };
+    const usize linked = GetPixel(WIDTH / 4, HEIGHT / 2);
+    const usize constant = GetPixel(WIDTH * 3 / 4, HEIGHT / 2);
+    REQUIRE(update() == rhi::RasterStatus::Ready);
+    render();
+    const StaticArray<uint8, PIXEL_BYTES> authored = fixture.Pixels;
+    REQUIRE(authored[linked] > 0);
+    REQUIRE(authored[linked] == authored[constant]);
+    const renderer::RenderGraphSceneResourceReport before = fixture.Graph.GetReport().Resources;
+    const uint64 shadowRevision = fixture.Graph.GetSkyVisibilityReport().Revision;
+    uint8 previous = authored[linked];
+    for (const float32 scale : {0.5F, 0.2F, 0.0F})
+    {
+        CAPTURE(scale);
+        lamps[0].DisplayEmissionScale = scale;
+        ++revisions.Lights;
+        REQUIRE(update() == rhi::RasterStatus::Ready);
+        render();
+        CHECK(fixture.Pixels[linked] < previous);
+        CHECK(fixture.Pixels[constant] == authored[constant]);
+        previous = fixture.Pixels[linked];
+    }
+    CHECK(previous == 0);
+    // A rejected scale keeps the drawable scene.
+    for (const float32 scale : {-0.5F, 1.5F, std::numeric_limits<float32>::quiet_NaN()})
+    {
+        lamps[0].DisplayEmissionScale = scale;
+        ++revisions.Lights;
+        CHECK(update() == rhi::RasterStatus::InvalidDescription);
+        render();
+        CHECK(fixture.Pixels[linked] == previous);
+    }
+    // The full scale restores every pixel.
+    lamps[0].DisplayEmissionScale = 1;
+    ++revisions.Lights;
+    REQUIRE(update() == rhi::RasterStatus::Ready);
+    render();
+    CHECK(fixture.Pixels == authored);
+    const renderer::RenderGraphSceneResourceReport after = fixture.Graph.GetReport().Resources;
+    CHECK(after.CreatedMeshes == before.CreatedMeshes);
+    CHECK(after.MeshLightPolygons == 0);
+    CHECK(after.MeshLightShadowCasters == 0);
+    CHECK(after.MeshLightBytes == before.MeshLightBytes);
+    CHECK(fixture.Graph.GetSkyVisibilityReport().Revision == shadowRevision);
+    // A whole scene preparation applies the same scale as the light-only update.
+    lamps[0].DisplayEmissionScale = 0.5F;
+    ++revisions.Lights;
+    REQUIRE(update() == rhi::RasterStatus::Ready);
+    render();
+    const StaticArray<uint8, PIXEL_BYTES> dimmed = fixture.Pixels;
+    ++revisions.Instances;
+    ++revisions.Materials;
+    REQUIRE(update() == rhi::RasterStatus::Ready);
+    render();
+    CHECK(fixture.Pixels == dimmed);
+    // Physical emission lights the scene through mesh lights, so the scale leaves it alone.
+    material.IsEmissionDisplayOnly = false;
+    ++revisions.Materials;
+    REQUIRE(update() == rhi::RasterStatus::Ready);
+    render();
+    CHECK(fixture.Pixels[linked] == authored[linked]);
 }
 
 TEST_CASE("forward-lit reuses immutable assets and preserves the drawable scene on rejection",

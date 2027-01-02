@@ -221,6 +221,10 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
                         : color.W < OPAQUE_ALPHA      ? renderer::RenderGraphMaterial::Transparent
                                                       : renderer::RenderGraphMaterial::Opaque;
         item.SurfaceTint = object.Tint;
+        if (extraction.Scene.IsFixtureGlowDark(object.Id) == true)
+        {
+            item.DisplayEmissionScale = 0;
+        }
         uint32 resolvedMaterial = object.Surface < 0 ? untexturedMaterial : static_cast<uint32>(object.Surface);
         if (object.Surface < 0 && object.HasAuthoredResponse == true &&
             materialSource == RenderGraphMaterialSource::World)

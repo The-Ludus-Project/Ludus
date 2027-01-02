@@ -27,7 +27,7 @@ struct ForwardSceneReuse final
 {
     /// The published generation, when its casters are unchanged; its finished shadow maps are kept.
     const ForwardSceneGeneration* MatchingCastersOrNull = nullptr;
-    /// Whether only light values differ from MatchingCastersOrNull.
+    /// Whether only light values and DisplayEmissionScale differ from MatchingCastersOrNull.
     bool CanReuseGeometry = false;
     /// The published generation, when both scenes have revisions. Materials whose inputs compare equal are shared.
     const ForwardSceneGeneration* PreviousOrNull = nullptr;
@@ -120,9 +120,11 @@ private:
                                                 foundation::core::UniquePtr<ForwardSceneGeneration>& outGeneration,
                                                 const DirectionalNearFootprint& footprint,
                                                 const ForwardSceneReuse& reuse) noexcept;
-    [[nodiscard]] rhi::RasterStatus prepareIntensityUpdate(ForwardSceneGeneration& inoutGeneration,
-                                                           const ForwardSceneGeneration& previous,
-                                                           const LightSelection& normalized) noexcept;
+    [[nodiscard]] rhi::RasterStatus
+    prepareIntensityUpdate(ForwardSceneGeneration& inoutGeneration,
+                           const ForwardSceneGeneration& previous,
+                           const LightSelection& normalized,
+                           foundation::BorrowedView<const RenderGraphItem> items) noexcept;
     struct State;
     foundation::core::UniquePtr<State> mState;
     friend class ForwardSceneGeneration;

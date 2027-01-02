@@ -51,6 +51,11 @@ constexpr usize TRIANGLE_CORNER_COUNT = 3;
 /// World-space margin for the sky visibility maps.
 constexpr math::Vector3 SKY_VISIBILITY_BOUNDS_PADDING_METRES{0.5F, 0.5F, 0.5F};
 
+[[nodiscard]] bool IsDisplayEmissionScaleValid(float32 scale) noexcept
+{
+    return math::IsFinite(scale) == true && scale >= 0 && scale <= 1;
+}
+
 bool IsDirectionalShadowCandidate(const DirectLight& light) noexcept
 {
     return light.Kind == LightKind::Directional && light.ShouldCastRasterShadows == true && light.Intensity > 0 &&
@@ -886,6 +891,13 @@ struct ShadowTexture final
         static_cast<void>(rhi::Destroy(Device, Texture));
     }
 };
+/// One draw whose Display-only emission follows RenderGraphItem::DisplayEmissionScale.
+struct DisplayEmissionDraw final
+{
+    usize DescriptionIndex = 0; ///< Index into State::Descriptions.
+    usize ItemIndex = 0;        ///< Index into the scene's item table, unchanged while the instances are.
+    math::Vector3 Emission{};   ///< Emission of the material at scale 1.
+};
 struct ForwardSceneGeneration::State final
 {
     ForwardSceneResources::State* OwnerOrNull = nullptr;
@@ -893,6 +905,7 @@ struct ForwardSceneGeneration::State final
     Array<usize> TexturePins;
     Array<SceneItem> Items;
     Array<LitMaterialDescription> Descriptions;
+    Array<DisplayEmissionDraw> DisplayEmissions;
     /// One per description; shared with the previous generation where the inputs are equal.
     Array<SharedPtr<SceneMaterial>> Materials;
     Array<DirectLight> Lights;
@@ -1491,7 +1504,8 @@ Status ForwardSceneGeneration::Poll() noexcept
 }
 Status ForwardSceneResources::prepareIntensityUpdate(ForwardSceneGeneration& inoutGeneration,
                                                      const ForwardSceneGeneration& previous,
-                                                     const LightSelection& normalized) noexcept
+                                                     const LightSelection& normalized,
+                                                     BorrowedView<const RenderGraphItem> items) noexcept
 {
     const ForwardSceneGeneration::State& source = *previous.mState;
     ForwardSceneGeneration::State& candidate = *inoutGeneration.mState;
@@ -1501,6 +1515,7 @@ Status ForwardSceneResources::prepareIntensityUpdate(ForwardSceneGeneration& ino
         candidate.TexturePins.TryAddRange(source.TexturePins.AsView()) == false ||
         candidate.Items.TryAddRange(source.Items.AsView()) == false ||
         candidate.Descriptions.TryAddRange(source.Descriptions.AsView()) == false ||
+        candidate.DisplayEmissions.TryAddRange(source.DisplayEmissions.AsView()) == false ||
         candidate.Lights.TryAddRange({normalized.Lights, normalized.Count}) == false ||
         candidate.BakedLightIds.TryAddRange(source.BakedLightIds.AsView()) == false ||
         candidate.MeshLightWords.TryAddRange(source.MeshLightWords.AsView()) == false ||
@@ -1508,6 +1523,16 @@ Status ForwardSceneResources::prepareIntensityUpdate(ForwardSceneGeneration& ino
         candidate.Materials.TryResize(source.Descriptions.GetSize()) == false)
     {
         return Status::OutOfMemory;
+    }
+    for (const DisplayEmissionDraw& draw : candidate.DisplayEmissions)
+    {
+        LUDUS_ASSERT(draw.ItemIndex < items.GetSize());
+        const float32 scale = items[draw.ItemIndex].DisplayEmissionScale;
+        if (IsDisplayEmissionScaleValid(scale) == false)
+        {
+            return Status::InvalidDescription;
+        }
+        candidate.Descriptions[draw.DescriptionIndex].Emission = draw.Emission * scale;
     }
     ForwardSceneResources::State& owner = *mState;
     for (const usize index : candidate.MeshPins)
@@ -1641,7 +1666,7 @@ Status ForwardSceneResources::prepareOnce(const RenderGraphSceneDescription& sce
         // original generation and are never read when no faces remain to draw.
         if (atlas.WidthTexels == 0 || HasCompletedShadowAtlas(atlas) == true)
         {
-            const Status status = prepareIntensityUpdate(*generation, *matchingCastersOrNull, normalized);
+            const Status status = prepareIntensityUpdate(*generation, *matchingCastersOrNull, normalized, scene.Items);
             if (IsAccepted(status) == true)
             {
                 outGeneration = Move(generation);
@@ -1762,6 +1787,10 @@ Status ForwardSceneResources::prepareOnce(const RenderGraphSceneDescription& sce
         if (item.IsIntentionallyExcluded == true)
         {
             continue;
+        }
+        if (IsDisplayEmissionScaleValid(item.DisplayEmissionScale) == false)
+        {
+            return Status::InvalidDescription;
         }
         if (item.MeshIndex >= scene.Meshes.GetSize() || item.Coverage != RenderGraphMaterial::Opaque ||
             scene.Meshes[item.MeshIndex].Layout != RenderGraphLayout::Static || item.SurfaceTint.W != 1)
@@ -2022,6 +2051,15 @@ Status ForwardSceneResources::prepareOnce(const RenderGraphSceneDescription& sce
             description.Program = material.Program;
             description.NormalScale = material.NormalScale;
             description.Emission = material.Emission;
+            if (material.IsEmissionDisplayOnly == true && material.Emission != math::Vector3{})
+            {
+                if (candidate.DisplayEmissions.TryAdd(
+                        {candidate.Descriptions.GetSize(), itemIndex, material.Emission}) == false)
+                {
+                    return Status::OutOfMemory;
+                }
+                description.Emission = material.Emission * item.DisplayEmissionScale;
+            }
             description.IsEmissionTwoSided = material.IsEmissionTwoSided;
             description.ShouldBounceEmission = material.ShouldRegisterRasterMeshLight;
             description.EnvironmentIrradiance = scene.Inputs.Environment;

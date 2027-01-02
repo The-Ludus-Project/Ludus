@@ -26,6 +26,15 @@ struct PlayerScene final : cooked_scene::CookedSceneInputs
         gameplay::world::LightFlicker Settings;
     };
     foundation::Array<LightFlickerBinding> LightFlickers;
+    /// A lamp whose displayed glow follows its light's current share of the authored intensity.
+    struct FixtureGlowBinding final
+    {
+        foundation::usize ItemIndex = 0;
+        foundation::usize LightIndex = 0;
+        foundation::float32 AuthoredIntensity =
+            0; ///< Zero keeps the lamp dark: its light is disabled or emits nothing.
+    };
+    foundation::Array<FixtureGlowBinding> FixtureGlows;
     /// Records are in the same order as the prepared Earth bindings.
     struct EarthLightState final
     {
@@ -41,6 +50,9 @@ struct PlayerScene final : cooked_scene::CookedSceneInputs
                                       graphics::renderer::AtmosphereDescription& inoutAtmosphere) noexcept;
     /// Sample the World clock at presentation. Returns true if a raster intensity changed.
     [[nodiscard]] bool SampleLightFlicker(foundation::float64 simulationSeconds) noexcept;
+    /// Dim the linked lamps to their lights' current brightness. Call it after every other light change of a frame,
+    /// and after a rejected frame restores the lights. Returns true if a lamp changed, which needs a light update.
+    [[nodiscard]] bool SampleFixtureGlow() noexcept;
     // Geometry and texture bytes borrow the immutable decoded snapshot.
     [[nodiscard]] bool Build(const PlayableSnapshot& snapshot) noexcept;
 };

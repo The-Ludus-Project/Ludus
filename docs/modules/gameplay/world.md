@@ -86,6 +86,17 @@ the raster light list and preserves the light's authored intensity for shadow
 allocation and interaction. Reference capture and static lighting use authored
 light values.
 
+After every light change of a frame, the player samples each lamp whose
+[glow follows its light](../../development/editor-workspace.md#make-a-lamps-glow-follow-its-light).
+`PlayerScene::SampleFixtureGlow` divides the light's current intensity by its
+authored intensity, applies the Flicker multiplier and clamps the result to
+[0, 1]. It writes `RenderGraphItem::DisplayEmissionScale`, which belongs to the
+renderer's `Lights` revision, so a dip replaces per-object material data and keeps
+the geometry, shadow maps and mesh-light list. The value depends only on the
+current light state, so the lamp matches its light at any frame cadence and when
+playback seeks backward. `ludus_editor_tests` checks this through the native
+player's renderer in `fixture_glow_play_tests.cpp`.
+
 ## Durable binding table
 
 `WorldBindingTable` (header `ludus/gameplay/world/binding_table.h`) is the

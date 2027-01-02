@@ -808,6 +808,15 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& outError, const
                                  QStringLiteral("Attach this Point or Spot to a Display-only mesh. Its Transform "
                                                 "uses fixture-local position and rotation.")}});
                 properties.append(QJsonObject{
+                    {QStringLiteral("id"), QString(WORLD_LIGHT_FIXTURE_GLOW)},
+                    {QStringLiteral("label"), QStringLiteral("Glow follows light")},
+                    {QStringLiteral("type"), QStringLiteral("boolean")},
+                    {QStringLiteral("default"), false},
+                    {QStringLiteral("unit"), QString()},
+                    {QStringLiteral("help"),
+                     QStringLiteral("Dim the Fixture mesh's glow with this light when Flicker, a switch or a script "
+                                    "changes it in Play. Off keeps the glow constant.")}});
+                properties.append(QJsonObject{
                     {QStringLiteral("id"), QString(WORLD_RASTER_SHADOWS)},
                     {QStringLiteral("label"), QStringLiteral("Raster Shadows")},
                     {QStringLiteral("type"), QStringLiteral("boolean")},
@@ -1597,7 +1606,10 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
     // Entity keys: version-2 UUIDs or version-1 IDs, the values entity-typed properties hold.
     QSet<QString> ids;
     QSet<QString> labels;
-    QSet<QString> displayFixtureMeshes;
+    // Name of each Display-only mesh entity by key.
+    QHash<QString, QString> displayFixtureMeshes;
+    // Name of the light that each lamp's glow follows.
+    QHash<QString, QString> fixtureGlowLights;
     QSet<QString> assets;
     for (const auto value : Schema_.value(QStringLiteral("assets")).toArray())
     {
@@ -1643,7 +1655,7 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
         labels.insert(label);
         if (ReadWorldSceneSlot(e).value(QStringLiteral("emission_mode")) == QJsonValue(QStringLiteral("display_only")))
         {
-            displayFixtureMeshes.insert(id);
+            displayFixtureMeshes.insert(id, e.value(QStringLiteral("name")).toString());
         }
     }
     if (HasBuiltInSchema() == true && validateTransformParents(entities, GetKeyMember(hasUuidRecords), error) == false)
@@ -1931,7 +1943,7 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
                         (isBuiltInLight == true &&
                          (IsWorldCelestialProperty(property) == true || property == QStringLiteral("staticTransform") ||
                           property == QStringLiteral("bakeAlwaysOn") || property == WORLD_RASTER_SHADOWS ||
-                          property == WORLD_LIGHT_FIXTURE_MESH ||
+                          property == WORLD_LIGHT_FIXTURE_MESH || property == WORLD_LIGHT_FIXTURE_GLOW ||
                           property == QString::fromLatin1(content::scene_format::PLAYABLE_LIGHT_STARTS_OFF.data()))))
                     {
                         continue;
@@ -2028,6 +2040,23 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
                 {
                     return Fail(error, QStringLiteral("Clear Bake always-on lighting before enabling Flicker."));
                 }
+            }
+            const QString glowFixture = isBuiltInLight == true && props.value(WORLD_LIGHT_FIXTURE_GLOW).toBool() == true
+                                            ? props.value(WORLD_LIGHT_FIXTURE_MESH).toString()
+                                            : QString();
+            if (glowFixture.isEmpty() == false)
+            {
+                const QString lightName = e.value(QStringLiteral("name")).toString();
+                if (fixtureGlowLights.contains(glowFixture) == true)
+                {
+                    return Fail(error,
+                                QStringLiteral("“%1” and “%2” both drive the glow of “%3”. A lamp follows one light. "
+                                               "Clear Glow follows light on one of them in the Light inspector.")
+                                    .arg(fixtureGlowLights.value(glowFixture),
+                                         lightName,
+                                         displayFixtureMeshes.value(glowFixture)));
+                }
+                fixtureGlowLights.insert(glowFixture, lightName);
             }
             const qsizetype extensionFields =
                 terrainPayloads + (hasCoverage == true ? 1 : 0) + (hasFlicker == true ? 1 : 0) +
@@ -2597,6 +2626,12 @@ bool WorldDocument::DuplicateEntity(const foundation::identity::EntropySource& e
                 props.insert(key, fresh);
             }
         }
+        if (c.key() == QStringLiteral("light") && props.value(WORLD_LIGHT_FIXTURE_GLOW).toBool() == true &&
+            props.value(WORLD_LIGHT_FIXTURE_MESH).toString().isEmpty() == false)
+        {
+            // The copy stays on the original lamp, whose glow already follows the original light.
+            props.insert(WORLD_LIGHT_FIXTURE_GLOW, false);
+        }
         c.value() = props;
     }
     entity.insert(GetKeyMember(hasUuidRecords), fresh);
@@ -2665,6 +2700,20 @@ bool WorldDocument::DuplicateEntities(const foundation::identity::EntropySource&
                 if (property.value(QStringLiteral("type")) == QJsonValue(QStringLiteral("entity")) && sourceIndex >= 0)
                 {
                     properties.insert(key, copies[sourceIndex]);
+                }
+            }
+            if (component.key() == QStringLiteral("light"))
+            {
+                // A lamp copied with its light keeps the link that DuplicateEntity clears for a lone light.
+                const QJsonObject original = Entity(uniqueSources[copies.indexOf(GetEntityKey(entity))])
+                                                 .value(QStringLiteral("components"))
+                                                 .toObject()
+                                                 .value(component.key())
+                                                 .toObject();
+                if (original.value(WORLD_LIGHT_FIXTURE_GLOW).toBool() == true &&
+                    original.value(WORLD_LIGHT_FIXTURE_MESH) != properties.value(WORLD_LIGHT_FIXTURE_MESH))
+                {
+                    properties.insert(WORLD_LIGHT_FIXTURE_GLOW, true);
                 }
             }
             component.value() = properties;
