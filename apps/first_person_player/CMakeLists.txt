@@ -474,7 +474,7 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
         add_test(NAME ludus_first_person_packaged_failure
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/packaged_failure_fixture.py"
                 "$<TARGET_FILE:ludus_first_person_player>")
-        set_tests_properties(ludus_first_person_packaged_failure PROPERTIES TIMEOUT 120 LABELS "native")
+        set_tests_properties(ludus_first_person_packaged_failure PROPERTIES TIMEOUT 120 LABELS "native;macos")
         # G4 standalone fallback: one capture with Metal's capture layer, then exit.
         add_test(NAME ludus_first_person_standalone_capture
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"

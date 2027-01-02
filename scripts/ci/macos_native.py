@@ -21,6 +21,12 @@ out/host-tools/venv/bin/cmake --build --preset macos-clang-development
           run=r"""out/host-tools/bin/clang-tidy -p out/build/macos-clang-development --warnings-as-errors='*' modules/platform/src/window_cocoa.mm
 out/host-tools/bin/clang-tidy -p out/build/macos-clang-development --warnings-as-errors='*' modules/platform/tests/cocoa_tests.mm
 """),
+    # Opens windows, so it is not a CTest: nobody running the suite should have to dismiss them.
+    Check('packaged-failure', 'Open packaged Worlds that cannot start from Finder', needs=('build',), timeout_minutes=10,
+          run=r"""out/host-tools/venv/bin/python apps/first_person_player/tests/packaged_failure_desktop.py \
+  out/build/macos-clang-development/apps/editor/ludus_editor.app/Contents/MacOS/ludus_first_person_player \
+  "$RUNNER_TEMP/packaged-failure"
+"""),
     Check('metal-analysis', 'Analyze Metal production and rendering tests', needs=('build',),
           run=r"""out/host-tools/bin/clang-tidy -p out/build/macos-clang-development --warnings-as-errors='*' modules/graphics/rhi/src/rhi_metal.mm
 out/host-tools/bin/clang-tidy -p out/build/macos-clang-development --warnings-as-errors='*' modules/graphics/rhi/tests/metal_tests.mm

@@ -282,6 +282,12 @@ python3 apps/first_person_player/tests/packaged_failure_fixture.py \
   /path/to/ludus_first_person_player --keep /path/to/new-folder
 ```
 
+If your terminal may control Finder and System Events and record the screen,
+`packaged_failure_desktop.py` in the same folder does this for you. It takes the
+player and a new folder, opens the three damaged apps and a healthy one, reads
+each window, closes it and checks the exit code. The macOS batch job runs it and
+keeps the screenshots as `packaged-failure-messages`.
+
 **Review gap for bound graphs.** The player can come from an explicit
 Release SDK while graph helpers are resolved again from the project default.
 For [#4257](https://github.com/The-Ludus-Project/Ludus/issues/4257), verify the [SDK inputs used during the cook](project-sdk-workflow.md#match-configured-built-and-packaged-sdk-inputs)
