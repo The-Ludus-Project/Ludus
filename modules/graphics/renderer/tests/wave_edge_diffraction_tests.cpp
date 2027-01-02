@@ -1013,7 +1013,7 @@ TEST_CASE("A UTD wedge lit on both faces from both ends omits its smooth inciden
     CHECK(largestOmitted > OMITTED_MINIMUM);
 }
 
-// Conducting edges ("Conducting edges" in wave-optics-rendering.md): with UtdEdge::IsConducting, an edge carries
+// Conducting edges ("Conducting edges" in polarimetric-wave-tracing.md): with UtdEdge::IsConducting, an edge carries
 // Kouyoumjian and Pathak's reflection shadow-boundary terms as ReflectionField, so its soft (Dirichlet) field is
 // Field - ReflectionField and its hard (Neumann) field Field + ReflectionField. The operator carries no reflected
 // geometric-optics wave (path tracing reflects off the conducting faces), so the references below add that wave back,

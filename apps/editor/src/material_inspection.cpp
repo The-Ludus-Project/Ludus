@@ -228,7 +228,7 @@ QString DescribeCapabilities(format::MaterialCapabilityBits capabilities)
     return names.join(QStringLiteral(", "));
 }
 /// The Index spectrum row of a rough conductor lobe: its measured metal and the source of its table, or the RGB
-/// fallback that spectral wave tracing uses for an RGB-authored conductor (wave-optics-rendering.md, "Spectral
+/// fallback that spectral wave tracing uses for an RGB-authored conductor (polarimetric-wave-tracing.md, "Spectral
 /// conductor indices").
 MaterialPropertyRow DescribeIndexSpectrum(format::ConductorSpectrum spectrum)
 {

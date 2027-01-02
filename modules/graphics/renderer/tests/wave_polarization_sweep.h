@@ -1,7 +1,7 @@
 #pragma once
-// Issue #2954: the frame-singularity sweep of polarimetric wave tracing (wave-optics-rendering.md, "Frame and grazing
-// singularities"). Each case is one or two scattering events between a light, optionally behind an ideal linear or
-// elliptical polarizer, and a sensor, optionally behind an ideal linear or elliptical analyzer (issue #2957), at
+// Issue #2954: the frame-singularity sweep of polarimetric wave tracing (polarimetric-wave-tracing.md, "Frame and
+// grazing singularities"). Each case is one or two scattering events between a light, optionally behind an ideal linear
+// or elliptical polarizer, and a sensor, optionally behind an ideal linear or elliptical analyzer (issue #2957), at
 // incidence directions from normal to grazing incidence and with polarizer axes near the propagation.
 // ComputeReferenceMeasurement transports the light's Stokes vector forward in binary64 with explicit s/p frames and
 // atan2 frame angles, and takes the glass transmittances from the textbook amplitude transmission coefficients; the

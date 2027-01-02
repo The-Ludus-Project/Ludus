@@ -2,7 +2,7 @@
 // references that share no code with it (birefringent_plate_reference.h): the uniaxial normal modes by bisection, the
 // polariscope by Jones vectors, and the analytic control of Steinberg, "Analytic Spectral Integration of
 // Birefringence-Induced Iridescence" (EGSR 2019), Section 5: a plate between two polarizers, whose spectral band
-// integrals in closed form match dense wavelength quadrature. wave-optics-rendering.md, "Birefringent plate",
+// integrals in closed form match dense wavelength quadrature. polarimetric-wave-tracing.md, "Birefringent plate",
 // records the model and these results.
 #include "../src/internal/wave_polarization.h"
 #include "birefringent_plate_reference.h"
@@ -30,7 +30,7 @@ constexpr float64 NORMAL_MODE_TOLERANCE = 2e-6;
 /// Measured fraction tolerance of the binary32 polariscope against the Jones reference.
 constexpr float64 MEASUREMENT_TOLERANCE = 2e-5;
 /// Largest analytic-versus-dense difference of a band integral, relative to the band's integral of unpolarized
-/// light: the residual of the fourth-order phase expansion (wave-optics-rendering.md, "Birefringent plate").
+/// light: the residual of the fourth-order phase expansion (polarimetric-wave-tracing.md, "Birefringent plate").
 constexpr float64 ANALYTIC_TOLERANCE = 5e-4;
 /// Dense quadrature: Simpson intervals of 0.1 nm over 250-1050 nm, beyond every lobe's sixth deviation; the
 /// shortest interference period at the largest optical path difference here is about 8 nm.

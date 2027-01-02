@@ -20,7 +20,7 @@ using namespace ludus::foundation;
 namespace internal = ludus::graphics::renderer::internal;
 namespace sweep = ludus::renderer_tests::wave_polarization_sweep;
 
-/// Binary32 arithmetic on either implementation; render-graph-authoring.md declares the bound.
+/// Binary32 arithmetic on either implementation; polarimetric-wave-tracing.md declares the bound.
 constexpr float32 PARITY_TOLERANCE = 2e-6F;
 constexpr float64 REFERENCE_TOLERANCE = 2e-6;
 /// Each case turns the sensor's frame by its index times this angle.

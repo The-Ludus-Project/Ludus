@@ -1,5 +1,5 @@
 // Polarimetric wave tracing helpers (src/wave_polarization.cpp) against analytic polarizer and Fresnel references
-// evaluated independently in binary64. wave-optics-rendering.md, "Polarimetric wave tracing", declares the
+// evaluated independently in binary64. polarimetric-wave-tracing.md, "Polarimetric wave tracing", declares the
 // representation: a camera path carries the adjoint Stokes covector of its measurement. The Rayleigh phase matrix of
 // volume events is checked against the analytic degree of polarization of single scattering and against the induced
 // dipole of wave_rayleigh_reference.h.
@@ -327,7 +327,7 @@ TEST_CASE("A smooth conductor is a delta mirror with the unpolarized Fresnel ref
           "[renderer][wave-polarization]")
 {
     // Issue #2953: optical captures treat a Conductor below LUDUS_SMOOTH_INTERFACE_ALPHA as a delta mirror
-    // (wave-optics-rendering.md, "Smooth conductors"). Its sample is the mirror direction, weighted per channel by
+    // (polarimetric-wave-tracing.md, "Smooth conductors"). Its sample is the mirror direction, weighted per channel by
     // (|r_s|^2 + |r_p|^2) / 2 of an independent binary64 evaluation.
     namespace format = ludus::content::scene_format;
     ludus::graphics::renderer::ReferenceBsdf bsdf;
@@ -854,7 +854,7 @@ TEST_CASE("Glass transmission reaches its analytic limit at grazing incidence", 
 
 namespace
 {
-/// Binary32 helpers against the binary64 forward transport; render-graph-authoring.md declares the bound.
+/// Binary32 helpers against the binary64 forward transport; polarimetric-wave-tracing.md declares the bound.
 constexpr float64 SWEEP_MEASUREMENT_TOLERANCE = 2e-6;
 constexpr float64 SWEEP_MUELLER_TOLERANCE = 2e-6;
 /// Turns of the sensor's frame for the frame-independence checks.

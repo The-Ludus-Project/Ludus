@@ -7489,7 +7489,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | EvaluateStandardBsdf / SampleStandardBsdf | Optional existing scattering-model primitives; no integrator or MIS |
 | SampleStandardBsdfTransport / ComputeStandardBsdfCosine | Continuation with complete weight and specular/transmission flags / matching light cosine, zero for glass |
 | IsDielectricMaterial / IsSpecularMaterial / FollowSpecularChain | Glass tests and the bounded glass camera-path walk to the first shadeable surface |
-| IsSmoothConductorMaterial / SampleSmoothConductorTransport | An optical graph's [smooth conductor](wave-optics-rendering.md#smooth-conductors) test (a `Conductor` below `LUDUS_SMOOTH_INTERFACE_ALPHA`) and its mirror continuation: an `IsSpecular` sample with the unpolarized Fresnel weight and `Pdf` one |
+| IsSmoothConductorMaterial / SampleSmoothConductorTransport | An optical graph's [smooth conductor](polarimetric-wave-tracing.md#smooth-conductors) test (a `Conductor` below `LUDUS_SMOOTH_INTERFACE_ALPHA`) and its mirror continuation: an `IsSpecular` sample with the unpolarized Fresnel weight and `Pdf` one |
 | TraceAndStorePrimaryHit / LoadPrimaryHitSurface | Trace and record a jittered camera ray in one pass, and rebuild its surface in a later pass; see [Share primary hit records between passes](#share-primary-hit-records-between-passes) |
 | MakeOrthonormalBasis | FoundationMath's right-handed tangent and bitangent for a unit normal (Duff et al. 2017), exact at both poles; see [Orthonormal basis](../modules/foundation/math.md#orthonormal-basis) |
 | WaveConnectionField / TryMakeUtdEdge / EvaluateUtdEdgeField | Coherent single-wavelength light connections: the direct field plus UTD edge-diffracted fields, squared once; see [Write wave shading in a custom graph](wave-optics-rendering.md#write-wave-shading-in-a-custom-graph) |
@@ -19224,22 +19224,6 @@ Moved to [Trace scene optical connections](wave-optics-rendering.md).
 - <a id="regress-the-single-slit-visibility-fix-and-both-utd-legs"></a>[Regress the single-slit visibility fix and both UTD legs](wave-optics-rendering.md#regress-the-single-slit-visibility-fix-and-both-utd-legs)
 - <a id="toggle-rgb-and-wave-with-a-graph-setting"></a>[Toggle RGB and Wave with a Graph setting](wave-optics-rendering.md#toggle-rgb-and-wave-with-a-graph-setting)
 - <a id="resolve-the-wavelength-to-rgb"></a>[Resolve the wavelength to RGB](wave-optics-rendering.md#resolve-the-wavelength-to-rgb)
-- <a id="polarimetric-wave-tracing"></a>[Polarimetric wave tracing](wave-optics-rendering.md#polarimetric-wave-tracing)
-- <a id="representation"></a>[Representation](wave-optics-rendering.md#representation)
-- <a id="frames-and-the-rotation-between-vertices"></a>[Frames and the rotation between vertices](wave-optics-rendering.md#frames-and-the-rotation-between-vertices)
-- <a id="mueller-matrices-of-the-events"></a>[Mueller matrices of the events](wave-optics-rendering.md#mueller-matrices-of-the-events)
-- <a id="phase-matrices-of-volume-events"></a>[Phase matrices of volume events](wave-optics-rendering.md#phase-matrices-of-volume-events)
-- <a id="smooth-conductors"></a>[Smooth conductors](wave-optics-rendering.md#smooth-conductors)
-- <a id="spectral-conductor-indices"></a>[Spectral conductor indices](wave-optics-rendering.md#spectral-conductor-indices)
-- <a id="sources-and-sensor"></a>[Sources and sensor](wave-optics-rendering.md#sources-and-sensor)
-- <a id="circular-and-elliptical-polarization"></a>[Circular and elliptical polarization](wave-optics-rendering.md#circular-and-elliptical-polarization)
-- <a id="birefringent-plate"></a>[Birefringent plate](wave-optics-rendering.md#birefringent-plate)
-- <a id="connection-operators-and-polarization"></a>[Connection operators and polarization](wave-optics-rendering.md#connection-operators-and-polarization)
-- <a id="conducting-edges"></a>[Conducting edges](wave-optics-rendering.md#conducting-edges)
-- <a id="evidence-for-conducting-edges"></a>[Evidence for conducting edges](wave-optics-rendering.md#evidence-for-conducting-edges)
-- <a id="frame-and-grazing-singularities"></a>[Frame and grazing singularities](wave-optics-rendering.md#frame-and-grazing-singularities)
-- <a id="approximations-and-omissions"></a>[Approximations and omissions](wave-optics-rendering.md#approximations-and-omissions)
-- <a id="evidence-for-polarimetric-wave-tracing"></a>[Evidence for polarimetric wave tracing](wave-optics-rendering.md#evidence-for-polarimetric-wave-tracing)
 - <a id="declared-scalar-connection-integral"></a>[Declared scalar connection integral](wave-optics-rendering.md#declared-scalar-connection-integral)
 - <a id="qualify-the-angular-spectrum-fft"></a>[Qualify the angular-spectrum FFT](wave-optics-rendering.md#qualify-the-angular-spectrum-fft)
 - <a id="utd-edge-diffraction-connections"></a>[UTD edge diffraction connections](wave-optics-rendering.md#utd-edge-diffraction-connections)
@@ -19255,3 +19239,23 @@ Moved to [Trace scene optical connections](wave-optics-rendering.md).
 - <a id="spectral-optical-connections"></a>[Spectral optical connections](wave-optics-rendering.md#spectral-optical-connections)
 - <a id="cpu-oracle-and-validation"></a>[CPU oracle and validation](wave-optics-rendering.md#cpu-oracle-and-validation)
 - <a id="check-a-diffraction-renders-power-budget"></a>[Check a diffraction render's power budget](wave-optics-rendering.md#check-a-diffraction-renders-power-budget)
+
+### Polarimetric wave tracing
+
+Moved to [Polarimetric wave tracing](polarimetric-wave-tracing.md).
+
+- <a id="representation"></a>[Representation](polarimetric-wave-tracing.md#representation)
+- <a id="frames-and-the-rotation-between-vertices"></a>[Frames and the rotation between vertices](polarimetric-wave-tracing.md#frames-and-the-rotation-between-vertices)
+- <a id="mueller-matrices-of-the-events"></a>[Mueller matrices of the events](polarimetric-wave-tracing.md#mueller-matrices-of-the-events)
+- <a id="phase-matrices-of-volume-events"></a>[Phase matrices of volume events](polarimetric-wave-tracing.md#phase-matrices-of-volume-events)
+- <a id="smooth-conductors"></a>[Smooth conductors](polarimetric-wave-tracing.md#smooth-conductors)
+- <a id="spectral-conductor-indices"></a>[Spectral conductor indices](polarimetric-wave-tracing.md#spectral-conductor-indices)
+- <a id="sources-and-sensor"></a>[Sources and sensor](polarimetric-wave-tracing.md#sources-and-sensor)
+- <a id="circular-and-elliptical-polarization"></a>[Circular and elliptical polarization](polarimetric-wave-tracing.md#circular-and-elliptical-polarization)
+- <a id="birefringent-plate"></a>[Birefringent plate](polarimetric-wave-tracing.md#birefringent-plate)
+- <a id="connection-operators-and-polarization"></a>[Connection operators and polarization](polarimetric-wave-tracing.md#connection-operators-and-polarization)
+- <a id="conducting-edges"></a>[Conducting edges](polarimetric-wave-tracing.md#conducting-edges)
+- <a id="evidence-for-conducting-edges"></a>[Evidence for conducting edges](polarimetric-wave-tracing.md#evidence-for-conducting-edges)
+- <a id="frame-and-grazing-singularities"></a>[Frame and grazing singularities](polarimetric-wave-tracing.md#frame-and-grazing-singularities)
+- <a id="approximations-and-omissions"></a>[Approximations and omissions](polarimetric-wave-tracing.md#approximations-and-omissions)
+- <a id="evidence-for-polarimetric-wave-tracing"></a>[Evidence for polarimetric wave tracing](polarimetric-wave-tracing.md#evidence-for-polarimetric-wave-tracing)

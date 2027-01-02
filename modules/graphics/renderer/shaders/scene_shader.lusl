@@ -2655,7 +2655,7 @@ StandardBsdfTransportSample
 /// (IsSmoothConductorModel, material_scattering.slang). The standard BSDF calls keep its GGX lobe at the authored
 /// alpha; a graph whose estimator cannot connect lights through that near-delta lobe opts into a mirror with
 /// SampleSmoothConductorTransport, skips its light samples and continues from it as from glass. The wave-tracing
-/// template does, as optical reference captures do (wave-optics-rendering.md, "Smooth conductors").
+/// template does, as optical reference captures do (polarimetric-wave-tracing.md, "Smooth conductors").
 bool IsSmoothConductorMaterial(MaterialSample material)
 {
     return IsSmoothConductorModel(material.Model, material.AlphaU, material.AlphaV);
@@ -3114,7 +3114,7 @@ extern slang "scene_edge_visibility.slang"
 extern slang "scene_detector.slang"
 {
 };
-// Polarimetric wave tracing (wave_polarization.slang; wave-optics-rendering.md, "Polarimetric wave tracing") of the
+// Polarimetric wave tracing (wave_polarization.slang; polarimetric-wave-tracing.md, "Polarimetric wave tracing") of the
 // standard BSDF's events.
 /// The normal reflectance of the metallic-roughness model's dielectric specular.
 static const float32 SCENE_DIELECTRIC_REFLECTANCE = 0.04;

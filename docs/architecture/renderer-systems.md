@@ -8859,7 +8859,7 @@ sampling.
   optical captures.
 - **Polarization.** A polarimetric capture scatters the path's measurement
   covector through the phase matrix of the event's `WavePhaseModel`, the
-  [declared Mueller matrix](../development/wave-optics-rendering.md#phase-matrices-of-volume-events)
+  [declared Mueller matrix](../development/polarimetric-wave-tracing.md#phase-matrices-of-volume-events)
   in the s/p frames of the plane that holds the light's propagation and the path's.
   It then measures the light, with its polarizer, as at a surface vertex.
   `Isotropic` is the `Depolarizing` model, and `Rayleigh` the `Rayleigh` model. The

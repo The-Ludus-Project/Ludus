@@ -41,13 +41,13 @@
 // through their Fresnel Mueller matrices and which measures every light's emission. WT_CAMERA_POLARIZER puts an ideal
 // analyzer in front of the camera, and WT_LIGHT_POLARIZER an ideal polarizer in front of every light; each is linear,
 // or elliptical or circular by its _ELLIPTICITY_DEGREES setting (positive right-handed, +-45 circular)
-// (wave-optics-rendering.md, "Polarimetric wave tracing"). A rough conductor that names a measured index spectrum
+// (polarimetric-wave-tracing.md, "Polarimetric wave tracing"). A rough conductor that names a measured index spectrum
 // reflects with that metal's complex index at a spectral path's wavelength (ScatterStandardBsdfSpectralPolarization;
 // "Spectral conductor indices"); RGB paths and RGB-authored conductors keep the channel-mean index. WT_PLATE 1 puts a
 // uniaxial birefringent plate between the scene and the analyzer (Steinberg, "Analytic Spectral Integration of
 // Birefringence-Induced Iridescence", EGSR 2019; wave_polarization.cpp owns the attribution and
-// wave-optics-rendering.md, "Birefringent plate", the model). WT_POLARIZATION 0 is the scalar transport, which ignores
-// both polarizers and the plate.
+// polarimetric-wave-tracing.md, "Birefringent plate", the model). WT_POLARIZATION 0 is the scalar transport, which
+// ignores both polarizers and the plate.
 static const float WAVE_METRES_PER_NANOMETRE = 0.000000001;
 static const float WAVE_MAXIMUM_TRACE_DISTANCE_WORLD = 2000000;
 static const uint WAVE_VERTEX_LIMIT = 8;
@@ -169,10 +169,10 @@ CoatingRandomContext MakeWaveMaterialRandom(RayLaunch launch, uint depth)
 /// axes). The analyzer is a quarter-wave retarder whose fast axis is that axis, then a linear polarizer turned by
 /// WT_CAMERA_POLARIZER_ELLIPTICITY_DEGREES from it: 0 is a linear analyzer, 45 a right-circular and -45 a
 /// left-circular one (right-handed light turns clockwise on the image). With WT_PLATE 1 a uniaxial birefringent plate
-/// between the scene and the analyzer retards the light first (ApplyWaveBirefringentPlate; wave-optics-rendering.md,
-/// "Birefringent plate"): its normal is the camera's view axis, its optic axis is turned by WT_PLATE_AXIS_DEGREES
-/// from the image's right toward its up direction and tilted by WT_PLATE_AXIS_TILT_DEGREES toward the view axis, and
-/// WT_PLATE_THICKNESS_MICROMETERS shares the scale of WT_WAVELENGTH_NANOMETERS.
+/// between the scene and the analyzer retards the light first (ApplyWaveBirefringentPlate;
+/// polarimetric-wave-tracing.md, "Birefringent plate"): its normal is the camera's view axis, its optic axis is turned
+/// by WT_PLATE_AXIS_DEGREES from the image's right toward its up direction and tilted by WT_PLATE_AXIS_TILT_DEGREES
+/// toward the view axis, and WT_PLATE_THICKNESS_MICROMETERS shares the scale of WT_WAVELENGTH_NANOMETERS.
 WavePolarization MakeWaveCameraPolarization(RayLaunch launch, float3 viewWorld, float wavelengthWorld)
 {
     float4x4 columnsClipToEye = transpose(launch.CameraClipToEye);

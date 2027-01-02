@@ -27,7 +27,7 @@
 // G is evaluated with its Taylor series for small arguments and Laplace's continued fraction for the
 // complementary error function otherwise; this implementation is original.
 //
-// Conducting edges (wave-optics-rendering.md, "Conducting edges"): with the conducting edge model, an edge whose
+// Conducting edges (polarimetric-wave-tracing.md, "Conducting edges"): with the conducting edge model, an edge whose
 // covered faces are all conductors (IsWaveTriangleConducting) also takes Kouyoumjian and Pathak's reflection
 // shadow-boundary terms, the same form in phi + phi', subtracted for the soft (Dirichlet) coefficient, which applies to
 // the field component along the edge-fixed unit vector beta0 (parallel to the edge, across the ray), and added for the

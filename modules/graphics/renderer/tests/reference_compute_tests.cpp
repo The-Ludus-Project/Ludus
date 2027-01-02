@@ -6180,7 +6180,7 @@ TEST_CASE("A dispersive prism separates white light by each wavelength's refract
 
 namespace
 {
-// Issue #2282's analytic controls (wave-optics-rendering.md, "Polarimetric wave tracing"), with issue #2954's and
+// Issue #2282's analytic controls (polarimetric-wave-tracing.md, "Polarimetric wave tracing"), with issue #2954's and
 // #2957's additions. An orthographic camera looks along +z. Malus: a white panel faces it through a polarizer along
 // world x and an analyzer at theta, so the emission is (1/2) cos^2(theta) of the scalar capture's. Brewster: the camera
 // instead sees the panel reflected by solid glass of index 1.5 tilted by the incidence angle; an analyzer in the plane
@@ -6360,7 +6360,7 @@ TEST_CASE("Polarimetric captures obey Malus's law and pass circular and elliptic
             CHECK(controls.Cpu.Renderer.BeginReferenceCapture(controls.Cpu.Snapshot, rejected, attempt) ==
                   S::InvalidDescription);
         }
-        // Issue #2957 (wave-optics-rendering.md, "Circular and elliptical polarization"). Elliptical polarizers
+        // Issue #2957 (polarimetric-wave-tracing.md, "Circular and elliptical polarization"). Elliptical polarizers
         // (psi_s, chi_s) and analyzers (psi_a, chi_a) measure (1/4) (1 + u_a . u_s) of their Stokes directions.
         const auto ellipticalRatio =
             [](float64 analyzerAngle, float64 analyzerEllipticity, float64 lightAngle, float64 lightEllipticity) {
@@ -6637,7 +6637,7 @@ TEST_CASE("A smooth copper mirror reflects the amplitude ratio and relative phas
 {
     // Issue #2953's copper ellipsometry control after Berger, Weidlich, Wilkie and Magnor, "Verifying and Modeling the
     // Polarizing Reflectance of Real-World Metallic Surfaces", IEEE CG&A 32(2), 2012, Section 3.2, Eq. (1):
-    // r_p / r_s = tan(psi) exp(i delta) (wave-optics-rendering.md, "Smooth conductors").
+    // r_p / r_s = tan(psi) exp(i delta) (polarimetric-wave-tracing.md, "Smooth conductors").
     //
     // Setup, as the Brewster control's: an orthographic camera looks along +z at a smooth Conductor of index
     // 0.27 + 3.41i (GGX alpha 1e-4, below LUDUS_SMOOTH_INTERFACE_ALPHA) tilted about y by the incidence angle, which
@@ -6925,9 +6925,9 @@ TEST_CASE("A smooth copper mirror reflects the amplitude ratio and relative phas
 TEST_CASE("A measured copper spectrum polarizes visible-spectrum captures alike on CPU and GPU",
           "[renderer][gpu][reference-compute][wave-polarization][conductor-spectrum]")
 {
-    // Issue #2955 (wave-optics-rendering.md, "Spectral conductor indices"): a Conductor that names the measured copper
-    // spectrum reflects each visible-spectrum path with Johnson and Christy's index at that path's wavelength. The
-    // copper control's geometry above: an orthographic camera looks along +z at a copper plate tilted about y by 70
+    // Issue #2955 (polarimetric-wave-tracing.md, "Spectral conductor indices"): a Conductor that names the measured
+    // copper spectrum reflects each visible-spectrum path with Johnson and Christy's index at that path's wavelength.
+    // The copper control's geometry above: an orthographic camera looks along +z at a copper plate tilted about y by 70
     // degrees, which reflects its rays towards a white panel, with a light polarizer at 45 degrees between p and s and
     // an analyzer at 45 degrees on the reflected side. Both the smooth mirror (alpha 1e-4) and a rough GGX lobe are
     // captured. The CPU oracle and GPU kernel trace the same paths, so their raw radiance must agree pixel by pixel;
@@ -7128,8 +7128,8 @@ TEST_CASE("A measured copper spectrum polarizes visible-spectrum captures alike 
 TEST_CASE("A birefringent plate between polarizers matches the Jones polariscope on CPU and GPU",
           "[renderer][gpu][reference-compute][wave-polarization][birefringent-plate]")
 {
-    // Issue #2960's controls (wave-optics-rendering.md, "Birefringent plate"). An orthographic camera looks along +z
-    // at a white panel through a light polarizer along world x, a birefringent plate and an analyzer. Monochromatic:
+    // Issue #2960's controls (polarimetric-wave-tracing.md, "Birefringent plate"). An orthographic camera looks along
+    // +z at a white panel through a light polarizer along world x, a birefringent plate and an analyzer. Monochromatic:
     // every pixel keeps the Jones polariscope's fraction (birefringent_plate_reference.h, with the bisected normal
     // modes) of the scalar capture, for plates tilted against the rays, tilted optic axes, equal indices and a rotated
     // analyzer. Visible: CPU and GPU follow the same wavelengths, and the image converges to the sensor-weighted

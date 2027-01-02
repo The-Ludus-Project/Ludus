@@ -4,7 +4,7 @@
 // Polarimetric wave tracing: the binary32 twin of wave_polarization.cpp, which owns the attribution (Steinberg and
 // Pharr 2026, "Wave Tracing: Generalizing The Path Integral To Wave Optics", Section 3; Steinberg, Sen and Yan 2022,
 // "Towards Practical Physical-Optics Rendering", for the s/p Stokes frames and Eq. (29)'s Fresnel Mueller matrix),
-// the declared representation and its limits (wave-optics-rendering.md, "Polarimetric wave tracing").
+// the declared representation and its limits (polarimetric-wave-tracing.md, "Polarimetric wave tracing").
 //
 // Stokes vectors are expressed in a right-handed frame (x, y = cross(propagation, x), propagation) of the light's
 // propagation direction, with S1 = I_x - I_y and S2 = I_+45 - I_-45 measured from x toward y: the conventions of the

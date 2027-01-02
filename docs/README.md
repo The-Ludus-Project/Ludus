@@ -82,6 +82,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Native gameplay live editing](development/project-live-reload.md)
 - [Own text and bind names](wiki/guides/strings.md)
 - [Platform targets and compatibility](wiki/guides/platform-targets.md)
+- [Polarimetric wave tracing](development/polarimetric-wave-tracing.md)
 - [Port Ludus to a new platform](development/platform-porting.md)
 - [Public rendering: fullscreen and portable raster](development/fullscreen-rendering.md)
 - [Qualify hair and skin in a standalone game](development/hair-skin-standalone-qualification.md)

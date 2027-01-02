@@ -44,20 +44,20 @@
 // through their Fresnel Mueller matrices and which measures every light's emission. WT_CAMERA_POLARIZER puts an ideal
 // analyzer in front of the camera, and WT_LIGHT_POLARIZER an ideal polarizer in front of every light; each is linear,
 // or elliptical or circular by its _ELLIPTICITY_DEGREES setting (positive right-handed, +-45 circular)
-// (wave-optics-rendering.md, "Polarimetric wave tracing"). A rough conductor that names a measured index spectrum
+// (polarimetric-wave-tracing.md, "Polarimetric wave tracing"). A rough conductor that names a measured index spectrum
 // reflects with that metal's complex index at a spectral path's wavelength (ScatterStandardBsdfSpectralPolarization;
 // "Spectral conductor indices"); RGB paths and RGB-authored conductors keep the channel-mean index. WT_PLATE 1 puts a
 // uniaxial birefringent plate between the scene and the analyzer (Steinberg, "Analytic Spectral Integration of
 // Birefringence-Induced Iridescence", EGSR 2019; wave_polarization.cpp owns the attribution and
-// wave-optics-rendering.md, "Birefringent plate", the model). WT_POLARIZATION 0 is the scalar transport, which ignores
+// polarimetric-wave-tracing.md, "Birefringent plate", the model). WT_POLARIZATION 0 is the scalar transport, which ignores
 // both polarizers and the plate.
 // WT_EDGE_BOUNDARY 1 makes the edges of the UTD operators (WT_OPTICAL_CONNECTION 1 and 3) conducting where every face
 // is a conductor: such an edge diffracts the polarizations along and across it by Kouyoumjian and Pathak's soft and
 // hard coefficients (wave_edge_diffraction.cpp owns the attribution), so a polarimetric optical path measures each
 // light after its connection's Jones matrix. 0 keeps every edge absorbing, and the other operators stay scalar and
-// reject 1 (wave-optics-rendering.md, "Conducting edges").
+// reject 1 (polarimetric-wave-tracing.md, "Conducting edges").
 // A Conductor whose GGX widths both lie below 0.001 reflects as a mirror with its Fresnel Mueller matrix
-// (IsSmoothConductorMaterial; wave-optics-rendering.md, "Smooth conductors").
+// (IsSmoothConductorMaterial; polarimetric-wave-tracing.md, "Smooth conductors").
 static const float32 WAVE_METRES_PER_NANOMETRE = 0.000000001;
 static const float32 WAVE_MAXIMUM_TRACE_DISTANCE_WORLD = 2000000;
 static const uint32 WAVE_VERTEX_LIMIT = 8;
@@ -181,7 +181,7 @@ CoatingRandomContext MakeWaveMaterialRandom(in RayLaunch launch, in uint32 depth
 /// axes). The analyzer is a quarter-wave retarder whose fast axis is that axis, then a linear polarizer turned by
 /// WT_CAMERA_POLARIZER_ELLIPTICITY_DEGREES from it: 0 is a linear analyzer, 45 a right-circular and -45 a
 /// left-circular one (right-handed light turns clockwise on the image). With WT_PLATE 1 a uniaxial birefringent plate
-/// between the scene and the analyzer retards the light first (ApplyWaveBirefringentPlate; wave-optics-rendering.md,
+/// between the scene and the analyzer retards the light first (ApplyWaveBirefringentPlate; polarimetric-wave-tracing.md,
 /// "Birefringent plate"): its normal is the camera's view axis, its optic axis is turned by WT_PLATE_AXIS_DEGREES
 /// from the image's right toward its up direction and tilted by WT_PLATE_AXIS_TILT_DEGREES toward the view axis, and
 /// WT_PLATE_THICKNESS_MICROMETERS shares the scale of WT_WAVELENGTH_NANOMETERS.

@@ -135,7 +135,7 @@ enum class ReferenceOpticalLightSampling : ludus::foundation::uint8
     WaveTerms,
 };
 /// Light representation of an optical reference capture's transport (positive OpticalWavelengthWorld), as
-/// render-graph-authoring.md declares in "Polarimetric wave tracing". The CPU oracle and GPU compute traversals
+/// polarimetric-wave-tracing.md declares in "Polarimetric wave tracing". The CPU oracle and GPU compute traversals
 /// implement both.
 enum class ReferenceOpticalPolarization : ludus::foundation::uint8
 {
@@ -149,8 +149,8 @@ enum class ReferenceOpticalPolarization : ludus::foundation::uint8
     /// those of Scalar; multiple scattering changes physically.
     Polarimetric,
 };
-/// Boundary condition of the edges that the UTD connection operators diffract (wave-optics-rendering.md, "Conducting
-/// edges"). The CPU oracle and GPU compute traversals implement both.
+/// Boundary condition of the edges that the UTD connection operators diffract (polarimetric-wave-tracing.md,
+/// "Conducting edges"). The CPU oracle and GPU compute traversals implement both.
 enum class ReferenceOpticalEdgeBoundary : ludus::foundation::uint8
 {
     /// The default: every edge is absorbing (Kirchhoff), diffracting both polarizations alike, as every earlier
@@ -181,7 +181,7 @@ enum class ReferenceOpticalEdgeBoundary : ludus::foundation::uint8
 /// RGB transport. Scattering media and absorption inside dielectrics
 /// are absent. Optical captures (positive OpticalWavelengthWorld) treat a Conductor whose AlphaU and AlphaV both lie
 /// below LUDUS_SMOOTH_INTERFACE_ALPHA as a delta mirror with its unpolarized Fresnel reflectance
-/// (wave-optics-rendering.md, "Smooth conductors"); every other capture keeps its GGX lobe.
+/// (polarimetric-wave-tracing.md, "Smooth conductors"); every other capture keeps its GGX lobe.
 struct ReferenceBsdf final
 {
     /// Linear RGB reflectance, each channel in [0,1]; conductor evaluation uses Eta/K instead.
@@ -638,7 +638,7 @@ struct ReferenceCaptureDescription final
     /// analyzer, that every camera ray crosses at its own incidence. It is an ideal linear retarder whose
     /// eigenpolarizations are the ordinary and extraordinary waves' and whose retardance at a path's optical wavelength
     /// is that of their order-0 paths (Steinberg, EGSR 2019, Eqs. (2) and (24)); its faces transmit fully and reflect
-    /// nothing, and the indices do not disperse (wave-optics-rendering.md, "Birefringent plate"). Recorded in the
+    /// nothing, and the indices do not disperse (polarimetric-wave-tracing.md, "Birefringent plate"). Recorded in the
     /// integral key. True with Scalar polarization, a nonfinite or zero normal or axis, an index below one or a
     /// negative or nonfinite thickness is rejected as InvalidDescription.
     bool HasOpticalPlate = false;
@@ -646,7 +646,7 @@ struct ReferenceCaptureDescription final
     /// the analyzer is a quarter-wave retarder whose fast axis is the projected OpticalAnalyzerAxisWorld, followed by a
     /// linear polarizer turned by chi from it toward cross(propagation, axis), where the propagation points into the
     /// camera. Zero is the linear analyzer, pi/4 a right-circular and -pi/4 a left-circular analyzer. Positive angles
-    /// are right-handed: the field turns clockwise as seen looking toward the source (wave-optics-rendering.md,
+    /// are right-handed: the field turns clockwise as seen looking toward the source (polarimetric-wave-tracing.md,
     /// "Circular and elliptical polarization"). Used only with HasOpticalAnalyzer; recorded in the integral key.
     /// Nonfinite values and values outside the range are rejected as InvalidDescription.
     ludus::foundation::float32 OpticalAnalyzerEllipticity = 0;

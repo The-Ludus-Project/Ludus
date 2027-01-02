@@ -2189,7 +2189,7 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     target_compile_definitions(ludus_wave_graph_tests PRIVATE
         LUDUS_WAVE_SCENE_UTD_CONDUCTING_TEMPLATE_DIRECTORY="${wave_scene_conducting_directory}")
     # The crossed-polarizer variant with a 1 mm quartz plate at 45 degrees in front of the analyzer
-    # (wave-optics-rendering.md, "Birefringent plate"): its retardance changes by many turns across the spectrum.
+    # (polarimetric-wave-tracing.md, "Birefringent plate"): its retardance changes by many turns across the spectrum.
     set(wave_scene_plate_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/wave_scene_birefringent_plate_graph")
     ludus_stage_render_graph_inputs("${wave_scene_template}" "${wave_scene_plate_staged}")
     string(REGEX REPLACE "(\"WT_PLATE\"[^}]*\"value\": )0" "\\11" wave_scene_plate_manifest
