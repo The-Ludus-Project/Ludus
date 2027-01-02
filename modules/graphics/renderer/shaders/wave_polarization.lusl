@@ -8,7 +8,7 @@ extern slang "wave_polarization_layout.h"
 // Polarimetric wave tracing: the binary32 twin of wave_polarization.cpp, which owns the attribution (Steinberg and
 // Pharr 2026, "Wave Tracing: Generalizing The Path Integral To Wave Optics", Section 3; Steinberg, Sen and Yan 2022,
 // "Towards Practical Physical-Optics Rendering", for the s/p Stokes frames and Eq. (29)'s Fresnel Mueller matrix),
-// the declared representation and its limits (render-graph-authoring.md, "Polarimetric wave tracing").
+// the declared representation and its limits (polarimetric-wave-tracing.md, "Polarimetric wave tracing").
 //
 // Stokes vectors are expressed in a right-handed frame (x, y = cross(propagation, x), propagation) of the light's
 // propagation direction, with S1 = I_x - I_y and S2 = I_+45 - I_-45 measured from x toward y: the conventions of the
@@ -413,7 +413,7 @@ float32 ScatterWaveJonesPolarization(inout WavePolarization state, WaveJonesMatr
     return power;
 }
 /// The declared phase model of a volume scattering event, in a medium or along a subsurface path
-/// (render-graph-authoring.md, "Phase matrices of volume events"). The values are LUDUS_WAVE_PHASE_MODEL_* in
+/// (polarimetric-wave-tracing.md, "Phase matrices of volume events"). The values are LUDUS_WAVE_PHASE_MODEL_* in
 /// wave_polarization_layout.h, which the CPU twin and host parity tests read.
 enum class WavePhaseModel : uint32
 {
@@ -522,7 +522,7 @@ float32 ComputeWavePlateRetardance(float32x3 propagationWorld,
 /// propagation, are the ordinary wave's (perpendicular to the optic axis, the frame's new x axis) and the extraordinary
 /// wave's, and whose retardance is ComputeWavePlateRetardance. In that frame its Mueller matrix is the normalized
 /// (1, 0, cos delta, sin delta) of NormalizeWaveMueller, the extraordinary component's phase relative to the
-/// ordinary's. The faces' Fresnel transmission and internal reflections are omitted (render-graph-authoring.md,
+/// ordinary's. The faces' Fresnel transmission and internal reflections are omitted (polarimetric-wave-tracing.md,
 /// "Birefringent plate"); the state's propagation is unchanged.
 void ApplyWaveBirefringentPlate(inout WavePolarization state,
                                 float32x3 normalWorld,

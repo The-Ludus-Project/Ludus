@@ -2,7 +2,7 @@
 
 // RV2 dependency scheduling for project render variables. The design is in
 // docs/architecture/render-graph-authoring.md#dependency-tracking and the host contract in
-// docs/development/render-graph-authoring.md#schedule-operations-from-changes-and-render-events.
+// docs/development/render-scripts.md#schedule-operations-from-changes-and-render-events.
 
 #include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/base/core.h>

@@ -567,7 +567,7 @@ Slang in the graph source view, its shader tabs and shader files opened from the
 Project Explorer. `luslc format --range`, the Slang adapter's `--range` and the
 LUSL language server's range requests give the same edits; see
 [Format a selection or statement](../modules/tooling/shader-language.md#format-a-selection-or-statement)
-and [Format shader source](../development/render-graph-authoring.md#format-shader-source).
+and [Format shader source](../development/render-graph-shader-editing.md#format-shader-source).
 `CodeWhitespaceMap` pairs the two texts token by token, so each view maps its own
 cursors, folds and scroll position on the edit, Undo and Redo. **Limits.** Slang's
 language server is `slangd`, which Ludus does not extend, so other editors get
@@ -577,7 +577,7 @@ offset.
 
 ## Automatic formatting
 
-**Desktop implementation (SF7).** [Automatic shader formatting](../development/render-graph-authoring.md#automatic-shader-formatting)
+**Desktop implementation (SF7).** [Automatic shader formatting](../development/render-graph-shader-editing.md#automatic-shader-formatting)
 is opt-in. The parser partitions both snapshots by syntax unit before the
 bounded sequence diff. Only surviving changed units contribute ranges.
 The two-worker pool uses a 35 ms quiet period for typing and a shared

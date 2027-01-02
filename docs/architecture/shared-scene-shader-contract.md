@@ -1,7 +1,7 @@
 # Shared scene, material and lighting shader contract
 
 Status: initial portable scene-ray interface implemented, October 20, 2026.
-Read [author scene-aware ray shaders](../development/render-graph-authoring.md#author-scene-aware-ray-shaders)
+Read [author scene-aware ray shaders](../development/render-graph-scene-shaders.md)
 for exact delivered manifest fields, signatures, material defaults/errors and
 limits. The remaining design below records the broader shared-interface target;
 its generic capability declarations, arbitrary payload grammar, raster-stage
@@ -13,7 +13,7 @@ This document owns the shared scene shader API proposal. The
 [render graph architecture](render-graph-authoring.md#shared-schemas-and-cpugpu-layout)
 owns composition, schemas and packages; [Renderer](renderer-systems.md) owns
 extraction, materials and sampling; [RHI](rhi-gdi.md) owns device resources and
-submission. See the [current ray profile](../development/render-graph-authoring.md#execute-a-triangle-ray-pipeline)
+submission. See the [current ray profile](../development/render-graph-ray-passes.md)
 for delivered behavior.
 
 ## Decision and author control
@@ -43,7 +43,7 @@ when choosing one light at each surface. It does not require recursive callbacks
 A full Scene port binds one immutable extraction generation and selects Geometry,
 Materials and Lights. The delivered editor can expand a direct Scene-to-pipeline
 wire into typed members and preserve a selected subset in the compiled pass.
-See [connect or expand a Scene bundle](../development/render-graph-authoring.md#connect-or-expand-a-scene-bundle)
+See [connect or expand a Scene bundle](../development/render-graph-scene-shaders.md#connect-or-expand-a-scene-bundle)
 for the current groups, dependency rules and canvas workflow. The finer capability
 model below remains a broader target:
 
@@ -89,7 +89,7 @@ and platform evidence; this proposal does not invent unverified new capacities.
 
 ## Mixed geometry queries (proposed v2)
 
-See [the delivered v2 profile](../development/render-graph-authoring.md#query-scenes-through-interface-v2)
+See [the delivered v2 profile](../development/render-graph-scene-shaders.md#query-scenes-through-interface-v2)
 for supported calls. The [Stage 2 proposal](rendering-algorithms.md#resolve-one-choice-or-many)
 uses these hit and exclusion rules when reducing project-defined collections.
 The broader contract below includes proposed extensions.
@@ -170,7 +170,7 @@ a forced failure and an empty representation. Reuse the
 
 The triangle provider and its v1 adapter ship as `scene_query.slang`
 ([issue 3682](https://github.com/The-Ludus-Project/Ludus/issues/3682)); usage is in
-[Query scenes through interface v2](../development/render-graph-authoring.md#query-scenes-through-interface-v2).
+[Query scenes through interface v2](../development/render-graph-scene-shaders.md#query-scenes-through-interface-v2).
 
 | Contract value | Shipped triangle form |
 | --- | --- |
@@ -182,25 +182,25 @@ The triangle provider and its v1 adapter ship as `scene_query.slang`
 
 The analytic provider for spheres, unbounded planes, half-planes and planar masks ships as
 `scene_analytic.slang` ([issue 3684](https://github.com/The-Ludus-Project/Ludus/issues/3684));
-[Trace analytic spheres and planes](../development/render-graph-authoring.md#trace-analytic-spheres-and-planes)
+[Trace analytic spheres and planes](../development/render-graph-scene-shaders.md#trace-analytic-spheres-and-planes)
 owns its conventions, materials and limits. A package names its providers in
 `scene_query_providers`. `TriangleScan` is the full-scan control of the BVH. The
 sphere codec stores three payload words and the plane, half-plane and mask codecs two, so
 codec revision 1 and the triangle form are unchanged.
 
-A [planar mask](../development/render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+A [planar mask](../development/render-graph-diffraction-templates.md#read-a-planar-mask-in-a-graph)
 (kind and codec 7) keeps its boundaries in unused lanes of the analytic record, so the
 record's size is unchanged. Closest and visibility queries, the edge list and both leg
 tests read that one list. A cooked graph that serves masks declares
 `SCENE_RESOURCE_PLANAR_MASK_QUERIES`; one without the bit refuses a scene with a mask
 before drawing.
 
-The [voxel provider](../development/render-graph-authoring.md#trace-voxel-grids)
+The [voxel provider](../development/render-graph-scene-shaders.md#trace-voxel-grids)
 uses all four payload words for the cell and entered face. The V1 CPU cell
 oracle checks its hierarchical traversal independently. A voxel can emit on
 a hit and has zero probability under the scene light proposal.
 
-The [bounded field provider](../development/render-graph-authoring.md#trace-bounded-distance-fields)
+The [bounded field provider](../development/render-graph-scene-shaders.md#trace-bounded-distance-fields)
 ([issue 3686](https://github.com/The-Ludus-Project/Ludus/issues/3686)) marches
 rounded boxes within an authored step budget. Its codec stores the local position
 in three payload words. An exhausted march or a hit without a normal is a query
@@ -218,7 +218,7 @@ Shared primary interaction resolution between hybrid raster visibility and
 ray-only path tracing ships in `scene_query.slang` and `visibility_buffer.slang`
 ([issue 3687](https://github.com/The-Ludus-Project/Ludus/issues/3687)); usage,
 contract validation and measured Apple M5 Metal parity/cost results are in
-[Share primary interactions between hybrid visibility and ray-only paths](../development/render-graph-authoring.md#share-primary-interactions-between-hybrid-visibility-and-ray-only-paths).
+[Share primary interactions between hybrid visibility and ray-only paths](../development/render-graph-scene-shaders.md#share-primary-interactions-between-hybrid-visibility-and-ray-only-paths).
 
 ## Surface and material values
 
@@ -254,7 +254,7 @@ optional maps use their documented neutral factors; missing required attributes
 or unsupported blended alpha/rough transmission/deformation rejects the scene profile.
 Smooth `Dielectric` and `ThinDielectric` materials enter the profile; the reference
 tracers render their transmission, and so do the render graph templates that
-[treat glass](../development/render-graph-authoring.md#how-the-built-in-templates-treat-glass)
+[treat glass](../development/render-graph-scene-shaders.md#how-the-built-in-templates-treat-glass)
 through `FollowSpecularChain` and `SampleStandardBsdfTransport`. Shaders without
 transmission shade the record's legacy metallic/roughness fields.
 `SceneShaderMaterial::IsAlphaMasked` and `AlphaCutoff` select the existing mask
@@ -262,7 +262,7 @@ domain in both the CPU oracle and GPU reference scene. Coverage multiplies base
 texture alpha by interpolated vertex alpha before the inclusive cutoff test;
 closest-hit and shadow queries use the same test. Raster color, G-buffer and shadow
 passes receive the same mask state. In the clustered graph's optional
-[depth prepass](../development/render-graph-authoring.md#check-masked-coverage-with-zprepass),
+[depth prepass](../development/default-render-graph.md#check-masked-coverage-with-zprepass),
 the opaque depth fragment needs no resource bindings. Masked draws retain the material's
 base texture, sampler and uniforms for the shadow coverage fragment. An
 incompatible coverage interface fails preparation before publication and
@@ -445,11 +445,11 @@ Logical operations for the triangle scene interface, owned by Renderer.
 `queries` is the invocation's existing `inout RayQueryContext`.
 `MakeEdgeHit` and `IsEdgeHitCurrent` are implemented in
 `scene_edge_hit.slang` with a binary64 CPU twin (issue 3941); see
-[Check a diffraction point on a mesh edge](../development/render-graph-authoring.md#check-a-diffraction-point-on-a-mesh-edge)
+[Check a diffraction point on a mesh edge](../development/wave-optics-rendering.md#check-a-diffraction-point-on-a-mesh-edge)
 for use, limits and evidence. The two `EdgeHit` overloads of
 `TestVisibility` and `TestVisibilityToEdge` are implemented in
 `scene_edge_visibility.slang`, also with a CPU twin (issue 3942); see
-[Test visibility at a diffraction point](../development/render-graph-authoring.md#test-visibility-at-a-diffraction-point).
+[Test visibility at a diffraction point](../development/wave-optics-rendering.md#test-visibility-at-a-diffraction-point).
 
 ```text
 MakeEdgeHit(scene, triangleIndex, beginCorner, endCorner, pointWorld, out EdgeHit outEdgeHit) -> WaveQuery
@@ -475,7 +475,7 @@ TestVisibilityToEdge(scene, inout queries, SurfaceHit receiver, EdgeHit edge) ->
    faces and three or more owners. Other instances remain occluders.
    Analytic boundaries, mixed providers and edge-to-edge chains are
    outside this first overload. The
-   [virtual detector](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector)
+   [virtual detector](../development/render-graph-diffraction-templates.md#measure-a-field-on-a-virtual-detector)
    tests the legs of a half-plane's or planar mask's unbounded edges itself.
 3. Check finite coordinates, nondegenerate geometry and the projected
    along-edge interval and perpendicular residual using bounds from the
@@ -563,7 +563,7 @@ admitted edge with **both** legs clear. A blocked leg removes only that
 edge. An ordinary non-diffracting candidate contributes zero. Never use
 failure as a shadow or a substitute for visibility.
 
-Use geometric S, Q and R for the [UTD field](../development/render-graph-authoring.md#utd-edge-diffraction-connections),
+Use geometric S, Q and R for the [UTD field](../development/wave-optics-rendering.md#utd-edge-diffraction-connections),
 including spreading and the stable equivalent of
 `|S-Q| + |Q-R| - |S-R|` for relative phase. Keep the plane-wave limit
 for distant illumination. Numerical ray lengths and the shadow range
@@ -605,7 +605,7 @@ area is A, conditional area density is `1/A`; splitting a triangle does not chan
 the group's selection probability or spatial density. A constant environment has
 uniform-sphere directional sampling, density `1/(4*pi)`. An HDR environment is
 sampled in proportion to texel luminance times solid angle
-([Sample the environment](../development/render-graph-authoring.md#sample-the-environment)),
+([Sample the environment](../development/render-graph-scene-shaders.md#sample-the-environment)),
 so its density depends on the direction. Other distributions can be added by
 versioned policy, without changing the meaning of the PDF API.
 
@@ -728,7 +728,7 @@ Ray callbacks may also be assigned as a complete set to a scene ComputePipeline.
 The query boundary owns strategy dispatch: callback sources and ScenePayload do not
 change between triangle-loop intersections and native queries. Strategy is part of
 the cooked callback variant, so shared program IDs do not imply shared traversal.
-See the [authoring contract](../development/render-graph-authoring.md#reuse-ray-callbacks-in-compute-pipelines)
+See the [authoring contract](../development/render-graph-ray-passes.md#reuse-ray-callbacks-in-compute-pipelines)
 for defaults, selection and the separate native-query versus ordinary-compute requirements.
 
 The following is author-owned pseudocode. UserEstimateDirect, UserHandleEmission
@@ -849,8 +849,8 @@ renderer-authored material profile; this does not make arbitrary SceneContext
 queries or arbitrary raster storage bindings executable. The same World extraction
 feeds native rays and raster materials, while their physical preparation remains
 profile-specific. The engine default uses the portable clustered deferred profile, with an
-explicit optional depth prepass; see [default clustered deferred lighting](../development/render-graph-authoring.md#default-clustered-deferred-lighting).
-The original eight-light profile remains available; see the [forward-lit workflow and limits](../development/render-graph-authoring.md#use-the-forward-lit-template).
+explicit optional depth prepass; see [default clustered deferred lighting](../development/default-render-graph.md).
+The original eight-light profile remains available; see the [forward-lit workflow and limits](../development/render-graph-templates.md#use-the-forward-lit-template).
 
 A private forward scene generation owns material incarnations and pins shared
 immutable mesh/texture resources. Graph coverage and publication remain in RenderGraph;

@@ -9,7 +9,7 @@ namespace ludus::editor
 class RenderGraphDocument;
 
 /// How a wire from one output can end on a node's body by giving the node a new matching input.
-/// See PlanRenderGraphNewInput and docs/development/render-graph-authoring.md#node-canvas-and-preview-rg3b.
+/// See PlanRenderGraphNewInput and docs/development/render-graph-canvas.md#node-canvas-and-preview-rg3b.
 struct RenderGraphNewInputPlan final
 {
     /// Empty when the new input is admitted; otherwise a reason code: the shared validator's link codes

@@ -20,7 +20,7 @@ Carolin Fiedler's [OpenGL comparison](https://www.cginternals.com/en/blog/2018-0
 found that the GPU cost varied across the tested adapters. Measure the actual
 shader on the target adapter before changing existing geometry for performance.
 
-The [clustered-deferred resolve](render-graph-authoring.md#default-clustered-deferred-lighting)
+The [clustered-deferred resolve](default-render-graph.md)
 uses general raster draws with an indexed quad. Its vertex input belongs to the
 renderer's pipeline contract. For an existing render-graph pass, compare color and
 depth outputs at odd and resized extents before timing a geometry change. Include
@@ -776,7 +776,7 @@ tables or render-pass caches. Owner-thread polling publishes results; pending
 callbacks retain dependencies even after public handles are detached. Shutdown
 joins the preparation lane before releasing the device, shaders, layouts or pass
 cache. Vulkan pipeline work uses no shared `VkPipelineCache`. See the
-[development reload transaction](render-graph-authoring.md#native-shader-worker-and-live-development-builds).
+[development reload transaction](render-graph-packages.md#native-shader-worker-and-live-development-builds).
 
 The historical R1 profile below is deliberately bounded. L1 adds targets/depth,
 L2 adds R8 coverage, and [L3 material/content versions](../architecture/renderer-systems.md#implemented-l3-material-and-content-versions)
@@ -1383,7 +1383,7 @@ out-of-range resource accesses. [Group barrier reference](https://learn.microsof
 
 The [point-neighbor kernel](../../modules/graphics/renderer/shaders/renderer_point_neighbors.lusl)
 shows a 1D bounds check. For a 2D example, the [generated scene compute
-entry point](render-graph-authoring.md#author-scene-compute-passes) handles
+entry point](render-graph-ray-passes.md#author-scene-compute-passes) handles
 dispatch coordinates and edge groups before calling authored shader functions.
 
 Try manual ID arithmetic only for a measured kernel on a named target, with
@@ -3771,5 +3771,5 @@ is the imported image's final consumer. The ordered graph checks the selected
 aspect's initialization, keeps its raster writer live, orders attachment writes
 before compute loads, and retains the views and backing through completion.
 Color initialization alone does not permit a depth load after depth Discard.
-See [raster first hits](render-graph-authoring.md#raster-first-hits-and-secondary-rays)
+See [raster first hits](render-graph-scene-shaders.md#raster-first-hits-and-secondary-rays)
 for the renderer-owned visibility/depth integration.

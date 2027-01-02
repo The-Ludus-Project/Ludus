@@ -13,7 +13,7 @@
 // CPU half of the render-graph texture viewer: decodes one read-back subresource, describes
 // probed texels in their storage format and maps channels, ranges and exposure to a display
 // image. Pure functions of their inputs, so every rule here is unit tested without a GPU.
-// See docs/development/render-graph-authoring.md#texture-viewer.
+// See docs/development/render-graph-canvas.md#texture-viewer.
 namespace ludus::editor
 {
 /// Largest channel count of any inspected encoding (RGBA).

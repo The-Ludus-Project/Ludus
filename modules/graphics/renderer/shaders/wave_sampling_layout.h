@@ -1,5 +1,5 @@
 #pragma once
-// Wave-aware light-point sampling of optical connections (render-graph-authoring.md, "Wave-aware light sampling"): one
+// Wave-aware light-point sampling of optical connections (wave-optics-rendering.md, "Wave-aware light sampling"): one
 // CPU/GPU owner for the proposal's term capacity, its trial cap and the series thresholds of its normalization.
 // Coherent terms of one light segment's model: the ballistic term and up to seven diffracting edges.
 #define LUDUS_WAVE_SAMPLING_TERMS 8

@@ -38,7 +38,7 @@ struct RenderGraphResultValues final
 
 /// @brief Copies exported textures and persistent buffers of a graph preview for render scripts (RS5).
 ///
-/// The ports use the saved render-script shape (docs/development/render-graph-authoring.md). An RGBA8 export yields
+/// The ports use the saved render-script shape (docs/development/render-scripts.md). An RGBA8 export yields
 /// the mean of each channel. A buffer yields every field of every record, or one sum per field when that would exceed
 /// the callback's 32 values. Copies never wait for the GPU. GUI thread only.
 class RenderGraphResultReader final

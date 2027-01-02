@@ -4,7 +4,7 @@
 // reference oracle and shader code (material.h includes this header in both languages). A Conductor or
 // DiffuseConductorMix material names one through MaterialScattering::IndexSpectrum; polarimetric wave tracing then
 // takes its Fresnel terms from the index at each traced wavelength instead of the channel mean of its RGB Eta and K.
-// See "Spectral conductor indices" in docs/development/render-graph-authoring.md.
+// See "Spectral conductor indices" in docs/development/polarimetric-wave-tracing.md.
 //
 // Each table keeps the measured samples, unchanged, from the last one at or below
 // LUDUS_CONDUCTOR_SPECTRUM_MINIMUM_NANOMETERS to the first one at or above LUDUS_CONDUCTOR_SPECTRUM_MAXIMUM_NANOMETERS,

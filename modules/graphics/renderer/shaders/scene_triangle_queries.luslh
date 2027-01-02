@@ -1,5 +1,5 @@
 // LUSL declarations of the triangle query slot that render-graph query providers implement
-// (docs/development/render-graph-authoring.md#bind-triangle-query-providers). The scene ray wrapper
+// (docs/development/render-graph-ray-passes.md#bind-triangle-query-providers). The scene ray wrapper
 // defines Hit and the engine traversals before it includes a generated query entry, so the block
 // names no file and a lowered provider includes nothing. A provider that calls TraceComputeBvh
 // declares the BvhNodes resource; the build then defines the BVH walk in the wrapper.

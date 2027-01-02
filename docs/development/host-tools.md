@@ -23,7 +23,7 @@ CMake and recovery documentation.
 
 The installed CLI includes `render-graph new`, `render-graph validate` and
 `render-graph dump` for RG0 saved/imported graph contracts and serial plans.
-See [render graph authoring](render-graph-authoring.md) for explicit configurations,
+See [render graph authoring](render-graph-packages.md) for explicit configurations,
 camera output routes, the JSON format and validation limits. This offline stage
 does not compile shaders or execute GPU rendering.
 
@@ -43,12 +43,12 @@ Existing-project Editor setup, browser packaging and CI uploading: see
 [Editor-managed game releases](editor-game-releases.md).
 
 RG1 shader/schema packages use the same installed backend. See [build sources,
-pinned SDK helper and immutable publication](render-graph-authoring.md#build-explicit-shader-packages-rg1).
+pinned SDK helper and immutable publication](render-graph-packages.md#build-explicit-shader-packages-rg1).
 RG3 adds `render-graph cook-runtime`, `schema-diff` and `migrate`, and JSON
-failures carry an authored `location`. See [edit and reload graphs](render-graph-authoring.md#edit-and-reload-graphs-rg3).
+failures carry an authored `location`. See [edit and reload graphs](render-graph-shader-editing.md#edit-and-reload-graphs-rg3).
 `render-graph ray-path-capture` compiles the editor-only diagnostic capture
 variant of a published generation; see
-[capture ray paths for inspection](render-graph-authoring.md#capture-ray-paths-for-inspection).
+[capture ray paths for inspection](render-graph-diagnostics.md#capture-ray-paths-for-inspection).
 `render-graph capture-profile` compiles the frame capture profile of a published
 generation the same way; see the capture budget under
-[author pipeline nodes](render-graph-authoring.md#author-pipeline-nodes).
+[author pipeline nodes](render-graph-canvas.md#author-pipeline-nodes).

@@ -6,7 +6,7 @@ namespace ludus::editor
 // Thanks to NVIDIA, DLSS Programming Guide; AMD, FidelityFX Super Resolution 2.3.3,
 // Inputs; Apple, MTLFXTemporalScaler; and Intel, XeSS Developer Guide. Their input
 // distinction informs these authoring presets, not an SDK implementation. References
-// and departures: docs/development/render-graph-authoring.md#upscaling-presets.
+// and departures: docs/development/render-graph-output.md#upscaling-presets.
 QStringList GetUpscaleAlgorithms()
 {
     return {QStringLiteral("bilinear"),

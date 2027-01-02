@@ -12,7 +12,7 @@
 
 // Authoring model of a Scene node's `domains`: which World classes the Scene supplies to each role. The Editor edits
 // the same intent word that the cooker writes (scene_domains.h), so a declaration has one representation everywhere.
-// docs/development/render-graph-authoring.md, "Declare scene domains per role", owns the rules.
+// docs/development/render-graph-diagnostics.md, "Declare scene domains per role", owns the rules.
 namespace ludus::editor
 {
 class RenderGraphDocument;

@@ -341,7 +341,7 @@ MeshLightReceiver MakeMeshLightReceiver(in SurfaceSample surface, float32x3 posi
                                       dot(surface.ViewDirectionWorld, receiver.BitangentWorld),
                                       nv);
     float32x3 f0 = lerp(float32x3(dielectricF0), surface.BaseColor.rgb, surface.Metallic);
-    // The lobe's mean over the hemisphere stands in for its mean over the emitter (render-graph-authoring.md).
+    // The lobe's mean over the hemisphere stands in for its mean over the emitter (default-render-graph.md).
     receiver.DiffuseAlbedo = surface.BaseColor.rgb * (1 - surface.Metallic) * (1 - f0) * ComputeLitDiffuseTransmission(nv);
     SpecularLtc specular = LookupSpecularLtc(surface.Roughness, viewTangent, f0);
     receiver.HasSpecular = TryMakeLinearlyTransformedCosine(inverseTransform = specular.InverseTransform, outDistribution => receiver.Distribution);

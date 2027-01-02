@@ -962,7 +962,7 @@ math::Vector3d WidenReferenceVector(math::Vector3 value) noexcept
 // has no bounded region inside the scene, is sourced here on a virtual plane beyond the scene's bounding sphere, one
 // spatially coherent beam per direction: the narrowest Gaussian beam that reaches the receiver from that plane, with
 // its waist at the receiver. It tends to the plane wave for obstacles near the receiver; the UTD operator takes the
-// plane wave itself. This construction is original (render-graph-authoring.md, "Distant and environment emission").
+// plane wave itself. This construction is original (wave-optics-rendering.md, "Distant and environment emission").
 // The distant connections that draw a coherence tilt, by their slot in each depth's coherence dimensions.
 enum class ReferenceCoherenceSlot : uint8
 {
@@ -1197,7 +1197,7 @@ rhi::RasterStatus QueueShadow(const ReferenceJob& job,
 // rough vertex) keeps its optical connection in every strategy and later segments keep binary visibility, so both
 // strategies estimate one declared integral and the classical weights stay exact. The light-vertex strategy samples
 // the light segment with a light ray; next-event estimation at its rough vertex samples the same segment from the
-// receiver. This implementation is original (render-graph-authoring.md, "Bidirectional optical connections").
+// receiver. This implementation is original (wave-optics-rendering.md, "Bidirectional optical connections").
 bool IsBidirectional(const ReferenceJob& job) noexcept
 {
     return job.Description.OpticalWavelengthWorld > 0 &&
@@ -1215,7 +1215,7 @@ bool IsBidirectional(const ReferenceJob& job) noexcept
 // integral. The camera subpath carries its sum of density ratios forward (ReferenceSubpathWeights) and each light
 // subpath carries its own, so every strategy computes a path's weight from the same densities. A link through glass
 // takes pseudo-densities without the squared distance and Fresnel choices that every strategy sampling it shares. This
-// implementation is original (render-graph-authoring.md, "Bidirectional optical connections").
+// implementation is original (wave-optics-rendering.md, "Bidirectional optical connections").
 bool HasLightSubpaths(const ReferenceJob& job) noexcept
 {
     return job.Description.OpticalWavelengthWorld > 0 &&
@@ -1233,7 +1233,7 @@ bool HasCompetingLightSubpaths(const ReferencePath& path) noexcept
 // interference of an interaction's terms (wave_sampling.cpp). ReferenceOpticalLightSampling::WaveTerms applies it to
 // the light segment's free-space diffraction, whose direction at the receiver is next-event estimation's light point.
 // It replaces the classical point only where no light-vertex connection competes for the same path, so the
-// bidirectional weights keep the classical densities (render-graph-authoring.md, "Wave-aware light sampling").
+// bidirectional weights keep the classical densities (wave-optics-rendering.md, "Wave-aware light sampling").
 bool ShouldSampleWaveLight(const ReferenceJob& job,
                            const ReferencePath& path,
                            const ReferenceLightChoice& choice) noexcept

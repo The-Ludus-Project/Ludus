@@ -311,7 +311,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(ludus_world_feature_doc_data PRIVATE Ludus::FoundationBase)
     ludus_apply_project_defaults(ludus_world_feature_doc_data)
     set(world_feature_docs_generator "${PROJECT_SOURCE_DIR}/scripts/python/generate_world_feature_docs.py")
-    set(world_feature_guide "${PROJECT_SOURCE_DIR}/docs/development/render-graph-authoring.md")
+    set(world_feature_guide "${PROJECT_SOURCE_DIR}/docs/development/render-graph-diagnostics.md")
     add_custom_target(ludus_generate_world_feature_docs
         COMMAND "${Python3_EXECUTABLE}" "${world_feature_docs_generator}"
             --tool "$<TARGET_FILE:ludus_world_feature_doc_data>" --guide "${world_feature_guide}"
@@ -2189,7 +2189,7 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     target_compile_definitions(ludus_wave_graph_tests PRIVATE
         LUDUS_WAVE_SCENE_UTD_CONDUCTING_TEMPLATE_DIRECTORY="${wave_scene_conducting_directory}")
     # The crossed-polarizer variant with a 1 mm quartz plate at 45 degrees in front of the analyzer
-    # (render-graph-authoring.md, "Birefringent plate"): its retardance changes by many turns across the spectrum.
+    # (polarimetric-wave-tracing.md, "Birefringent plate"): its retardance changes by many turns across the spectrum.
     set(wave_scene_plate_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/wave_scene_birefringent_plate_graph")
     ludus_stage_render_graph_inputs("${wave_scene_template}" "${wave_scene_plate_staged}")
     string(REGEX REPLACE "(\"WT_PLATE\"[^}]*\"value\": )0" "\\11" wave_scene_plate_manifest
@@ -3828,7 +3828,7 @@ if(TARGET ludus_rhi_render_tests)
     add_test(NAME ludus_voxel_bounds_gpu_tests COMMAND ludus_voxel_bounds_gpu_tests)
     set_tests_properties(ludus_voxel_bounds_gpu_tests PROPERTIES LABELS "renderer;gpu;compute")
     # RS4: staged render-script writes, an optional two-level sum branch and later-render feedback
-    # against a static control (docs/development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work).
+    # against a static control (docs/development/render-scripts.md#stage-script-writes-and-optional-gpu-work).
     add_executable(ludus_render_script_work_tests tests/render_script_work_tests.cpp)
     target_link_libraries(ludus_render_script_work_tests PRIVATE Ludus::GraphicsRenderer Ludus::RenderScriptStaging
         Ludus::FoundationTime Catch2::Catch2WithMain)

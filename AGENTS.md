@@ -467,7 +467,7 @@ rejects the explicit `== true`/`== false` style.
 - Register a new engine shader in the helper staging list
   (`cmake/LudusRenderGraph.cmake`), its install list and the editor Shader API
   resources, and document it in
-  [Reuse engine shader functions](docs/development/render-graph-authoring.md#reuse-engine-shader-functions).
+  [Reuse engine shader functions](docs/development/render-graph-scene-shaders.md#reuse-engine-shader-functions).
 - `scripts/python/render_graph_duplicates.py` (through `source_policy.py`) rejects
   a definition that two template packages copy. Its baseline,
   `config/render_graph_duplicates.json`, may only shrink; remove an entry in the

@@ -679,7 +679,7 @@ Two changes since the first trials, whose frames took 38–53 ms, account for th
 difference. Neither changes a pixel in the baked, planar, cliff and default mix Worlds:
 
 - The shipping lighting resolve no longer compiles the diagnostic
-  [lighting views](../../development/render-graph-authoring.md#lighting-views). This
+  [lighting views](../../development/default-render-graph.md#lighting-views). This
   helps every deferred World, not only terrain: the resolve fell from about 32–35 ms
   to about 10–11 ms.
 - A layer reads its stored mean only while it fades, and the shader stops once it has

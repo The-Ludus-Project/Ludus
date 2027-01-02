@@ -138,7 +138,7 @@ struct RenderGraphScriptNote final
 // validation are shared. A drag gesture reports all moved nodes once, on release, so it is one
 // undo step. Nodes without an authored layout position are placed by dependency order only for
 // display. Illegal links are rejected before any request with the validator's reason codes.
-// GUI thread only. See docs/development/render-graph-authoring.md#node-canvas-and-preview-rg3b.
+// GUI thread only. See docs/development/render-graph-canvas.md#node-canvas-and-preview-rg3b.
 class RenderGraphCanvas final : public QGraphicsView
 {
     Q_OBJECT

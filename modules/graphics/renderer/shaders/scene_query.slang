@@ -6,7 +6,7 @@
 // the interface v1 SurfaceHit. scene_shader.slang includes this file, so every scene compute and ray program can opt in
 // by calling these functions; the v1 operations, records and packages are unchanged. The contract is
 // docs/architecture/shared-scene-shader-contract.md#mixed-geometry-queries-proposed-v2 and the authoring guide is
-// docs/development/render-graph-authoring.md#query-scenes-through-interface-v2.
+// docs/development/render-graph-scene-shaders.md#query-scenes-through-interface-v2.
 //
 // The package's scene_interface.scene_query_providers chooses the providers at build time; the authored shader does not
 // change with them. TriangleBvh, the default, walks the renderer's packed BVH in compute (ray_bvh_traversal.slang) and

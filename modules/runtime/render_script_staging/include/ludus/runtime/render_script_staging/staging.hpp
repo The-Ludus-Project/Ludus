@@ -8,7 +8,7 @@
 
 /// Stage project render-script writes and optional GPU work at graph boundaries (RS4).
 /// See "Resource access and ownership" in docs/architecture/render-graph-authoring.md for the
-/// design and "Stage script writes and optional GPU work" in docs/development/render-graph-authoring.md
+/// design and "Stage script writes and optional GPU work" in docs/development/render-scripts.md
 /// for the workflow and limits.
 namespace ludus::runtime::render_script_staging
 {

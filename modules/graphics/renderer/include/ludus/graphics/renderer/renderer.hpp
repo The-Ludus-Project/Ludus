@@ -346,7 +346,7 @@ enum class DeferredLightingSource : foundation::uint8
 };
 
 /// Lighting term the clustered deferred resolve draws in place of its final colour, to see where each part of the
-/// lighting comes from (render-graph-authoring.md, "Lighting views"). Radiance views keep the pass's ToneMap
+/// lighting comes from (default-render-graph.md, "Lighting views"). Radiance views keep the pass's ToneMap
 /// exposure and curve, so they compare directly with Final. Other renderer entry points ignore it.
 enum class DeferredLightingView : foundation::uint8
 {

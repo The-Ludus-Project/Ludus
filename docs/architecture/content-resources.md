@@ -651,7 +651,7 @@ index and the local-to-world transform. World assembly selects v21 only when the
 World has an enabled Analytic Surface. The decoder rejects a zero or repeated
 identity, an unknown kind, a missing material and a transform without an inverse.
 Scene bounds omit planes. See
-[Trace analytic spheres and planes](../development/render-graph-authoring.md#trace-analytic-spheres-and-planes).
+[Trace analytic spheres and planes](../development/render-graph-scene-shaders.md#trace-analytic-spheres-and-planes).
 
 LUSCN v20 appends one little-endian binary32 tile width in metres to every
 material after any program or spectrum. World assembly selects v20 only
@@ -670,7 +670,7 @@ and its program record when it has one. The record holds one
 a spectrum, so RGB-authored Worlds keep their earlier version and bytes. The
 record's `Eta` and `K` hold the table's RGB index at 630, 532 and 465 nm, which
 RGB transport uses. See
-[spectral conductor indices](../development/render-graph-authoring.md#spectral-conductor-indices).
+[spectral conductor indices](../development/polarimetric-wave-tracing.md#spectral-conductor-indices).
 
 LUSCN v16 admits the `Eye` material (tag 14) using the v7 record width. Its first
 `Eta` channel holds the relative cornea index. The three `K` channels hold the

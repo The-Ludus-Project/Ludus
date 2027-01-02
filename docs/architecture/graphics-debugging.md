@@ -605,7 +605,7 @@ the middle surface's depth 0.5; column 56 remains at 0.75. The nearest triangle 
 so the solid texel passes at the inclusive cutoff; a separate live update raises the cutoff to 0.75 and verifies
 that the middle triangle then wins at both samples. Both final images must agree byte for byte.
 The masked prepass uses the existing shadow coverage stage with color writes disabled; the opaque void-depth
-interface stays unchanged. See [the material/prepass contract](../development/render-graph-authoring.md#default-clustered-deferred-lighting).
+interface stays unchanged. See [the material/prepass contract](../development/default-render-graph.md).
 Slang-prefixed captures repeat each case using the retained shader originals, and their images must match LUSL.
 These are renderer fixtures, not selected-World editor or hosted-game acceptance (G4 / #1259).
 
@@ -1048,7 +1048,7 @@ establishes logical device recovery. Physical removal or reset needs separate
 evidence.
 
 For a repeatable timing control, use the
-[doorway replay](../development/render-graph-authoring.md#doorway-replay-on-metal)
+[doorway replay](../development/default-render-graph.md#doorway-replay-on-metal)
 with `LUDUS_MEASURE_DIRECTIONAL_REPLAY=1`. In each process select the final
 64 `cascade,0` rows, where the camera and light stay fixed and near cascades
 are enabled. Drop the first four of those frames and use field 13 (one-based)

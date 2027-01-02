@@ -919,7 +919,7 @@ lights, for both hairstyles on heads A and B, a blink and an open jaw.
 
 - The default clustered deferred graph shows the cutout strands and dye with
   ordinary dielectric lighting.
-- The [Forward lit template](../development/render-graph-authoring.md#use-the-forward-lit-template)
+- The [Forward lit template](../development/render-graph-templates.md#use-the-forward-lit-template)
   adds the hair card's strand highlights. With the default highlight settings
   they turn the dark dyes grey where the fill and back light graze the cards.
 

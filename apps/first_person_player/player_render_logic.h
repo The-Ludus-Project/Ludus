@@ -11,7 +11,7 @@
 // Render scripts and C++ render callbacks of one World in a player (RS6). One instance serves one activation:
 // a World switch builds another, so values, script state and pending results never cross. It needs no graphics
 // device; player_render_results.h connects it to the World's graph. See
-// docs/development/render-graph-authoring.md, "Run render scripts in a player".
+// docs/development/render-scripts.md, "Run render scripts in a player".
 namespace ludus::first_person
 {
 // Host changes since the last render, with the numbers of render_logic_cook.CHANGE_BITS.

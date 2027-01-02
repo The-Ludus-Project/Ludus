@@ -288,7 +288,7 @@ struct RenderGraphPrograms final
                                                          WorldFeature feature) noexcept;
 /// Why a graph ray invocation failed: the scene interface's reasons, recorded by the shader function
 /// FailSceneQuery (scene_shader_layout.h, LUDUS_SCENE_FAILURE_*). Authored shaders may report their own reasons from
-/// RENDER_GRAPH_FAILURE_AUTHORED_FIRST. See docs/development/render-graph-authoring.md, "Explain failed pixels".
+/// RENDER_GRAPH_FAILURE_AUTHORED_FIRST. See docs/development/render-graph-diagnostics.md, "Explain failed pixels".
 enum class RenderGraphFailureReason : foundation::uint8
 {
     Unspecified,            ///< A shader set queries.HasFailed without a reason.
@@ -895,7 +895,7 @@ struct RenderGraphSceneResourceReport final
     /// Whole-World sky visibility maps of the latest prepared deferred scene: SKY_VISIBILITY_DIRECTION_COUNT
     /// (deferred_layout.h) orthographic depth maps from fixed upper-hemisphere directions, rendered once into the
     /// shadow atlas, or zero for a scene without geometry. The resolve integrates environment and Atmosphere sky
-    /// light over those directions only where they see past the scene (render-graph-authoring.md, "Sky visibility").
+    /// light over those directions only where they see past the scene (default-render-graph.md, "Sky visibility").
     /// GetSkyVisibilityReport reports both submitted levels of the currently drawable scene.
     foundation::uint32 SkyVisibilityMaps = 0;
     /// Directional map footprints and work in the drawable scene, in admission order.

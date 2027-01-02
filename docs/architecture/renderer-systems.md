@@ -806,7 +806,7 @@ nearest sampler is unchanged and the pair average costs two loads. The editor's
 [built-in raster preview](../development/editor-workspace.md#earlier-built-in-viewport-profile)
 starts with Fast and saves the View menu choice with navigation. A native World
 render graph filters its Final output with the same edge search through its
-[Antialias node](../development/render-graph-authoring.md#antialias-raster-output),
+[Antialias node](../development/render-graph-output.md#antialias-raster-output),
 which the default graph sets to Fast
 ([below](#antialiasing-in-the-default-world-graph)). SDK callers
 select the mode through `LightingOutput` or `RasterViewport::Initialize`, which
@@ -889,7 +889,7 @@ Vulkan. Its values are not recorded here.
 
 The default graph applies the same edge search
 ([spatial_antialiasing.luslh](../../modules/graphics/renderer/shaders/spatial_antialiasing.luslh))
-through its [Antialias node](../development/render-graph-authoring.md#antialias-raster-output).
+through its [Antialias node](../development/render-graph-output.md#antialias-raster-output).
 The clustered deferred pass draws its finished image, overlays included, into a
 private RGBA8 image with depth. A fullscreen draw then filters the colour into the
 graph output and copies the depth, so later passes and editor overlays still test
@@ -958,7 +958,7 @@ GPU performance or production bake quality.
 
 ### Authored forward graph integration
 
-The [forward-lit graph template](../development/render-graph-authoring.md#use-the-forward-lit-template)
+The [forward-lit graph template](../development/render-graph-templates.md#use-the-forward-lit-template)
 uses the existing authored material program, light selection and environment
 preparation. Its private scene resource owner retains shared immutable mesh/texture
 incarnations across instances, passes and replacements. Material and light edits
@@ -1051,7 +1051,7 @@ the acceptance evidence.
 ## L5: opt-in portable scaling
 
 The engine default now uses these conservative light lists in the
-[clustered deferred graph](../development/render-graph-authoring.md#default-clustered-deferred-lighting),
+[clustered deferred graph](../development/default-render-graph.md),
 with shared material/light evaluation and an optional z-prepass. The L5 forward
 recipes and their measurements below remain independently available.
 
@@ -1794,7 +1794,7 @@ fixed blend or depth state still requires a new native pipeline.
 
 Ludus can enumerate required recipes from the selected cooked configuration.
 Prewarm those recipes and retain the active graph through replacement. The
-[native reload pixel regression](../development/render-graph-authoring.md#benchmark-and-acceptance)
+[native reload pixel regression](../development/render-graph-packages.md#benchmark-and-acceptance)
 exercises drawing while replacement preparation is pending. The first drawable
 graph still depends on its own required pipelines. Defer a hybrid shader until a
 representative cold run attributes a first-draw or frame-time spike to a required
@@ -2563,7 +2563,7 @@ and base colour, roughness, textures and the alpha mask keep their usual meaning
 Author it in a [scene source](scene-source-format.md#hair-card) or from code.
 
 The forward raster profile with authored inputs shades a hair card as follows.
-Select the [Forward lit template](../development/render-graph-authoring.md#use-the-forward-lit-template)
+Select the [Forward lit template](../development/render-graph-templates.md#use-the-forward-lit-template)
 in the World viewport to use this profile.
 
 - **Strand frame.** The authored tangent sets the frame. Without one, the
@@ -2885,7 +2885,7 @@ remain separate work.
 
 ## Lighting and the default pass sequence
 
-The [ForwardLit graph](../development/render-graph-authoring.md#use-the-forward-lit-template)
+The [ForwardLit graph](../development/render-graph-templates.md#use-the-forward-lit-template)
 passes the same scene light list to each material. L4 retains the eight lowest
 source IDs from up to 128 analytic lights and reports the number omitted in
 `GetReport().Resources.DroppedLights`. A nearby point light can therefore be
@@ -2998,14 +2998,14 @@ interior about 143 m per texel. The projected span varies by direction. Both
 scales can miss a room-sized roof, and the sky shader's texel-scaled receiver
 offset also grows with the span. Measure direct visibility per light and
 diffuse sky visibility separately. The [current graph
-guide](../development/render-graph-authoring.md#directional-shadows) describes
+guide](../development/default-render-graph.md#directional-shadows) describes
 the shipped fit, filtering and scene resource reports.
 
 ### Stabilized directional cascades
 
 The default clustered deferred graph can fit one stabilized near cascade for each
 admitted directional light and retain its whole-scene map for far receivers and
-fallback. The [Metal doorway replay](../development/render-graph-authoring.md#doorway-replay-on-metal)
+fallback. The [Metal doorway replay](../development/default-render-graph.md#doorway-replay-on-metal)
 records the measured near and whole-scene footprints and split error. Keep light
 selection and shadow eligibility tied to the light's source identity. Sun and
 Moon each get independent visibility when both are admitted. The default graph
@@ -3264,7 +3264,7 @@ Publish matching inputs and texture generations together once ready. A
 pending, failed or stale candidate preserves the last drawable viewport
 generation. Existing frame leases govern retirement.
 
-In the default [clustered deferred resolve](../development/render-graph-authoring.md#default-clustered-deferred-lighting),
+In the default [clustered deferred resolve](../development/default-render-graph.md),
 draw the sky with the same scene-linear exposure, tone map and output encoding
 as the material resolve. The sky draw preserves depth. The material resolve
 then overwrites covered samples and leaves the sky elsewhere. This placement
@@ -3350,7 +3350,7 @@ Approximated or Not rendered. `RenderGraphReport::UnrenderedWorldFeatures`
 names the features the World uses and the graph does not draw. The editor
 reports those as a warning, not a rejection. The functions, their limits and the
 editor's table are described under
-[World features](../development/render-graph-authoring.md#world-features).
+[World features](../development/render-graph-diagnostics.md#world-features).
 
 ### Shared atmospheric environment
 
@@ -3858,7 +3858,7 @@ adapters without the optional profile reject native queries; preferred requests
 preserve raster, required requests fail startup explicitly. Metal additionally exposes
 native ray stage/function-table execution on hardware-ray devices supporting function
 pointers. The logical RT node selects this separately from inline-query compute or
-custom/software compute traversal; see [ray invocation authoring](../development/render-graph-authoring.md).
+custom/software compute traversal; see [ray invocation authoring](../development/render-graph-ray-passes.md).
 The RHI exposes [R16b refits and compaction](../development/fullscreen-rendering.md#acceleration-structure-refit-and-compaction-r16b),
 but the RT0 node does not use them. See [dynamic native ray queries](#dynamic-native-ray-queries). Procedural
 primitives, motion and asynchronous compute remain unavailable.
@@ -4870,7 +4870,7 @@ Samplers 1 (`UniformArea`) and 4 (`SeparateDirectional`) clear flag 128.
 Resampled modes 2 and 3 set it. `scripts/reference-hdr` checks these pairings
 and reports `light_sampling`, `material_profile` and each camera flag.
 
-Flag 256 selects [optical connections](../development/render-graph-authoring.md#trace-scene-optical-connections)
+Flag 256 selects [optical connections](../development/wave-optics-rendering.md)
 with a positive wavelength, sampler 1 and CPU oracle or GPU compute. The
 writer records one choice per row. The [capture description](../../modules/graphics/renderer/include/ludus/graphics/renderer/reference.hpp)
 defines which combinations the renderer supports.
@@ -5496,7 +5496,7 @@ Reset on any change that alters the sampled integral; changing only display
 exposure need not reset unexposed data. Overlays never enter accumulated radiance.
 Raw, independently sampled accumulation is the validation output; a denoised
 preview is an additional image. The optional graph
-[Denoise operation](../development/render-graph-authoring.md#denoise-ray-output-with-oidn)
+[Denoise operation](../development/render-graph-output.md#denoise-ray-output-with-oidn)
 uses OIDN on linear HDR color before display conversion and leaves the accumulation
 unfiltered. Its initial native sharing profile is Metal on Apple silicon. Measure convergence across multiple seeds.
 Nonfinite contributions or broken density invariants invalidate a reference
@@ -5633,7 +5633,7 @@ incompatible material/light/geometry versions. Reflection motion may require hit
 surface motion in addition to the primary surface. A stable camera alone does not
 make a lighting history valid. Bound history memory separately for each view.
 
-The first RT2 effect is the [hybrid shadows template](../development/render-graph-authoring.md#shadow-analytic-lights-with-rays):
+The first RT2 effect is the [hybrid shadows template](../development/render-graph-scene-shaders.md#shadow-analytic-lights-with-rays):
 raster first hits and one shadow ray for each of up to 16 contributing analytic
 lights per pixel. Its regression compares an offscreen blocker's shadow with a
 geometric projection, the default graph's shadow map and the paired RT1 direct
@@ -5721,7 +5721,7 @@ unavailable. That fallback's unshadowed polygon integral follows the oracle with
 0.016 in the unobstructed control. It then multiplies by one cube-map caster's
 visibility. The caster's faces store linear depth, and its range stops at the scene
 bounds, so its near plane sits 1.4 cm in front of the emitter
-([Mesh-light shadows](../development/render-graph-authoring.md#mesh-light-shadows))
+([Mesh-light shadows](../development/default-render-graph.md#mesh-light-shadows))
 and both blockers, 0.22 m and 0.47 m in front of the caster, cast shadows. Before
 that change, a near plane of a hundredth of the emitter's tens-of-metres culling reach
 hid both blockers: mean visibility exceeded the oracle's by 0.23–0.33 and by up to
@@ -5763,7 +5763,7 @@ loaded machine.
 
 #### Roughness-aware reflections
 
-The [hybrid reflections template](../development/render-graph-authoring.md#trace-rough-reflections)
+The [hybrid reflections template](../development/render-graph-scene-shaders.md#trace-rough-reflections)
 traces one ray per pixel from the first surface's GGX specular lobe and accumulates
 it. The `[hybrid-reflections]` fixture
 ([`hybrid_reflection_tests.cpp`](../../modules/graphics/renderer/tests/hybrid_reflection_tests.cpp))
@@ -5828,7 +5828,7 @@ pass's GPU time varied between the two runs with the device clock.
 
 #### Bounded one-bounce indirect diffuse
 
-The [hybrid indirect diffuse graph](../development/render-graph-authoring.md#trace-one-diffuse-bounce)
+The [hybrid indirect diffuse graph](../development/render-graph-scene-shaders.md#trace-one-diffuse-bounce)
 estimates the first diffuse interreflection from raster first hits. At the first
 surface it adds one next-event estimate of direct light. At a cosine-weighted
 secondary hit it estimates the next light connection with the diffuse lobe,
@@ -5898,7 +5898,7 @@ do not substitute “reuse the last ray” for an estimator. The May 2026 paper
 by Daqi Lin, Markus Kettunen and Chris Wyman identifies contemporary work on
 reconnection, correlation and reuse cost. Its abstract is discovery evidence,
 not a completed algorithm review or a Ludus speedup. Review the full estimator
-and validate it against the independent reference before adopting it. The [Guided ReSTIR FG+ graph template](../development/render-graph-authoring.md#use-the-built-in-guided-restir-fg-template)
+and validate it against the independent reference before adopting it. The [Guided ReSTIR FG+ graph template](../development/render-graph-restir-templates.md#use-the-built-in-guided-restir-fg-template)
 implements a bounded reflective/static-history photon pipeline with separate path
 and caustic reservoirs. Its owning guide states the material, sampling, memory and
 qualification limits; it is not a completed dynamic/transmissive reference pair.
@@ -6514,7 +6514,7 @@ resolution before upscaling left aliased shadow edges (bonus slides 79–80). It
 interpolated frames warp with both motion vectors and optical flow, because motion
 vectors miss moving shadows (slides 59–62). Paced presentation adds latency in
 exchange for even intervals (slide 68). Ludus's
-[hybrid shadows](../development/render-graph-authoring.md#shadow-analytic-lights-with-rays)
+[hybrid shadows](../development/render-graph-scene-shaders.md#shadow-analytic-lights-with-rays)
 ray-shadow only the first 16 contributing analytic lights. The stochastic alternative is
 [#3719](https://github.com/The-Ludus-Project/Ludus/issues/3719), and the joint
 reconstruction comparison is [#2480](https://github.com/The-Ludus-Project/Ludus/issues/2480).
@@ -6537,7 +6537,7 @@ large-footprint effects such as light shafts, the bloom mask and depth of field
 flicker. Each of those inputs received its own reduced TAA (slides 33–37).
 Frame generation also needed distortion vectors, physical-only motion and an
 attenuated vignette (slides 47–62). Ludus has no temporal resolve yet. The
-render-graph [upscaling presets](../development/render-graph-authoring.md#upscaling-presets)
+render-graph [upscaling presets](../development/render-graph-output.md#upscaling-presets)
 are authoring-only and declare no reactive input. The resolve-side cases are in
 [#1513](https://github.com/The-Ludus-Project/Ludus/issues/1513). The secondary
 spatial ratio is in [#3224](https://github.com/The-Ludus-Project/Ludus/issues/3224),
@@ -6617,7 +6617,7 @@ bakes/shadows. The default clustered deferred graph evaluates direct mesh area l
 from emissive triangles, merged into convex polygons where coplanar, using polygon integrals and fitted LTC specular,
 for the records a conservative world-space culling grid lists at each pixel. Other
 raster profiles retain their existing emission behavior. Emissive indirect transport
-is still a separate lighting capability; see the [default raster contract](../development/render-graph-authoring.md#default-clustered-deferred-lighting).
+is still a separate lighting capability; see the [default raster contract](../development/default-render-graph.md).
 The World viewport can explicitly request a camera **Work Light** for editing. It is evaluated during final raster
 resolve and uses the same camera update path as exposure. It remains outside the extracted light list, light budgets,
 shadows, bakes and diagnostics. Choose optional GPU path tracing explicitly when emissive/indirect transport is wanted;
@@ -6647,7 +6647,7 @@ first acceptance covers native Metal; other backends require their own pixel
 qualification. The installed reference-scene sample checks exported authored-emission
 pixels with the software recipe on Vulkan; dense-scene accuracy and performance
 require separate qualification. Triangle graph kernels may also explicitly select
-the software compute ABI described in [render-graph authoring](../development/render-graph-authoring.md);
+the software compute ABI described in [render-graph authoring](../development/render-graph-ray-passes.md#reuse-ray-callbacks-in-compute-pipelines);
 that path creates no native structures and does not use opacity ranges. No automatic
 traversal or CPU transport/readback fallback is selected.
 
@@ -7227,7 +7227,7 @@ existing native-query Staircase2 parity gap remains independent of this path.
 The GPU budget also charges native structure inputs, BLAS/TLAS storage and build
 scratch conservatively until the preview retires. Native ray capability rejection
 preserves ordinary raster rendering. Mixed-hardware projects select an authored
-raster graph on unsupported devices; see [renderer selection](../development/render-graph-authoring.md#support-developers-and-players-without-rt-hardware).
+raster graph on unsupported devices; see [renderer selection](../development/render-graph-ray-passes.md#support-developers-and-players-without-rt-hardware).
 
 Enable-time CPU budget covers retained renderer geometry, preview state, BVH and
 packing/zero-initialization scratch. RHI-retained source texels/registries and
@@ -8393,7 +8393,7 @@ shading frame for the Snell/diffuse directions and the geometric normal for
 side admission and ray offsets. For diffuse direct lighting and continuation,
 the camera uses the shading cosine after geometric admission. The standalone
 BSDF evaluation takes the shading frame, so the path owns geometric admission.
-The [bidirectional optical connection](../development/render-graph-authoring.md#bidirectional-optical-connections)
+The [bidirectional optical connection](../development/wave-optics-rendering.md#bidirectional-optical-connections)
 uses a source ray to the first rough surface, then evaluates the same camera
 scattering integral there. If glass is the first hit, the light-vertex strategy
 has no contribution. Camera paths and optical relays handle those glass events.
@@ -8533,7 +8533,7 @@ but fall `0.012` short at 380 nm. Anomalous dispersion and absorption bands are 
 of scope.
 
 Spectral paths (`ReferenceOpticalSpectrum::Visible` and the wave-tracing template's
-`WT_SPECTRUM` `1`) refract, reflect and [relay](../development/render-graph-authoring.md#spectral-optical-connections)
+`WT_SPECTRUM` `1`) refract, reflect and [relay](../development/wave-optics-rendering.md#spectral-optical-connections)
 at `n(lambda)` of their sampled wavelength (`ReferenceBsdf::WavelengthNanometers` on
 the CPU oracle). RGB transport carries no wavelength and explicitly uses `n_d` for
 every channel: a zero wavelength selects it. RGB captures of a dispersive glass are
@@ -8859,7 +8859,7 @@ sampling.
   optical captures.
 - **Polarization.** A polarimetric capture scatters the path's measurement
   covector through the phase matrix of the event's `WavePhaseModel`, the
-  [declared Mueller matrix](../development/render-graph-authoring.md#phase-matrices-of-volume-events)
+  [declared Mueller matrix](../development/polarimetric-wave-tracing.md#phase-matrices-of-volume-events)
   in the s/p frames of the plane that holds the light's propagation and the path's.
   It then measures the light, with its polarizer, as at a surface vertex.
   `Isotropic` is the `Depolarizing` model, and `Rayleigh` the `Rayleigh` model. The
@@ -11640,5 +11640,5 @@ Release app built with the SDK. Confirm that the target graph executes and that
 unsupported hardware follows the app's explicit capability error or its documented
 fallback. The Release package uses the ordinary cooked artifact and the target
 driver. Keep shader dumps with the profiling record.
-[Editor group-size control](../development/render-graph-authoring.md#author-scene-compute-passes) ·
+[Editor group-size control](../development/render-graph-ray-passes.md#author-scene-compute-passes) ·
 [Native release packaging](../development/game-packaging-publishing.md#build-and-inspect-the-package).

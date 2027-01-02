@@ -6,7 +6,7 @@
 #include "../../shaders/wave_polarization_layout.h"
 
 // Polarimetric wave tracing: the camera path's Stokes measurement covector and the Mueller matrices of its scattering
-// events. See wave_polarization.cpp for the attribution and render-graph-authoring.md, "Polarimetric wave tracing",
+// events. See wave_polarization.cpp for the attribution and polarimetric-wave-tracing.md, "Polarimetric wave tracing",
 // for the declared representation. wave_polarization.slang is the binary32 GPU twin, with the same operation order.
 namespace ludus::graphics::renderer::internal
 {

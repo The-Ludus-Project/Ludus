@@ -13,7 +13,7 @@
 // the selectable edge operators. Their Section 4.2 sources emission from a bounded region and Section 5 writes it as
 // an incoherent sum of Gaussian beams (Eq. 11); TryMakeDistantWaveConnectionChain declares the original distant-source
 // counterpart, one coherent beam per direction from a plane beyond the scene with its waist at the receiver
-// (render-graph-authoring.md, "Distant and environment emission").
+// (wave-optics-rendering.md, "Distant and environment emission").
 namespace ludus::graphics::renderer::internal
 {
 namespace
@@ -987,7 +987,7 @@ bool TryMakeDistantWaveRelayChain(const ReferenceSceneData& scene,
 // normal with standard deviation 1 / l, which free propagation preserves; its intensity behind any screen is the
 // average of the coherent intensities of those plane waves. A distant source's connection therefore draws one such
 // direction per evaluation; the derivation and the choice to hold the angular spread fixed across wavelengths are
-// original (render-graph-authoring.md, "Distant and environment emission"). Thanks to G. E. P. Box and Mervin E.
+// original (wave-optics-rendering.md, "Distant and environment emission"). Thanks to G. E. P. Box and Mervin E.
 // Muller, "A Note on the Generation of Random Normal Deviates", The Annals of Mathematical Statistics 29(2), 610-611
 // (1958), https://doi.org/10.1214/aoms/1177706645 , for the normal deviates.
 float64 ComputeDistantCoherenceDeviation(float64 coherenceWidthWorld, float64 referenceWavelengthWorld) noexcept

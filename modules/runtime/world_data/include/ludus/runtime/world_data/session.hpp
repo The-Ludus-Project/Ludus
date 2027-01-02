@@ -2,7 +2,7 @@
 
 // Incremental World Data extraction (WD3) with optional element expansion (WD11). The design is in
 // docs/architecture/render-graph-authoring.md#world-data-inputs and the host guide in
-// docs/development/render-graph-authoring.md#refresh-world-data-after-world-transforms.
+// docs/development/render-graph-world-data.md#refresh-world-data-after-world-transforms.
 
 #include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/base/core.h>

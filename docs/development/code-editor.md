@@ -288,7 +288,7 @@ An action shown in gray names what prevents it in its tooltip, for example an
 argument that a macro writes. Change that text yourself, then ask again. A file
 that calls helpers from other files of the graph is easier to migrate with them:
 to migrate a whole render graph, use
-[`ludus render-graph migrate-arguments`](render-graph-authoring.md#migrate-calls-to-direction-operators).
+[`ludus render-graph migrate-arguments`](render-graph-scene-shaders.md#migrate-calls-to-direction-operators).
 
 ### Luau in Scripts
 

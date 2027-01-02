@@ -11,7 +11,7 @@
 
 /// @file
 /// Standalone single-buffer OIDN RT HDR reconstruction on a frozen scene-linear RGB image.
-/// OIDN headers remain private to Renderer; see docs/development/render-graph-authoring.md.
+/// OIDN headers remain private to Renderer; see docs/development/render-graph-output.md.
 namespace ludus::graphics::renderer
 {
 /// Admitted OIDN RT HDR scratch target passed to maxMemoryMB, in bytes (256 MiB).

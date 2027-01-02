@@ -142,7 +142,7 @@ that uses the hardware raster-to-fragment path.
 
 Build the native Editor with render preview and tests, and build
 `ludus_editor_tests` and `ludus_renderer_render_tests`. The renderer test target
-cooks both controls from the [default graph](render-graph-authoring.md#default-clustered-deferred-lighting)
+cooks both controls from the [default graph](default-render-graph.md)
 with shared geometry and material callbacks and tone mapping disabled.
 Run both packages against the same saved World and camera. Choose a small
 control and a representative view with opaque overdraw or costly material
@@ -1762,7 +1762,7 @@ reduced median wall-time RMSE by about 49× relative to BDPT with MIS on this
 fixture. Generating source paths on demand gave the shift mixture slightly
 higher median RMSE than fresh slice in both budgets.
 
-The [rough pair render graph template](render-graph-authoring.md#preview-two-rough-reflections-with-slice-sampling)
+The [rough pair render graph template](render-graph-templates.md#preview-two-rough-reflections-with-slice-sampling)
 shares this sampler. The equal-time measurements below use the benchmark's
 workgroup cache, while the authored graph runs two passes through a graph Buffer.
 
@@ -2043,7 +2043,7 @@ seven-seed pilot. Host load varied, including concurrent source checks,
 and completed wall budgets ranged from 0.500 to 0.531 seconds.
 
 This result does not justify a separate integration proposal for the
-[bidirectional slit capture](render-graph-authoring.md#bidirectional-optical-connections).
+[bidirectional slit capture](wave-optics-rendering.md#bidirectional-optical-connections).
 Its optical visibility cost is outside this analytic test. Revisit if a
 saved World profile shows negligible connections dominate its cost and a
 matched replay demonstrates an equal-time gain. The Editor's **Rough pair**
@@ -2125,7 +2125,7 @@ This is an analytic-panel diagnostic, with no internal fixture optics.
 
 The generator emits the same receiver vertices as PBRT triangle meshes for
 Ludus import and OBJ meshes referenced by a Mitsuba XML scene. It copies the
-existing [slice-sampling graph](render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling)
+existing [slice-sampling graph](render-graph-templates.md#sample-a-directional-luminaire-with-slice-sampling)
 without changing its shader implementation. The scene files contain receiver
 geometry only; in Ludus the World's luminaire supplies the panel. The XML alone
 therefore renders black until a luminaire estimator is attached. The panel is not

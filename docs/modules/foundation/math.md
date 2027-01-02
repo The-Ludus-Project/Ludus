@@ -339,7 +339,7 @@ supported. Nonfinite or indefinite input returns false and preserves `axes`.
 The allocation-free Cholesky factor is a covariance square root, not an
 orientation of principal eigenvectors. `gaussian.slang` provides the same numeric
 operation for GPU callers; its output is zeroed/partial on failure.
-The [one-more-vertex graph](../../development/render-graph-authoring.md#sample-one-more-vertex-with-a-geometry-hierarchy)
+The [one-more-vertex graph](../../development/render-graph-templates.md#sample-one-more-vertex-with-a-geometry-hierarchy)
 uses these axes for seven-point spatial importance evaluation.
 
 ### Half-precision values
@@ -908,8 +908,8 @@ The shader port `shaders/shading_normal.slang`
 (`ClipShadingNormalToOutgoingHemisphere`) is installed beside `math.slang`, and
 render graphs that declare `polygonal_light_sampling` include it. Whether a back
 face is clipped is the caller's decision: the
-[polygonal-light](../../development/render-graph-authoring.md#compare-brdf-importance-sampling-for-polygonal-lights)
-and [RIS](../../development/render-graph-authoring.md#resample-many-area-lights-with-projected-solid-angle-sampling)
+[polygonal-light](../../development/render-graph-templates.md#compare-brdf-importance-sampling-for-polygonal-lights)
+and [RIS](../../development/render-graph-templates.md#resample-many-area-lights-with-projected-solid-angle-sampling)
 templates clip front faces only.
 
 **Evidence.** `shading_normal_tests.cpp` checks a facing normal, the margin
@@ -952,7 +952,7 @@ const float64 x = ComputeStandardNormalQuantile(u);
 branches. It also checks symmetry about 0.5, the float32 overload against the
 float64 one at 4095 probabilities, and the rejected inputs. The shader port runs
 inside the
-[slice-sampling-luminaire template](../../development/render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling).
+[slice-sampling-luminaire template](../../development/render-graph-templates.md#sample-a-directional-luminaire-with-slice-sampling).
 Its GPU estimator test checks the port only end to end, through the agreement of
 slice sampling with uniform area sampling.
 
@@ -1019,7 +1019,7 @@ partial shift. Invalid domains, nonfinite inputs and overflowing intermediates
 fail explicitly. Division and subnormal flushing need numerical CPU/GPU tolerance.
 The complete measure, support and sampling contract is in
 [the randomness architecture](../../architecture/randomness.md#stochastic-pairwise-mis).
-The [render-graph guide](../../development/render-graph-authoring.md#use-stochastic-pairwise-mis-for-large-spatial-kernels)
+The [render-graph guide](../../development/render-graph-restir-templates.md#use-stochastic-pairwise-mis-for-large-spatial-kernels)
 covers the supplied adapters and reusable cell sampler.
 
 ## Multiple importance sampling weights

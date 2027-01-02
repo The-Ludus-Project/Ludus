@@ -8,7 +8,7 @@
 // clear-sky model as the raster's tables: the distant sky (ResolveAtmosphereEnvironment, also the RT1 reference's sky
 // since #1576) and the haze along view segments (ResolveAtmosphereAerialPerspective). Thanks to Sebastien Hillaire,
 // "A Scalable and Production Ready Sky and Atmosphere Rendering Technique", Computer Graphics Forum 39(4), 2020,
-// sections 4-5, https://doi.org/10.1111/cgf.14050. See docs/development/render-graph-authoring.md#world-features.
+// sections 4-5, https://doi.org/10.1111/cgf.14050. See docs/development/render-graph-diagnostics.md#world-features.
 namespace ludus::graphics::renderer::internal
 {
 using namespace foundation;

@@ -953,7 +953,7 @@ within this project. Each default names a root and its exact configuration.
    other legal configurations selectable.
 4. Check the selected configuration's existing target, capability and scene
    contracts. Membership alone cannot guarantee a graph draws every World
-   feature. Retain [World feature reporting](../development/render-graph-authoring.md#world-features)
+   feature. Retain [World feature reporting](../development/render-graph-diagnostics.md#world-features)
    and existing configuration rules. Explain an unavailable choice and offer
    eligible alternatives. Never silently choose a different root.
 
@@ -1108,15 +1108,15 @@ while changing its record. An unrelated camera edit changes neither.
 
 Reuse [graph assignments](#world-and-scene-graph-bindings),
 [variable scheduling](#dependency-tracking),
-[staged writes](../development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work)
-and [named buffer access](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name).
-WD1 resolves queries and WD2 [packs typed host rows](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values).
-WD3 [refreshes host records](../development/render-graph-authoring.md#refresh-world-data-after-world-transforms)
-from committed changes. WD11 [expands one entity into several elements](../development/render-graph-authoring.md#expand-entities-into-elements)
-before packing. WD4 [publishes the records to the GPU](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
-across frames in flight. WD5 [binds published records to named inputs](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input).
-WD6 [maps World fields and inspects live records in the Editor](../development/render-graph-authoring.md#map-world-fields-in-the-editor).
-A host can [bind a snapshot by name](../development/render-graph-authoring.md#bind-a-snapshot-by-name).
+[staged writes](../development/render-scripts.md#stage-script-writes-and-optional-gpu-work)
+and [named buffer access](../development/render-graph-ray-passes.md#access-an-ordered-buffer-by-port-name).
+WD1 resolves queries and WD2 [packs typed host rows](../development/render-graph-world-data.md#pack-world-data-from-typed-host-values).
+WD3 [refreshes host records](../development/render-graph-world-data.md#refresh-world-data-after-world-transforms)
+from committed changes. WD11 [expands one entity into several elements](../development/render-graph-world-data.md#expand-entities-into-elements)
+before packing. WD4 [publishes the records to the GPU](../development/render-graph-world-data.md#publish-world-data-across-frames-in-flight)
+across frames in flight. WD5 [binds published records to named inputs](../development/render-graph-world-data.md#publish-world-data-to-a-named-graph-input).
+WD6 [maps World fields and inspects live records in the Editor](../development/render-graph-world-data.md#map-world-fields-in-the-editor).
+A host can [bind a snapshot by name](../development/render-graph-world-data.md#bind-a-snapshot-by-name).
 A resource grant authorizes access. A variable can name a revision, but it
 cannot carry an RHI handle into project code.
 
@@ -1183,7 +1183,7 @@ and need no separate GPU pass or intermediate buffer per step.
 
 `WorldDataSession` runs all six for host records. Providers implement
 `WorldElementProvider`. `WorldBoundaryProvider` in `Ludus::WorldBoundaries`
-enumerates the [boundaries of evaluated screens](../development/render-graph-authoring.md#enumerate-the-boundaries-of-a-screen).
+enumerates the [boundaries of evaluated screens](../development/render-graph-world-data.md#enumerate-the-boundaries-of-a-screen).
 The Editor controls below are [#4207](https://github.com/The-Ludus-Project/Ludus/issues/4207).
 
 1. **Select** entities by component predicate, collection or explicit list.
@@ -1285,7 +1285,7 @@ devices in the [execution plan](#heterogeneous-multi-device-execution).
 #### Publish related projections together
 
 A consumer can require several outputs of one evaluated source. The
-[finite screen provider](../development/render-graph-authoring.md#publish-finite-segments-and-corners)
+[finite screen provider](../development/render-graph-world-data.md#publish-finite-segments-and-corners)
 implements this contract for host sessions. For the
 [rectangular aperture](rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl)
 select the screen once logically. Share its immutable
@@ -1320,7 +1320,7 @@ keeps its original bindings until its last reader finishes.
 ### Bind a named read-only input
 
 **Implemented by WD5.** The package declares an external input, and the host
-[publishes its records](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input).
+[publishes its records](../development/render-graph-world-data.md#publish-world-data-to-a-named-graph-input).
 A `RenderGraphExternalInput` owns a host upload or shares an immutable snapshot.
 The renderer defines the read-only `RenderGraphExternalInputSnapshot` interface.
 The runtime implements it in `WorldDataSnapshot`, keeping extraction, patching
@@ -1401,7 +1401,7 @@ identity are unchanged. Record the accepted input revisions even on reuse.
 
 `WorldDataSession` in `Ludus::WorldData` is the presentation owner for host
 records. Each declaration is one Inputs Changed operation in a
-[render variable schedule](../development/render-graph-authoring.md#schedule-operations-from-changes-and-render-events).
+[render variable schedule](../development/render-scripts.md#schedule-operations-from-changes-and-render-events).
 It caches four things separately, so each change repeats only its own work.
 An expanding declaration also caches [elements](#keep-identity-across-expansion).
 
@@ -1451,7 +1451,7 @@ combine it with an earlier knife or its earlier visibility geometry.
    and diagnostic reads leave it intact.
 
 `WorldDataPublisher` in `Ludus::WorldDataPublication` implements this for
-record buffers. See the [usage guide](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight).
+record buffers. See the [usage guide](../development/render-graph-world-data.md#publish-world-data-across-frames-in-flight).
 Accumulation resets and scene input preparation stay with the host. The RHI
 remains the only lifetime ledger.
 
@@ -1486,7 +1486,7 @@ combining revisions or waiting for all streams to settle.
 
 ### Extend the producer
 
-WD9 supplies [native project C++ extraction](../development/render-graph-authoring.md#compute-world-data-in-project-c).
+WD9 supplies [native project C++ extraction](../development/render-graph-world-data.md#compute-world-data-in-project-c).
 The generated adapter runs in the preview worker or through the player's static
 registry. The plan copies column metadata and the producer digest. A host owns
 the executor separately. A record producer keeps incremental row selection.
@@ -1496,7 +1496,7 @@ keys so a removed output cannot hide a later source change. Both use the usual
 checked packing plan and publish atomically. Only World columns can be inputs.
 Luau, visual producers and related multi-buffer writes remain future work.
 
-WD10 adds an optional [GPU preparation subgraph](../development/render-graph-authoring.md#prepare-world-collections-on-the-gpu).
+WD10 adds an optional [GPU preparation subgraph](../development/render-graph-world-data.md#prepare-world-collections-on-the-gpu).
 One World activation owns the producer. It joins two streams of a frozen
 snapshot by row after checking their ordered owners. First use or a changed
 stream version creates a new persistent output. Views, resize and camera
@@ -1528,10 +1528,10 @@ is the first one.
 | [WD5 · Named ports](https://github.com/The-Ludus-Project/Ludus/issues/4206) | Count and read-only binding in two graphs |
 | [Snapshot imports](https://github.com/The-Ludus-Project/Ludus/issues/4408) | Two graphs, short buffers, activation changes, capture replay and upload bytes during motion |
 | [WD6 · Editor](https://github.com/The-Ludus-Project/Ludus/issues/4207) | Author, inspect, repair and reopen with Properties hidden |
-| [WD7 · Optical geometry](https://github.com/The-Ludus-Project/Ludus/issues/4208) | [Oriented half-plane, source and passive frame](../development/render-graph-authoring.md#resolve-world-optical-geometry) in the SDK and [Editor](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector) |
+| [WD7 · Optical geometry](https://github.com/The-Ludus-Project/Ludus/issues/4208) | [Oriented half-plane, source and passive frame](../development/render-graph-world-data.md#resolve-world-optical-geometry) in the SDK and [Editor](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector) |
 | [WD8 · Moving knife](https://github.com/The-Ludus-Project/Ludus/issues/4209) | [Tagged half-planes and a passive detector](rendering-workflows.md#send-tagged-knife-edges-to-lusl) in the native Editor and [installed SDK](rendering-workflows.md#reproduce-the-knife-in-an-installed-project), with raw CPU and GPU comparisons |
 | [WD9 · Custom extraction](https://github.com/The-Ludus-Project/Ludus/issues/4210) | Replace a field mapping without changing consumers |
-| [WD10 · GPU preparation](https://github.com/The-Ludus-Project/Ludus/issues/4211) | [Share a prepared array across graphs and measure its cost](../development/render-graph-authoring.md#prepare-world-collections-on-the-gpu) |
+| [WD10 · GPU preparation](https://github.com/The-Ludus-Project/Ludus/issues/4211) | [Share a prepared array across graphs and measure its cost](../development/render-graph-world-data.md#prepare-world-collections-on-the-gpu) |
 | [WD11 · Element extraction](https://github.com/The-Ludus-Project/Ludus/issues/4221) | Expand, transform and filter several elements per source while preserving ownership |
 
 ## Project render scripts and debug text
@@ -1539,19 +1539,19 @@ is the first one.
 **RS1 metadata and DT1 gameplay text are implemented.** See the
 [hosted Play walkthrough and limits](playable-world-workflow.md#show-project-debug-text-in-play)
 for the available display controls. The
-[project tools](../development/render-graph-authoring.md#declare-and-check-render-script-access)
-validate grants. The [Qt-free RS2 host](../development/render-graph-authoring.md#run-a-scalar-callback-in-a-source-build)
+[project tools](../development/render-scripts.md#declare-and-check-render-script-access)
+validate grants. The [Qt-free RS2 host](../development/render-scripts.md#run-a-scalar-callback-in-a-source-build)
 runs scalar callbacks and exposes lifecycle events in source builds. RV1 adds
-[project declarations and scoped native storage](../development/render-graph-authoring.md#declare-project-render-variables).
-RS3 adds [asynchronous reads of completed results](../development/render-graph-authoring.md#read-gpu-results-with-a-render-script)
+[project declarations and scoped native storage](../development/render-scripts.md#declare-project-render-variables).
+RS3 adds [asynchronous reads of completed results](../development/render-scripts.md#read-gpu-results-with-a-render-script)
 with bounded copies and CPU reductions.
-RS4 adds [staged writes, an optional GPU branch and later-render feedback](../development/render-graph-authoring.md#stage-script-writes-and-optional-gpu-work)
+RS4 adds [staged writes, an optional GPU branch and later-render feedback](../development/render-scripts.md#stage-script-writes-and-optional-gpu-work)
 as native building blocks. RS5 adds
-[canvas authoring and live runs in the Rendering workspace](../development/render-graph-authoring.md#author-render-scripts-in-the-rendering-workspace)
+[canvas authoring and live runs in the Rendering workspace](../development/render-scripts.md#author-render-scripts-in-the-rendering-workspace)
 over a separate worker process. RS6 cooks the declarations and their schedule
-and [runs them in the player](../development/render-graph-authoring.md#run-render-scripts-in-a-player),
+and [runs them in the player](../development/render-scripts.md#run-render-scripts-in-a-player),
 without development scripts in shipping builds.
-RV4 adds [C++ callbacks built, run and repaired in the Editor](../development/render-graph-authoring.md#write-a-render-callback-in-c).
+RV4 adds [C++ callbacks built, run and repaired in the Editor](../development/render-scripts.md#write-a-render-callback-in-c).
 The remaining editor interactions below
 are proposals from [#3888](https://github.com/The-Ludus-Project/Ludus/issues/3888)
 and [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).
@@ -1669,17 +1669,17 @@ originating dialog as well as on the card. Clear it on success.
 ### User-defined render variables
 
 **RV1 and RV2 implement the declaration, storage and scheduling portions of [#3916](https://github.com/The-Ludus-Project/Ludus/issues/3916).**
-The [installed tools and native contract](../development/render-graph-authoring.md#declare-project-render-variables)
+The [installed tools and native contract](../development/render-scripts.md#declare-project-render-variables)
 cover explicit build and host admission. The
-[dependency schedule](../development/render-graph-authoring.md#schedule-operations-from-changes-and-render-events)
+[dependency schedule](../development/render-scripts.md#schedule-operations-from-changes-and-render-events)
 compiles watched sources and reverse edges and runs operations from changes and
 render events. Scalar inputs reach Luau and native callbacks through the RS2 host.
 RV4 implements the C++ iteration part in the Editor's
-[Logic window](../development/render-graph-authoring.md#write-a-render-callback-in-c).
+[Logic window](../development/render-scripts.md#write-a-render-callback-in-c).
 Its worker process announces the digest of the generated plan before it receives
 data, exchanges bounded little-endian frames over pipes and is replaced after a
 crash, a timeout or a stop. A player links the same registry statically. RV3 adds
-the Editor's [Variables view](../development/render-graph-authoring.md#author-variables-and-events).
+the Editor's [Variables view](../development/render-scripts.md#author-variables-and-events).
 Private parts divide its work.
 
 | Part | Owns |
@@ -1713,7 +1713,7 @@ Answer three questions independently for each value.
 #### One declaration, several ways to use it
 
 Extend the optional project sidecar with a new schema version. Keep
-[version 1 grants](../development/render-graph-authoring.md#declare-and-check-render-script-access)
+[version 1 grants](../development/render-scripts.md#declare-and-check-render-script-access)
 valid and unchanged. Use its existing resolver, ports and budgets. Upgrade
 only on explicit save of a new feature, preview the diff and preserve the
 old file on cancellation or failure. Older tools reject the new version.
@@ -1897,7 +1897,7 @@ A changed sampling domain requires fresh inputs.
 
 #### Save an accepted reference
 
-[Delivered](../development/render-graph-authoring.md#save-and-compare-a-baseline)
+[Delivered](../development/render-scripts.md#save-and-compare-a-baseline)
 for the desktop Editor and the command line. One comparator,
 `ludus_tools/render_results.py`, owns the `ludus.render-result` version 1 record,
 its checks and the verdict. The Editor only freezes the live values and shows the
@@ -2098,9 +2098,9 @@ a blocking wait in a percentile. Use the
 | --- | --- |
 | [RV1 · Variable declarations](https://github.com/The-Ludus-Project/Ludus/issues/3917) | Stable IDs, scoped storage, generated bindings and installed-tool round trips |
 | [RV2 · Dependency scheduling](https://github.com/The-Ludus-Project/Ludus/issues/3918) | First use, coalesced changes, phase ordering, publication and stale work |
-| [RV3 · Editor authoring](https://github.com/The-Ludus-Project/Ludus/issues/3919) | Variables and Events, field picking, reusable operations and inspection. [Delivered](../development/render-graph-authoring.md#author-variables-and-events) for Luau events in the desktop Editor |
-| [RV4 · Native iteration](https://github.com/The-Ludus-Project/Ludus/issues/3920) | Author, build, run and repair C++ entirely in the desktop editor. [Delivered](../development/render-graph-authoring.md#write-a-render-callback-in-c) for variable callbacks |
-| [RV5 · Baselines](https://github.com/The-Ludus-Project/Ludus/issues/3921) | Save, relocate, reopen, verify provenance and compare scalar results. [Delivered](../development/render-graph-authoring.md#save-and-compare-a-baseline) in the desktop Editor and the command line |
+| [RV3 · Editor authoring](https://github.com/The-Ludus-Project/Ludus/issues/3919) | Variables and Events, field picking, reusable operations and inspection. [Delivered](../development/render-scripts.md#author-variables-and-events) for Luau events in the desktop Editor |
+| [RV4 · Native iteration](https://github.com/The-Ludus-Project/Ludus/issues/3920) | Author, build, run and repair C++ entirely in the desktop editor. [Delivered](../development/render-scripts.md#write-a-render-callback-in-c) for variable callbacks |
+| [RV5 · Baselines](https://github.com/The-Ludus-Project/Ludus/issues/3921) | Save, relocate, reopen, verify provenance and compare scalar results. [Delivered](../development/render-scripts.md#save-and-compare-a-baseline) in the desktop Editor and the command line |
 | [RS1 · Resource contracts](https://github.com/The-Ludus-Project/Ludus/issues/3889) | Resolver matrix, typed permissions, invalid ranges and deterministic installed tooling |
 | [RS2 · Callback host](https://github.com/The-Ludus-Project/Ludus/issues/3890) | Native and Luau traces agree through two views, pause, rejection and reload |
 | [RS3 · Readback](https://github.com/The-Ludus-Project/Ludus/issues/3891) | Exact snapshot, bounded overload, delayed completion, cancellation and resize |
@@ -2108,7 +2108,7 @@ a blocking wait in a percentile. Use the
 | [DT1 · Debug text](https://github.com/The-Ludus-Project/Ludus/issues/3893) | Text-only gameplay with Stats closed, narrow views, high DPI, flooding and teardown |
 | [RS5 · Editor workflow](https://github.com/The-Ludus-Project/Ludus/issues/3894) | Canvas-only creation, repair, undo, reopen and switching Worlds during a pending read |
 | [UTD · Project example](https://github.com/The-Ludus-Project/Ludus/issues/3895) | Matched CPU and GPU raw flux, replay, clipped receiver and biased estimator controls |
-| [RS6 · Player delivery](https://github.com/The-Ludus-Project/Ludus/issues/3896) | Hosted and relocated builds agree on required effects and omit debug-only work in shipping. [Delivered](../development/render-graph-authoring.md#run-render-scripts-in-a-player) for the macOS player |
+| [RS6 · Player delivery](https://github.com/The-Ludus-Project/Ludus/issues/3896) | Hosted and relocated builds agree on required effects and omit debug-only work in shipping. [Delivered](../development/render-scripts.md#run-render-scripts-in-a-player) for the macOS player |
 
 Measure a cold activation, 1,000 unchanged presentations, a burst of slit
 edits, one unrelated camera move and a delayed result in two views. Count
@@ -2292,7 +2292,7 @@ interpretation is explicit; neither mode inserts AA, tone mapping or encoding.
 Vendor-private memory is opaque and is not fabricated into texture byte accounting;
 the normal per-kind resource bound limits effect instances.
 
-See [upscaling presets](../development/render-graph-authoring.md#upscaling-presets)
+See [upscaling presets](../development/render-graph-output.md#upscaling-presets)
 for the interface, references and editing workflow.
 
 ### Output and render size ownership
@@ -2315,7 +2315,7 @@ scaled view as its output reference, avoiding hidden chains of rounding.
 
 Upscaling presets add their providers and paired targets as one document/history
 transaction, preserving existing execution paths and capacity-failure rollback.
-They remain authoring-only. See [resolution settings](../development/render-graph-authoring.md#output-and-render-resolution)
+They remain authoring-only. See [resolution settings](../development/render-graph-output.md#output-and-render-resolution)
 for source examples and configuration controls.
 
 ### Connection domains and supporting operations
@@ -2373,7 +2373,7 @@ The current triangle ray profile supports target-derived launch sizing: its
 `invocation.dimensions` may be `"ColorTarget"`, resolving to the connected writable
 color target's `[width, height, 1]` for each graph instance. This derives execution
 coverage without selecting another shader or pipeline configuration. Explicit
-dimensions remain supported as a checked equality contract. See the [authoring guide](../development/render-graph-authoring.md#execute-a-triangle-ray-pipeline)
+dimensions remain supported as a checked equality contract. See the [authoring guide](../development/render-graph-ray-passes.md)
 for the source representation and editor controls.
 
 Version-2 `RenderSize` nodes own graph-only size values: fixed pixel dimensions or
@@ -2382,7 +2382,7 @@ values, and subgraph interfaces may pass them between caller instances. The
 compiler resolves size dependencies before publishing nominal resource extents;
 metadata-only target descriptions need no GPU allocation. The same explicit edge
 and cycle rules apply to size dependencies. Fixed array extents remain compatible.
-The [size workflow](../development/render-graph-authoring.md#share-render-sizes)
+The [size workflow](../development/render-graph-output.md#share-render-sizes)
 owns the source syntax and editor instructions. A view-relative RenderSize carries
 an integer scale ratio into numeric plan version 3 and runtime package version 4.
 The per-instance drawable reference comes from the viewport/export request, with
@@ -2396,7 +2396,7 @@ Fresh ray jobs reset any explicitly authored color accumulation. Ordered ray seq
 persistent uint4 buffers. Fixed capacities and their contents survive scene/camera/size
 replacement. Pixel-sized buffers follow a connected RenderSize policy and stage zeroed
 replacements when capacity changes. Their shaders own history validation; external texture/history imports
-remain outside the admitted profile. See the [ordered-ray contract](../development/render-graph-authoring.md#order-ray-passes-and-share-persistent-buffers). The editor supplies pre-render-scale physical viewport pixels,
+remain outside the admitted profile. See the [ordered-ray contract](../development/render-graph-ray-passes.md#order-ray-passes-and-share-persistent-buffers). The editor supplies pre-render-scale physical viewport pixels,
 keeps its last completed image across replacement, and updates inspection metadata
 from the published resource descriptions.
 
@@ -2430,7 +2430,7 @@ Subgraph between its producer and consumer. Child configurations with the same
 interface can forward the existing resource version or produce a new one. The
 saved choice is resolved during lowering, where output reachability and
 resource validation already apply. See the
-[optional post-process workflow](../development/render-graph-authoring.md#add-an-optional-post-process-subgraph).
+[optional post-process workflow](../development/render-graph-canvas.md#add-an-optional-post-process-subgraph).
 
 Persson also describes material-triggered work inside a draw layer for layered
 refraction. The [clear-glass raster trial](https://github.com/The-Ludus-Project/Ludus/issues/1387)
@@ -2487,7 +2487,7 @@ author declares additive/compositional participation.
 Report Covered, Unsupported (reason and rejected route), Conflicting, or
 IntentionallyExcluded, and Unknown or Pending where the declarations or the
 stream do not settle it. A Scene
-[declares its classes per role](../development/render-graph-authoring.md#declare-scene-domains-per-role).
+[declares its classes per role](../development/render-graph-diagnostics.md#declare-scene-domains-per-role).
 Ordinary visibility/occlusion culling is an execution
 outcome, not proof of an unsupported layout. Report against graph, scene, view,
 material/schema and capability revisions; streaming/new content invalidates
@@ -2525,7 +2525,7 @@ admission checks. This adds no raw macro injection, automatic shader generation 
 new RHI capability. Source options and overrides participate in source/plan identity;
 resolved pipelines use the existing package/runtime formats. Declaration changes
 reject incompatible existing callers in the editor; source-authored invalid drafts
-receive explicit validator errors. See the [authoring workflow and bounds](../development/render-graph-authoring.md#expose-finite-choices-on-reusable-nodes).
+receive explicit validator errors. See the [authoring workflow and bounds](../development/render-graph-canvas.md#expose-finite-choices-on-reusable-nodes).
 
 Browser hosts resolve the requested configuration after RHI has admitted the
 actual device. WebGL 2 may select a separately cooked raster configuration
@@ -2534,7 +2534,7 @@ device's compute, storage and attachment capabilities and the package's
 target-specific artifacts. The device selection is independent of authored
 state. Activation reports preparation failures for the selected candidate and
 keeps the previous drawable generation. See
-[Choose a browser raster fallback](../development/render-graph-authoring.md#choose-a-browser-raster-fallback).
+[Choose a browser raster fallback](../development/render-graph-shader-editing.md#choose-a-browser-raster-fallback).
 
 Keep connection policy, compilation choice and effects separate:
 
@@ -2613,7 +2613,7 @@ record the departures.
 
 ### Typed shader extension points (proposed)
 
-Today the [triangle query binding](../development/render-graph-authoring.md#bind-triangle-query-providers)
+Today the [triangle query binding](../development/render-graph-ray-passes.md#bind-triangle-query-providers)
 implements the exclusive traversal case. The [Stage 2 operation contracts](rendering-algorithms.md#stage-2-operation-contracts)
 extend this design to project sampling policies and per-representation
 collections. Keep graph dependencies visible to the planner even when the
@@ -2646,7 +2646,7 @@ use fewer inputs internally but cannot change the slot's declared external
 contract. The runtime receives resolved artifacts and recipes with no slot
 lookup or shader linking during drawing.
 
-The [masked color and depth fixtures](../development/render-graph-authoring.md#masked-coverage)
+The [masked color and depth fixtures](../development/render-graph-packages.md#masked-coverage)
 stage one authored coverage function in each cooked package. Both fragments call
 it through their explicit entry points. Editing the function rebuilds the
 dependent fragments and reuses the vertex stage. An invalid field reference
@@ -2667,10 +2667,10 @@ coverage in its techniques. The built-in clustered graph preserves cutouts in
 both **Default** and **ZPrepass**. In the prepass, opaque draws use the depth
 fragment and masked draws use the shadow coverage fragment with color writes
 disabled. A replacement must preserve the same holes in depth and color.
-[Check masked coverage in the built-in graph](../development/render-graph-authoring.md#check-masked-coverage-with-zprepass).
+[Check masked coverage in the built-in graph](../development/default-render-graph.md#check-masked-coverage-with-zprepass).
 
 The first manifest slot shipped for scene traversal:
-[triangle query providers](../development/render-graph-authoring.md#bind-triangle-query-providers)
+[triangle query providers](../development/render-graph-ray-passes.md#bind-triangle-query-providers)
 bind one of several `TriangleQueries` implementations per pass through a
 generated LUSL entry, with the diagnostics and identity rules above.
 
@@ -2700,7 +2700,7 @@ intersection/visibility queries for authored raygen and closest-hit shaders.
 The delivered scene-ray profile keeps NEE and bounce policy in user shader sources.
 A full Scene connection selects every data group; expanded Geometry, Materials and
 Lights wires retain one scene identity and select the pass's data mask. The
-[authoring guide](../development/render-graph-authoring.md#connect-or-expand-a-scene-bundle)
+[authoring guide](../development/render-graph-scene-shaders.md#connect-or-expand-a-scene-bundle)
 owns the exact delivered workflow and limits.
 
 Define fields, stable IDs, units/defaults, resource kinds and packing policy once
@@ -2805,11 +2805,11 @@ observations alone cannot prove the completeness of all runtime choices.
 ### Attribute variant cost before optimizing (proposed)
 
 **Status.** The host-tool inventory below is delivered in `build-report.json`;
-see [Attribute shader variant costs](../development/render-graph-authoring.md#attribute-shader-variant-costs)
+see [Attribute shader variant costs](../development/render-graph-packages.md#attribute-shader-variant-costs)
 for its fields and the masked color and depth fixture record. The
 Renderer/RHI device preparation report is delivered as
 `RenderGraph::GetPipelineReport`, keyed by the same recipe keys; see
-[Device pipeline preparation](../development/render-graph-authoring.md#device-pipeline-preparation).
+[Device pipeline preparation](../development/render-graph-packages.md#device-pipeline-preparation).
 Cooked runtime generations carry recipe keys for the same lookup. The native
 [Qt edit trace](../development/editor-workspace.md#trace-a-shader-edit-to-its-first-paint)
 follows a replacement through the selected generation's first paint. Cold and
@@ -2969,7 +2969,7 @@ has no depth-only form, and every raster pipeline targets one to four color
 formats. Removing it needs a depth-only RHI attachment and color-less pipelines
 on every backend, which is RHI work outside this slice. The original RG4a
 measurement used cooked generations rewritten with unexported scratch backings.
-A cooked [bilinear upscale](../development/render-graph-authoring.md#run-a-bilinear-upscale)
+A cooked [bilinear upscale](../development/render-graph-output.md#run-a-bilinear-upscale)
 now has a sampled intermediate. Its color and private depth share a backing
 that can enter the pool when both aspects stay internal.
 
@@ -2977,7 +2977,7 @@ Hans-Kristian Arntzen's [“Render graphs and Vulkan — a deep dive,” August 
 describes reusing an image within a frame when logical lifetimes do not overlap.
 Ludus's current pool returns a backing when its graph releases it and checks
 submission completion before reuse. The
-[authored bilinear Metal qualification](../development/render-graph-authoring.md#qualify-an-authored-bilinear-intermediate-on-metal)
+[authored bilinear Metal qualification](../development/render-graph-pass-scheduling.md#qualify-an-authored-bilinear-intermediate-on-metal)
 compares the full exported image with the serial control and records the cost
 of retaining those intermediate backings across generations.
 
@@ -3001,7 +3001,7 @@ The intervals are inclusive operation numbers for the selected configuration.
 Logical color and depth can share backing, and histories, exported views and
 presentation can remain in use beyond the last listed operation. Use actual
 physical bindings, consumer leases and completion to establish retirement.
-See [the plan dump](../development/render-graph-authoring.md#initialization-versions-and-order).
+See [the plan dump](../development/render-graph-packages.md#initialization-versions-and-order).
 
 Execution is currently profile-specific. The authored ray sequence already
 builds an `OrderedGraph` through `BuildGpuGraphSequence`, including a visibility
@@ -3030,7 +3030,7 @@ frame and uses the existing RHI state and completion ledger with the direct path
 GPU tests qualify color/depth readback parity, the source-mapped report, the
 capacity rejection and repair, same-frame and delayed export consumers, frames in
 flight and resized generations. See
-[the pilot guide](../development/render-graph-authoring.md#lower-an-offscreen-pass-to-the-ordered-graph-pilot).
+[the pilot guide](../development/render-graph-pass-scheduling.md#lower-an-offscreen-pass-to-the-ordered-graph-pilot).
 
 Passes that a merge could join declare the union of their chain's read-only
 buffer uses, because the RHI merges only passes whose declared uses match; the
@@ -3058,7 +3058,7 @@ analysis can produce cascades. Resource lowering remains transactional and
 fail-fast. The editor displays each structured issue once with expected/actual
 values and repair guidance, and navigation rings its port or focuses the shared
 canvas field control without editing the document. See the
-[mapped diagnostics contract](../development/render-graph-authoring.md#mapped-diagnostics)
+[mapped diagnostics contract](../development/render-graph-shader-editing.md#mapped-diagnostics)
 for payload fields and limits. Removing a connected port reports the affected
 links and requires an explicit draft edit rather than silently retargeting them.
 Shader assignments open their source in the existing source editor. Stage
@@ -3067,7 +3067,7 @@ scheduled passes on the execution canvas. Completed edits enter the undoable
 package draft directly. **Convert to Graphics Pipeline** is an explicit legacy
 conversion. **Save** publishes the draft. Layout-only edits do not compile.
 Parameters follow their declared runtime update paths. See the
-[current pipeline controls](../development/render-graph-authoring.md#author-pipeline-nodes).
+[current pipeline controls](../development/render-graph-canvas.md#author-pipeline-nodes).
 
 For the proposed [rendering workspace](editor-gui-systems.md#rendering-workspace-composition),
 derive Shader API, completion and binding navigation from the same accepted
@@ -3103,7 +3103,7 @@ previews the same preparation before Apply, with bounded details in a scrollable
 area; Cancel makes no document edit. Canvas activation and the inspector use
 the same dialog and document command. Raw Source edits and changes to an
 instance's selected asset/configuration remain explicit, separately validated
-edits. See the [interface editing guide](../development/render-graph-authoring.md#edit-configuration-inputs-and-outputs)
+edits. See the [interface editing guide](../development/render-graph-canvas.md#edit-configuration-inputs-and-outputs)
 for the authoring workflow and identity restrictions.
 
 Canvas annotations are a read-only projection of the displayed draft. A bounded
@@ -3260,7 +3260,7 @@ architecture fits Ludus or that current features exist on our pinned tools.
   material's queue number: coverage class is a required contract that a query
   filter must not hide (see [scene coverage](#cameras-reusable-raster-graphs-and-scene-coverage)).
   In a flat `RendererStatic` graph, a second Graphics Pipeline can
-  [select `Transparent` items in `BackToFront` order](../development/render-graph-authoring.md#select-and-order-draw-items).
+  [select `Transparent` items in `BackToFront` order](../development/render-graph-packages.md#select-and-order-draw-items).
   It loads the opaque pass's color and depth, blends premultiplied color and
   leaves depth unchanged. The default lit graph cannot use this unlit pass.
   Coverage still reports intended items that no pass draws. The scene-interface
@@ -3270,7 +3270,7 @@ architecture fits Ludus or that current features exist on our pinned tools.
   I3D 2018, slides 58–66, for separating project control of passes from native
   culling and drawing, and illustrating pipelines with different hardware
   requirements. In Ludus, the project can author a compute configuration and
-  [ordered raster alternatives](../development/render-graph-authoring.md#choose-a-browser-raster-fallback)
+  [ordered raster alternatives](../development/render-graph-shader-editing.md#choose-a-browser-raster-fallback)
   over the same World. When WebGL 2 cannot run the request, the renderer selects
   the first compatible alternative or reports the missing capabilities. The
   saved request survives so a later WebGPU launch can use it again.
@@ -3308,7 +3308,7 @@ packing/stage links, cooks explicitly enumerated raster techniques and bounded
 portable pipeline recipes, and publishes content-addressed generations through
 one atomic pointer. Program caches check full identities and artifact integrity;
 source/tool snapshots, cancellation and failed jobs preserve prior publication.
-See [source format, admitted profile and acceptance](../development/render-graph-authoring.md#build-explicit-shader-packages-rg1).
+See [source format, admitted profile and acceptance](../development/render-graph-packages.md#build-explicit-shader-packages-rg1).
 This initial profile rejects unqualified matrix/array/resource/stage extensions;
 shader packages do not establish device pipeline readiness or GPU execution.
 
@@ -3327,7 +3327,7 @@ depth writes and the Renderer’s six-location static instance interface. A fini
 reverse-Z camera draws the mirrored Greater comparison when every pass is a raster
 scene pass outside the visibility codec or an image operation
 (`RenderGraph::CanUseReverseDepth`), and the exactly equivalent conventional camera
-otherwise; see the [World viewport preview](../development/render-graph-authoring.md#preview-a-cooked-generation).
+otherwise; see the [World viewport preview](../development/render-graph-shader-editing.md#preview-a-cooked-generation).
 Within a material family, ColorAndDepth and DepthOnly share the exact geometry stage;
 opaque depth fixtures qualify the authored void coverage function. Transparency,
 deformation, arbitrary vertex layouts, infinite-far cameras, imported images and
@@ -3382,7 +3382,7 @@ uses existing RHI surface acquisition/clear/presentation rules. Distinct logical
 depth images cannot share one physical depth, and a plan has one surface owner.
 RG2 itself claims no aliasing, pooling, async scheduling, reduced allocation or
 performance improvement; RG4a's measured pooling results are recorded separately. See
-[RG2 usage, qualified scope and evidence](../development/render-graph-authoring.md#execute-cooked-static-graphs-rg2).
+[RG2 usage, qualified scope and evidence](../development/render-graph-packages.md#execute-cooked-static-graphs-rg2).
 
 RG3a is delivered in the shared `render_graph_authoring` service, `render-graph
 cook-runtime`/`schema-diff`/`migrate`, the neutral `runtime_package.h` layout,
@@ -3419,7 +3419,7 @@ boundary and its GPU uses retire through RHI completion; GameHost quiescence
 remains a separate obligation. Parameter migration keeps values only for equal
 field identity and type, requires explicit defaults for added or changed fields
 and reports dropped values; it never writes sources. See
-[RG3 usage and evidence](../development/render-graph-authoring.md#edit-and-reload-graphs-rg3).
+[RG3 usage and evidence](../development/render-graph-shader-editing.md#edit-and-reload-graphs-rg3).
 Version 4 extends each resource with a view scale numerator/denominator; zero
 numerator preserves fixed extents. Versions 2 and 3 decode as fixed-size plans.
 Version 3 appends a bounded UTF-8 name for each executable authored pass, shared
@@ -3429,7 +3429,7 @@ validated and copied without invoking a runtime graph parser. Version 50 carries
 one compute kernel per ray program when the ray technique sets
 `scene_interface.kernel_linking` to `"PerProgram"`, so each kernel stays under the
 2 MiB artifact limit with only its own callbacks; see
-[Link one kernel per ray program](../development/render-graph-authoring.md#link-one-kernel-per-ray-program).
+[Link one kernel per ray program](../development/render-graph-ray-passes.md#link-one-kernel-per-ray-program).
 The byte layout and limits are owned by `render_graph_format/runtime_package.h`.
 
 RG3b is delivered in the editor's Render Graph document, with its node inspector in
@@ -3446,7 +3446,7 @@ stopped device keep the last drawable view. The editor host is compiled against
 the RendererStatic offscreen fixture's interface; preview/live parity compares
 that frozen fixture's cooked generation with its compiled header byte for byte.
 Presentation-surface roots stay in the game host. See
-[RG3b usage and evidence](../development/render-graph-authoring.md#node-canvas-and-preview-rg3b).
+[RG3b usage and evidence](../development/render-graph-canvas.md#node-canvas-and-preview-rg3b).
 
 ### Pipeline-node authoring migration and qualification
 
@@ -3517,7 +3517,7 @@ and RHI still owns GPU lifetime retirement. The editor applies a background draf
 only if its captured semantic source/configuration identity is current. Existing
 CPU-interface mismatch continues to mean RestartRequired. Portable shader
 compilation does not guarantee device pipeline readiness or remove driver work.
-See [native worker setup, limits, workflow and measurements](../development/render-graph-authoring.md#native-shader-worker-and-live-development-builds).
+See [native worker setup, limits, workflow and measurements](../development/render-graph-packages.md#native-shader-worker-and-live-development-builds).
 
 ### Module reuse across edits (experiment only)
 
@@ -3565,7 +3565,7 @@ while gaining the launch state required by ReSTIR. Collisions/nonempty destinati
 fail before publication. Source-tree and canvas menus call this same operation.
 The whole-package creator instantiates that same canonical library, avoiding a
 second maintained copy of the three-pass wiring. See the
-[editor workflow and ports](../development/render-graph-authoring.md#use-the-built-in-restir-di-template).
+[editor workflow and ports](../development/render-graph-restir-templates.md#use-the-built-in-restir-di-template).
 
 Numeric plan version 6 and runtime package version 9 append a callback-set index
 and two persistent buffer-resource indices to each pass. Buffer resources use the
@@ -3587,9 +3587,9 @@ headers are global; unique callback sources occupy distinct namespaces. A job's
 immutable parameters select its callback set without changing shader artifacts
 or descriptor layouts per frame. The extended kernel writes current-frame
 radiance and advances a uint32 counter. Color averaging and its stop limit require
-an explicit [Accumulate node](../development/render-graph-authoring.md#accumulate-ray-samples-explicitly).
+an explicit [Accumulate node](../development/render-graph-output.md#accumulate-ray-samples-explicitly).
 Display conversion likewise requires an explicit
-[ToneMap node](../development/render-graph-authoring.md#tone-map-ray-output-explicitly).
+[ToneMap node](../development/render-graph-output.md#tone-map-ray-output-explicitly).
 The logical plan retains both operations and their color resource versions;
 execution fuses them into the ray producer in linear-mean, exposure, Reinhard,
 sRGB order before the RGBA8 write. Without ToneMap, the graph clamps linear RGB
@@ -3597,7 +3597,7 @@ at that write. In-place version ownership rejects readers of an intermediate
 raw version alongside a transformed version. This bounded profile accepts ray
 color only; it does not promise a general HDR raster post-processing pipeline.
 
-An [Antialias node](../development/render-graph-authoring.md#antialias-raster-output)
+An [Antialias node](../development/render-graph-output.md#antialias-raster-output)
 follows ToneMap for a clustered deferred pass and is fused into it: the plan keeps the
 node, its order and its resource version, and `Pass::Antialiasing` carries the mode. The
 renderer draws the pass into a private image and filters that into the output, so the
@@ -3620,14 +3620,14 @@ two input slots per pass. It is written only when a pass reads an
 [external input](#bind-a-named-read-only-input), so other graphs keep their
 package version and bytes.
 
-A [Switch](../development/render-graph-authoring.md#switch-between-color-inputs)
+A [Switch](../development/render-graph-canvas.md#switch-between-color-inputs)
 selects a one-based color input during graph compilation. Structural validation
 covers all inputs before route selection. Only the selected input creates a
 dependency for this consumer. Its initialized value reaches downstream nodes
 with the original resource version, camera and producer, so Accumulate can
 still fuse into the selected transport. A Switch adds no runtime operation.
 
-Any node can be [disabled](../development/render-graph-authoring.md#disable-a-node).
+Any node can be [disabled](../development/render-graph-canvas.md#disable-a-node).
 The compiler checks the authored graph before resolving requested outputs
 for each instance. It skips disabled effects and descends only into retained
 Subgraphs. Consumers of a disabled output use the paired input's existing
@@ -3654,14 +3654,14 @@ backend barriers or native lifetime state. Discarded/failed candidate preparatio
 preserves the current generation and buffers. Encoded shader effects are not a
 transaction that can roll back individual pixels.
 
-The [authoring guide](../development/render-graph-authoring.md#order-ray-passes-and-share-persistent-buffers)
+The [authoring guide](../development/render-graph-ray-passes.md#order-ray-passes-and-share-persistent-buffers)
 owns capacity, reset, ping-pong, editor and scheduling instructions. This change
 provides ordered storage access without qualifying arbitrary authored reservoir
-algorithms. [Scene compute passes](../development/render-graph-authoring.md#author-scene-compute-passes)
+algorithms. [Scene compute passes](../development/render-graph-ray-passes.md#author-scene-compute-passes)
 are members of the same sequence: a Compute Pipeline with a Scene input lowers to an
 ordinary `RayTracing` pass record whose callback set is one authored kernel, so
 package formats and runtime execution are unchanged.
-The renderer-owned [ReSTIR DI template](../development/render-graph-authoring.md#use-the-built-in-restir-di-template)
+The renderer-owned [ReSTIR DI template](../development/render-graph-restir-templates.md#use-the-built-in-restir-di-template)
 uses that storage contract and manifest-owned typed shader constants. Template
 creation uses the shared transactional backend; Properties and canvas controls
 edit the same draft manifest and require Save/rebuild before activation.
@@ -3677,14 +3677,14 @@ shader artifacts and stores the reader callback mask and reflected record
 stride. The renderer binds the same allocation through the two layouts and
 records the reader against the writer's latest resource version. Metal
 hardware ray callbacks can also read the shared record. See
-[Buffer sizing and shader access](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name).
+[Buffer sizing and shader access](../development/render-graph-ray-passes.md#access-an-ordered-buffer-by-port-name).
 
 A graph author can pass `resources.Edges` to a helper taking
 `RWStructuredBuffer<EdgesData>` and write `resources.Edges[0].Weights[edgeIndex]`
 directly. A consumer with a read-only connection receives
 `StructuredBuffer<EdgesData>` and can read the same field. Both passes use the
 same graph-owned allocation. This extends the
-[named Buffer workflow](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name)
+[named Buffer workflow](../development/render-graph-ray-passes.md#access-an-ordered-buffer-by-port-name)
 and builds on [the original named Buffer issue](https://github.com/The-Ludus-Project/Ludus/issues/2131).
 WebGPU cooks the software writer and reader directly to WGSL. The cooker verifies
 the emitted nested members, array strides and storage access against reflection.
@@ -3831,13 +3831,13 @@ cannot mutate the current job. Replacement scene/camera/extent/generation starts
 fresh storage; RHI retirement protects outstanding producer uses on release.
 Shader code owns bounds and races, including ping-pong choice and zero-history
 handling. This adds no global dispatch synchronization, buffer exports or arbitrary
-compute/raster execution. See the [authoring workflow](../development/render-graph-authoring.md#create-structured-reservoir-buffers).
+compute/raster execution. See the [authoring workflow](../development/render-graph-scene-shaders.md#create-structured-reservoir-buffers).
 
 ## Ray path inspection (proposed)
 
 **Status: the renderer, builder and editor slices are implemented** for one pixel
 at 16 samples. Vulkan parity is established by batch CI. The
-[authoring guide](../development/render-graph-authoring.md#capture-ray-paths-for-inspection)
+[authoring guide](../development/render-graph-diagnostics.md#capture-ray-paths-for-inspection)
 documents usage. [Decisions](#ray-path-inspection-decisions) records the answers to
 the review's open questions and how the implementation differs from this design.
 
@@ -3895,7 +3895,7 @@ A capture records each `Trace()` call made by a selected invocation:
 | `SourceId` | World extraction identity of the hit, read from the packed triangle words |
 | Rejected candidates | Count of candidates refused by the alpha test before the commit |
 
-Scene shaders can also [report estimator decisions](../development/render-graph-authoring.md#capture-ray-paths-for-inspection).
+Scene shaders can also [report estimator decisions](../development/render-graph-diagnostics.md#capture-ray-paths-for-inspection).
 The version 2 diagnostic buffer shares the six-word event prefix and the
 22-word record size across rays and decisions. The high bits of the kind word
 identify the active callback. The capture sidecar maps the expanded pass and
@@ -4128,7 +4128,7 @@ snapshots and resources. Changed revision domains stage replacements; unchanged
 meshes/textures can be reacquired without upload. Domain promises never substitute
 for exact-content identity when admitting a new asset. General raster scene buffers,
 GPU light assignment, arbitrary material interfaces and cross-device caches remain
-separate extensions. See the [canonical workflow](../development/render-graph-authoring.md#use-the-forward-lit-template)
+separate extensions. See the [canonical workflow](../development/render-graph-templates.md#use-the-forward-lit-template)
 for limits, shader editing and installed-SDK usage.
 
 The forward surface-chart profile makes the optional `SceneBakedLighting`
@@ -4147,7 +4147,7 @@ all four must exist for every clustered target. Mixed or partial profiles fail
 decoding. Geometry uses the exact authored forward vertex entry. Material sampling
 and GGX/environment lighting remain shared shader functions, with material and
 lighting callbacks separated by three RGBA16F targets. The logical output keeps
-its RGBA8/private-depth contract. See the [default deferred workflow](../development/render-graph-authoring.md#default-clustered-deferred-lighting)
+its RGBA8/private-depth contract. See the [default deferred workflow](../development/default-render-graph.md)
 for layout, capabilities, optional prepass, precision and memory limits.
 
 A deferred pass with a connected `SceneBakedLighting` input adds the optional
@@ -4166,4 +4166,4 @@ diffuse there exactly once without another binding. The resolve takes its light 
 from a chart material, because only those mark the baked lights. A forward-profile
 color context therefore prewarms at most three material programs, and one technique
 row enumerates up to four renderer pipeline sets. See
-[Baked lighting: probe GI and surface charts](../development/render-graph-authoring.md#deferred-baked-probe-gi).
+[Baked lighting: probe GI and surface charts](../development/default-render-graph.md#baked-lighting-probe-gi-and-surface-charts).

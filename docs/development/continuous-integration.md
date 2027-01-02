@@ -730,7 +730,7 @@ errors fail the job. Its `mcmc-vulkan-parity` artifact records the tested commit
 adapter details, emitted SPIR-V/compiler manifest and complete CPU/parity/HDR-capture logs. Mesa software-device
 evidence validates Vulkan execution; it does not establish hardware-GPU performance.
 The estimator profile and numerical tolerance belong to the
-[template contract](render-graph-authoring.md#use-the-rao-blackwellized-mh-template).
+[template contract](render-graph-templates.md#use-the-rao-blackwellized-mh-template).
 
 The focused dispatch skips the other native jobs and the aggregate gate. Its
 skipped aggregate uses a separate check name, so it cannot replace the required
@@ -1706,7 +1706,7 @@ The Ninja runtime job checks out the candidate and runs the D7 source suite
 on WARP. It checks the exact CTest inventory, fails if a required test is skipped,
 and archives the candidate, Windows build, toolchain, inventory and JUnit results
 under `out/windows-qualification`. The suite includes the DXIL compiler and
-named-pipe [worker protocol](render-graph-authoring.md#windows-worker). The
+named-pipe [worker protocol](render-graph-packages.md#windows-worker). The
 [terrain GPU suite](../modules/graphics/terrain.md) and the two allocation-failure
 suites run only here: `UNSANITIZED_TARGET_TESTS` in
 `tests/build_contract/windows_qualification.py` keeps them out of the MSVC ASan job.

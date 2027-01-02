@@ -48,12 +48,12 @@ which the import records. For third-party terms see the
 
 | File | Scene | Used by |
 | --- | --- | --- |
-| `light_occlusion/louvre-near-emitter.luscene.json` | A Lambertian wall lit by one rectangular, one-sided ceiling light through black slats just below the light. Most of the wall sees the light through several gaps. | `[shadow-occlusion]`: [partially occluded light, against an exact reference](../development/render-graph-authoring.md#compare-light-and-bsdf-sampling-with-mis) |
+| `light_occlusion/louvre-near-emitter.luscene.json` | A Lambertian wall lit by one rectangular, one-sided ceiling light through black slats just below the light. Most of the wall sees the light through several gaps. | `[shadow-occlusion]`: [partially occluded light, against an exact reference](../development/render-graph-templates.md#compare-light-and-bsdf-sampling-with-mis) |
 | `light_occlusion/louvre-at-wall.luscene.json` | The same wall and light with low slats that touch the wall: contact shadows with umbrae, and penumbrae that narrow towards the wall. | `[shadow-occlusion]` |
-| `light_occlusion/occluded-penumbra.luscene.json` | After Peters 2021, Fig. 10: a blue diffuse plane and a white glossy plane under a rectangular light, with a horizontal wall that casts a large penumbra over their lower halves. | The occluded-penumbra check of the [polygonal-light-sampling template](../development/render-graph-authoring.md#compare-brdf-importance-sampling-for-polygonal-lights) |
-| `cornell_box/cornell-box.luscene.json` | The Cornell room of the GPU tests: a white room spanning [−1, 1] on every axis, open towards the camera, with red and green side walls, a square one-sided ceiling light and the floating top of a block that shadows the floor. | Most ray-template tests, for example the [compute ray-tracing template](../development/render-graph-authoring.md#use-the-compute-ray-tracing-template) and the diffuse room of the [polygonal-light-sampling template](../development/render-graph-authoring.md#compare-brdf-importance-sampling-for-polygonal-lights) |
+| `light_occlusion/occluded-penumbra.luscene.json` | After Peters 2021, Fig. 10: a blue diffuse plane and a white glossy plane under a rectangular light, with a horizontal wall that casts a large penumbra over their lower halves. | The occluded-penumbra check of the [polygonal-light-sampling template](../development/render-graph-templates.md#compare-brdf-importance-sampling-for-polygonal-lights) |
+| `cornell_box/cornell-box.luscene.json` | The Cornell room of the GPU tests: a white room spanning [−1, 1] on every axis, open towards the camera, with red and green side walls, a square one-sided ceiling light and the floating top of a block that shadows the floor. | Most ray-template tests, for example the [compute ray-tracing template](../development/render-graph-templates.md#use-the-compute-ray-tracing-template) and the diffuse room of the [polygonal-light-sampling template](../development/render-graph-templates.md#compare-brdf-importance-sampling-for-polygonal-lights) |
 | `cornell_box/cornell-box-glossy.luscene.json` | The Cornell room with glossy metal (roughness 0.3) on its white surfaces and no sky. | The glossy room of the polygonal-light-sampling template |
-| `many_lights/many-emitter-room.luscene.json` | The Cornell room with its ceiling light replaced by a 4 × 4 grid of small emitters, each its own material, whose radiance spans a factor of 64. | The many-emitter room of the [RIS projected-solid-angle template](../development/render-graph-authoring.md#resample-many-area-lights-with-projected-solid-angle-sampling) and the polygonal-light-sampling template's triangle-budget check |
+| `many_lights/many-emitter-room.luscene.json` | The Cornell room with its ceiling light replaced by a 4 × 4 grid of small emitters, each its own material, whose radiance spans a factor of 64. | The many-emitter room of the [RIS projected-solid-angle template](../development/render-graph-templates.md#resample-many-area-lights-with-projected-solid-angle-sampling) and the polygonal-light-sampling template's triangle-budget check |
 | `many_lights/emitter-field-diffuse.luscene.json` | The Cornell room with a 40 × 40 field of small emitters (3200 emissive triangles) in four radiance levels and three tints; one object per level and tint; rough dielectric walls. | The diffuse variant of the hidden `[.ris-projected-solid-angle-benchmark]` |
 | `many_lights/emitter-field-specular.luscene.json` | The same field over glossy metal (roughness 0.2), which mirrors the emitters. | The specular variant of `[.ris-projected-solid-angle-benchmark]` |
 | `diffraction/single-slit.luscene.json` | A single slit for edge diffraction, such as the Uniform Theory of Diffraction (UTD): a [point light](#light) 0.5 m in front of an opaque black screen, an [aperture](#aperture) whose vertical slit is 80 cm long with a 5 cm opening, and a white Lambertian wall 1 m behind the screen. The slit's long edges are knife edges; in a default World its opening is an editable entity field. The camera stands between the screen and the wall. At a design wavelength of 5 mm and the 5 cm opening, the Fresnel number is 1.5; scale every length with the wavelength. | The import and aperture-deferral checks of `ludus_scene_import_tests`, the `[aperture]` import test of `ludus_editor_tests`, the `[single-slit]` CPU oracle check of `ludus_renderer_tests`, and the `[single-slit]` GPU parity tests of `ludus_render_graph_ray_tests` |
@@ -168,7 +168,7 @@ materials. Use **View → Go to start view** to restore the portrait camera.
 
 The default **Raster** graph shows corneal refraction, eyelid shadows, skin
 diffusion and the cutout hair silhouette. The
-[Forward lit template](../development/render-graph-authoring.md#use-the-forward-lit-template)
+[Forward lit template](../development/render-graph-templates.md#use-the-forward-lit-template)
 shows the Hair Card strand highlights. In the default graph, hair uses the
 ordinary deferred lighting lobes. The Forward lit template uses the ordinary
 eye surface.
@@ -265,7 +265,7 @@ physical boundary conditions in the reference calculation.
 The light is a point so that it is spatially coherent and the fringes keep their full
 contrast. The wave-tracing template treats an area light as an incoherent source: it
 squares each light sample's field before adding the samples (see
-[fields, phases and wavelengths](../development/render-graph-authoring.md#fields-phases-and-wavelengths)),
+[fields, phases and wavelengths](../development/wave-optics-rendering.md#fields-phases-and-wavelengths)),
 so the fringes from different points on the light shift against each other. They blur
 once the light's image on the receiver, its width times the screen-to-receiver distance
 divided by the light-to-screen distance, approaches the fringe spacing. The 3 cm square
@@ -298,16 +298,16 @@ light the single slit had before cast a 6 cm image against fringes about 10 cm a
 For a quantitative comparison, use receiver irradiance or derive it from raw linear
 wall radiance using the wall's Lambertian factor. Match the source and receiver geometry,
 wavelength and material assumptions to the reference. The cook regression covers geometry
-and lighting inputs. The [scalar paraxial Wave Tracing profile](../development/render-graph-authoring.md#trace-scene-optical-connections)
+and lighting inputs. The [scalar paraxial Wave Tracing profile](../development/wave-optics-rendering.md)
 exercises angular-spectrum propagation in its own tests. Its
-[UTD connection](../development/render-graph-authoring.md#utd-edge-diffraction-connections)
+[UTD connection](../development/wave-optics-rendering.md#utd-edge-diffraction-connections)
 reproduces the knife-edge, wedge and double-slit geometry of these scenes in
 `wave_edge_diffraction_tests.cpp`. Those tests compare it with Fresnel–Kirchhoff references for
 absorbing screens, and with Sommerfeld's half-plane, Kouyoumjian and Pathak's conducting wedge
 and the wedge's exact series on the CPU and GPU, as the
-[analytic validation](../development/render-graph-authoring.md#analytic-validation-of-the-utd-operator)
+[analytic validation](../development/wave-optics-rendering.md#analytic-validation-of-the-utd-operator)
 declares. Its
-[Fraunhofer connection](../development/render-graph-authoring.md#fraunhofer-edge-diffraction-connections)
+[Fraunhofer connection](../development/wave-optics-rendering.md#fraunhofer-edge-diffraction-connections)
 reproduces the knife-edge and double-slit screens in `wave_fraunhofer_diffraction_tests.cpp`,
 against the Kirchhoff area integral of the connection's Gaussian beam.
 
@@ -319,7 +319,7 @@ A knife edge, a single slit and a double slit ship as editable Worlds in
 [Measure the shipped diffraction Worlds](../development/editor-workspace.md#measure-the-shipped-knife-edge-and-slit)
 to open and change them.
 The finite `.luscene.json` inputs above remain for mesh import, endpoint and
-wall-radiance checks. A [virtual detector](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector)
+wall-radiance checks. A [virtual detector](../development/render-graph-diffraction-templates.md#measure-a-field-on-a-virtual-detector)
 is a measurement in the World. It needs no diffuse material or receiver
 triangles, and adds no keys to the scene source format.
 
@@ -338,7 +338,7 @@ the screen at one third of the detector x coordinate. These intervals predict
 | Double slit | (−0.12, −0.08) and (0.08, 0.12) | 4 | (−0.36, −0.24) and (0.24, 0.36) | `authoring/double-slit.world.json` |
 
 The first two Worlds build their screens from half-planes. The double slit is one
-[planar mask](../development/render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+[planar mask](../development/render-graph-diffraction-templates.md#read-a-planar-mask-in-a-graph)
 whose list of openings supplies the opaque central strip. Its boundaries 0 to 3 lie at
 x = −0.12, −0.08, 0.08 and 0.12 m.
 
@@ -390,7 +390,7 @@ numbers.
 runs the Editor checks, and `tests/sdk_consumer/diffraction_worlds` reads the
 same saved files with an installed SDK. The
 [coverage ledger](../development/gpu-coverage-ledger.md) lists the adapters.
-[Unresolved cells](../development/render-graph-authoring.md#unresolved-cells)
+[Unresolved cells](../development/render-graph-diffraction-templates.md#unresolved-cells)
 lists the failures and their repairs.
 
 To repeat the raw CPU and GPU comparison, configure the consumer against an installed
@@ -415,7 +415,7 @@ GPU's three, the exact real and imaginary parts, and the power without interfere
 `python tests/sdk_consumer/diffraction_worlds/plot.py knife.log slit.log double.log plot.png`
 draws the figure above from three such logs with Matplotlib.
 
-The SDK [compares detector responses](../development/render-graph-authoring.md#calibrate-a-planar-detector)
+The SDK [compares detector responses](../development/render-graph-diffraction-templates.md#calibrate-a-planar-detector)
 on each saved World. With the screen and light fixed, it switches from uniform
 to linear sensitivity on a 5 × 5 grid of 4 × 4 footprints, then moves only the
 detector 0.1 m along X. Worlds without `virtualDetector.response`
@@ -609,7 +609,7 @@ the member and the range that is accepted.
 | `brdf` | for project BRDF | Versioned reflection program described below. |
 | `program` | for program | Versioned closure program described below. |
 | `weight` | for Mix | Conductor fraction in [0, 1]. The Lambertian lobe uses the complementary weight and `base_color`. |
-| `conductor` | for Mix and coated conductor | Contains `alpha` (isotropic GGX width in [0.0001, 1]), `eta` (three positive real IOR channels), and `k` (three nonnegative extinction channels). Optical constants are at most 10000. A Mix conductor may instead name a measured metal with `index_spectrum` (`"silver"`, `"aluminium"`, `"gold"` or `"copper"`) and only `alpha`; see [spectral conductor indices](../development/render-graph-authoring.md#spectral-conductor-indices). |
+| `conductor` | for Mix and coated conductor | Contains `alpha` (isotropic GGX width in [0.0001, 1]), `eta` (three positive real IOR channels), and `k` (three nonnegative extinction channels). Optical constants are at most 10000. A Mix conductor may instead name a measured metal with `index_spectrum` (`"silver"`, `"aluminium"`, `"gold"` or `"copper"`) and only `alpha`; see [spectral conductor indices](../development/polarimetric-wave-tracing.md#spectral-conductor-indices). |
 | `coat` | for coated conductor | The [coated conductor](#coated-conductor)'s dielectric coat: `alpha`, `eta` and `thickness`. |
 | `emission` | no | Supplies the material’s linear RGB emission. |
 | `emission.radiance` | yes | Constant emitted linear Rec. 709 radiance in W/(sr·m²) per channel; finite and nonnegative. |

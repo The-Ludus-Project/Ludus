@@ -4,7 +4,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
-// Checks of the astigmatic relay mode (issue #2283; render-graph-authoring.md, "Astigmatic relays"). A tilted glass
+// Checks of the astigmatic relay mode (issue #2283; wave-optics-rendering.md, "Astigmatic relays"). A tilted glass
 // plate is the classical astigmatic element: oblique refraction magnifies a beam in the plane of incidence by
 // m = cos(theta_t) / cos(theta_i), so a plate of geometric path l in glass adds l / (n m^2) of reduced distance in the
 // plane of incidence (tangential) and l / n across it (sagittal). These references are written from that textbook

@@ -29,7 +29,7 @@ output, at a target sample count. The capture freezes the scene and camera, runs
 off the display loop and saves linear HDR.
 
 The motivating case is the
-[polygonal-light-sampling template](../development/render-graph-authoring.md).
+[polygonal-light-sampling template](../development/render-graph-templates.md#compare-brdf-importance-sampling-for-polygonal-lights).
 Its four outputs compare Peters' estimators. Comparing their variance requires
 converged images, and the viewport can show those but not save them.
 

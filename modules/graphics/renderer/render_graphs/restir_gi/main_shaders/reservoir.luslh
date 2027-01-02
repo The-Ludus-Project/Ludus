@@ -16,7 +16,7 @@
 // - Algorithm 4's spatial reuse with the geometric similarity test (25 degrees, 5% depth) and its unbiased count Z,
 //   the M limits of section 5 (30 temporal, 500 spatial), its adaptive search radius (10% of the image, halved on a
 //   rejected neighbour down to 3 pixels) and its neighbour counts for sparse and well-sampled spatial reservoirs.
-// Departures, all documented in docs/development/render-graph-authoring.md#use-the-built-in-restir-gi-template:
+// Departures, all documented in docs/development/render-graph-restir-templates.md#use-the-built-in-restir-gi-template:
 // - Algorithm 4 writes p'_q = p_q / |J|, while the text divides the source PDF by |J|. The merge here multiplies
 //   the resampling weight by |J_{q->r}| = dw_r / dw_q, which is what dividing the source PDF by it means.
 // - The target function is zero where the sample point lies below the receiver's hemisphere, so a receiver only

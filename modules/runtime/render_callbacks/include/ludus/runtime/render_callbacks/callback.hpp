@@ -2,7 +2,7 @@
 
 // RV4 author-facing contract for project C++ render callbacks. The generated view of each callback
 // includes this header. The workflow is in
-// docs/development/render-graph-authoring.md#write-a-render-callback-in-c.
+// docs/development/render-scripts.md#write-a-render-callback-in-c.
 
 #include <ludus/foundation/base/core.h>
 

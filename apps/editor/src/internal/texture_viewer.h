@@ -29,7 +29,7 @@ class TextureDisplayConversion;
 // depth and intermediate attachments, not only exports), reads the selected one back through
 // RenderGraphPreview without stalling, and shows it with channel, range, exposure, zoom, pan
 // and a pixel probe. Selection is by resource name, so it survives Live Preview rebuilds.
-// Native GPU preview builds only. See docs/development/render-graph-authoring.md#texture-viewer.
+// Native GPU preview builds only. See docs/development/render-graph-canvas.md#texture-viewer.
 class TextureViewer final : public QWidget
 {
     Q_OBJECT

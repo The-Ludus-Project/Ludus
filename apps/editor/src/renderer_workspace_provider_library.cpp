@@ -1,6 +1,6 @@
 // Algorithm Library (#3695): list the query providers a pass can bind, bind or copy one through the package draft
 // and explain rejected choices. The tool window and the modal chooser share these document operations with
-// Properties and Details. See docs/development/render-graph-authoring.md#use-the-algorithm-library.
+// Properties and Details. See docs/development/render-graph-ray-passes.md#use-the-algorithm-library.
 #include "internal/renderer_workspace.h"
 
 #include <ludus/foundation/base/core.h>

@@ -557,7 +557,7 @@ SCENE_RESOURCE_LTC_TABLE = 1
 SCENE_RESOURCE_FAILURE_SUMMARY = 2
 SCENE_RESOURCE_LIGHT_TRANSFORMER = 4
 # Version 38 World-feature bits: reflection kept the Atmosphere sky (EvaluateEnvironment) or the aerial perspective
-# table (ApplyAerialPerspective) of the linked ray kernel. docs/development/render-graph-authoring.md#world-features.
+# table (ApplyAerialPerspective) of the linked ray kernel. docs/development/render-graph-diagnostics.md#world-features.
 SCENE_RESOURCE_ATMOSPHERE_SKY = 8
 SCENE_RESOURCE_AERIAL_PERSPECTIVE = 16
 # The package declares the "Analytic" scene query provider (scene_interface.scene_query_providers).

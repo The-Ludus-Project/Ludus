@@ -2,7 +2,7 @@
 
 Templates under `modules/graphics/renderer/render_graphs/` are starting points that users copy, so a
 function, struct or enum that two packages define identically belongs to the engine (FoundationMath or
-Renderer shaders, see docs/development/render-graph-authoring.md#reuse-engine-shader-functions). The
+Renderer shaders, see docs/development/render-graph-scene-shaders.md#reuse-engine-shader-functions). The
 gate reads every package's shader sources, strips comments and whitespace, and groups top-level
 definitions with the same kind, name and body. Entry functions that a package manifest names are
 exempt: every package needs its own. `config/render_graph_duplicates.json` lists the copies that remain;
@@ -25,7 +25,7 @@ SHADER_SUFFIXES = (".slang", ".slangh", ".lusl", ".luslh")
 MANIFEST_SUFFIXES = (".lushader.json", ".lushader.json.in")
 GUIDANCE = (
     "move it to the engine (FoundationMath or Renderer shaders) and call it from each package; "
-    "see docs/development/render-graph-authoring.md#reuse-engine-shader-functions"
+    "see docs/development/render-graph-scene-shaders.md#reuse-engine-shader-functions"
 )
 COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 TYPE_DEFINITION = re.compile(r"^\s*(?:\[[^\]]*\]\s*)*(struct|enum|interface)\s+(\w+)")
@@ -205,7 +205,7 @@ def write_baseline(root: Path) -> None:
             "Shader definitions that template render graphs still copy, checked by",
             "scripts/python/render_graph_duplicates.py through source_policy.py. The list may only shrink:",
             "move a definition to the engine and remove its entry in the same change",
-            "(docs/development/render-graph-authoring.md#reuse-engine-shader-functions).",
+            "(docs/development/render-graph-scene-shaders.md#reuse-engine-shader-functions).",
         ],
         "duplicates": entries,
     }

@@ -13,8 +13,8 @@
 /// @file
 /// The virtual detector: a passive window in a scene whose cells hold the complex field and the relative power of one
 /// coherent source behind absorbing half-planes and planar masks. It is not a camera: no view, exposure or colour
-/// enters a measurement. docs/development/render-graph-authoring.md, "Measure a field on a virtual detector", owns the
-/// model and its limits.
+/// enters a measurement. docs/development/render-graph-diffraction-templates.md, "Measure a field on a virtual
+/// detector", owns the model and its limits.
 namespace ludus::graphics::renderer
 {
 struct RenderGraphSceneDescription;

@@ -58,7 +58,7 @@ central document well, and **tool windows** dock around it (see
 | Output | Selectable build/tool/runtime diagnostics |
 | Content | Content catalog, search and imports |
 | Render Preview | The World viewport rendered through the selected render graph (Preview Runtime, status, image, World features and Shader sources) |
-| Logic (desktop) | Declare, build, run and debug [C++ render callbacks](render-graph-authoring.md#write-a-render-callback-in-c) and the variables they share |
+| Logic (desktop) | Declare, build, run and debug [C++ render callbacks](render-scripts.md#write-a-render-callback-in-c) and the variables they share |
 | Live Inspector | Copied runtime state and supported live property operations |
 | Timing | Runtime-reported frame pacing and interval statistics for the running session |
 | Profiling | Record editor CPU scopes, viewport GPU durations, or both into a Perfetto JSON trace |
@@ -243,7 +243,7 @@ recheck after changing installations outside the editor.
 **Stop** use the existing controller commands and their capability gates. Dirty
 settings must be saved before checks/repair/build. Save settings saves the project
 descriptor and pending edits in the active renderer graph, including the
-[output resolution and render scale](render-graph-authoring.md#output-and-render-resolution)
+[output resolution and render scale](render-graph-output.md#output-and-render-resolution)
 shown in this tab. Audio, World documents, scripts and configuration keep their own
 save owners. Opening a project still does not configure, download, repair or build it.
 Repair's browser checkbox and engine selection retain their explicit behavior.
@@ -829,7 +829,7 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   viewport or cancels a held drag or terrain stroke.
 - **Tools → Options...** edits editor preferences. Its **Render Graph** page
   holds the advanced shader-tool overrides and the native shader worker socket
-  ([build settings](render-graph-authoring.md#build-settings)). Its **General**
+  ([build settings](render-graph-shader-editing.md#build-settings)). Its **General**
   page turns the [startup sound](#startup-sound) on or off.
 
 Layout preferences are local to this computer. The window's tool-window layout
@@ -925,7 +925,7 @@ intensity is candela; directional intensity is lux. Switch the viewport to
 lighting. Renderer profiles retain their existing light support and limits.
 A **Luminaire** is a 0.7 m analytic LED panel two metres above the origin, facing
 down. Only render graphs that read luminaires, such as the
-[slice-sampling-luminaire template](render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling),
+[slice-sampling-luminaire template](render-graph-templates.md#sample-a-directional-luminaire-with-slice-sampling),
 are lit by it; **Lit** and reference capture ignore it. Selecting it outlines the
 panel and its emission direction in the viewport.
 
@@ -1474,7 +1474,7 @@ imported geometry. Like the other presets, apertures need a default World.
 
 An analytic surface is an exact sphere, an unbounded plane, a half-plane or a
 [planar mask](#place-a-planar-mask) without a mesh. It is drawn only by a render graph that declares the
-[`Analytic` query provider](render-graph-authoring.md#trace-analytic-spheres-and-planes).
+[`Analytic` query provider](render-graph-scene-shaders.md#trace-analytic-spheres-and-planes).
 The built-in Raster view and raster graphs omit it.
 
 1. Choose **Add World Preset → Analytic Sphere**, **Analytic Plane** or **Analytic
@@ -1537,7 +1537,7 @@ behind the mask, with a point light half a metre in front:
 
 ![Relative power behind a double slit: two fringed peaks where the light is directly visible, weak fringes in the shaded centre](../assets/editor/planar-mask-double-slit.png)
 
-[Read a planar mask in a graph](render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+[Read a planar mask in a graph](render-graph-diffraction-templates.md#read-a-planar-mask-in-a-graph)
 lists the conventions, shader functions and where masks are available. Existing Worlds
 open unchanged. Changing an Analytic Surface's **Shape** to **Planar Mask** starts from
 the 50 mm slit. A project with its own `render.preview.json` reads masks after you add
@@ -1655,7 +1655,7 @@ touching cuts to merge. For a [screen assembled from opaque pieces](../architect
 use false and join the pieces with `union`.
 
 The World allows 256 nodes, 32 levels, 4,096 expanded node visits and 4 MiB
-for evaluation scratch and result arrays per construction. The [mask provider](render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+for evaluation scratch and result arrays per construction. The [mask provider](render-graph-diffraction-templates.md#read-a-planar-mask-in-a-graph)
 holds up to two openings in one record. Version 2 packs larger results as
 one record per disjoint opaque interval. Three separated cuts use four
 records. The World shares a budget of 256 analytic surfaces, so a screen
@@ -1665,7 +1665,7 @@ Even a disabled surface must have a valid construction. A rejected edit or
 reload leaves the accepted World and its mask intact.
 
 To send the remaining edges to a shader,
-[enumerate the boundaries of the screen](render-graph-authoring.md#enumerate-the-boundaries-of-a-screen)
+[enumerate the boundaries of the screen](render-graph-world-data.md#enumerate-the-boundaries-of-a-screen)
 in World Data.
 
 #### Cut a rectangle in a screen
@@ -1763,7 +1763,7 @@ case and its limits.
 
 The **Mixed geometry** ray template traces the grid natively and displays base
 color plus emission. Surfaces that the World's first directional light does not
-reach are darker. See [Trace voxel grids](render-graph-authoring.md#trace-voxel-grids)
+reach are darker. See [Trace voxel grids](render-graph-scene-shaders.md#trace-voxel-grids)
 for query limits and material behavior. Raster graphs draw the same grid from
 its cached chunk meshes (without duplicating geometry in graphs that trace
 `VoxelGrids` natively).
@@ -1909,7 +1909,7 @@ A Distance Field needs its own entity, without Renderable, Terrain, Aperture,
 Absorbing Medium, Voxel Grid, Analytic Surface or imported geometry. A World holds
 at most 64 of them. The built-in Raster view and Play omit them, and they do not
 collide. See
-[Trace bounded distance fields](render-graph-authoring.md#trace-bounded-distance-fields)
+[Trace bounded distance fields](render-graph-scene-shaders.md#trace-bounded-distance-fields)
 for the convergence and failure rules.
 
 ### Absorbing media
@@ -2248,7 +2248,7 @@ because its scope encloses each physical pass it records. `Main/unused/draw`
 reports `operation_not_in_plan`. Omit one sidecar to see that revision's frames
 reported as `plan_unavailable`.
 
-For the Metal [installed-SDK skylight fixture](render-graph-authoring.md#sky-visibility),
+For the Metal [installed-SDK skylight fixture](default-render-graph.md#sky-visibility),
 save the standard output of `skylight timing open` and pass it with
 `--sdk-timing` in place of `--editor-trace`. Use the sidecar for the exact
 cooked package staged in the app. GPU duration and the SDK fixture's CPU
@@ -2289,7 +2289,7 @@ until the editor observes setup readiness. **Await graph activation** covers
 the remaining admission and publication wait. Frame and paint tracks then
 record output production and delivery to Qt. These are CPU monotonic wall-clock
 intervals and may include time between callbacks. Use the device pipeline
-report for native creation and queue time by [recipe](render-graph-authoring.md#device-pipeline-preparation).
+report for native creation and queue time by [recipe](render-graph-packages.md#device-pipeline-preparation).
 
 On macOS, the editor's `[shader-edit-trace]` test exercises a warm reload and
 two overlapping replacements with native pipeline work paused. Set
@@ -3100,7 +3100,7 @@ budget that the scene's emissive triangles exceed. Graphs cooked before failure
 reasons name nothing; rebuild them. When the status says the reason is
 unspecified, a shader set `queries.HasFailed` directly: build the graph, and the
 Error List shows a warning at each such line. See
-[Explain failed pixels](render-graph-authoring.md#explain-failed-pixels) for the
+[Explain failed pixels](render-graph-diagnostics.md#explain-failed-pixels) for the
 reasons and how a shader names its own.
 
 ### Select and transform objects in the World viewport
@@ -3409,7 +3409,7 @@ saved with viewport navigation and defaults to **Fast**. To compare the modes
 on a native World, choose a [built-in debug view such as Debug:
 Albedo](render-graph-authoring.md#world-viewport-output-selector). **Final
 output** and **Play This World** follow the active render graph's
-[Antialias node](render-graph-authoring.md#antialias-raster-output) instead,
+[Antialias node](render-graph-output.md#antialias-raster-output) instead,
 which the engine default sets to **Fast**. To change it, customize the default
 graph and edit the node's **Mode** on the graph canvas.
 
@@ -3745,7 +3745,7 @@ types reject. The shipped descriptor is a complete example.
 | renderable | `mesh`, `texture`: asset; `visible`: boolean; `r`, `g`, `b`: number in [0,1], interpreted as linear tint. Empty texture selects flat color; visible renderables require a mapped mesh. Optionally `coverage`: coverage, which opts the project in to [masked coverage and per-draw values](#masked-coverage-and-per-draw-values). |
 | camera | `projection`: enum with supported values `perspective`, `orthographic`, `infinite`; `fov`, `span`, `near`, `far`: number; `follow`: entity. Empty follow is fixed; nonempty follow resolves a transformed target through C0's immediate orthographic XY recipe with zero offset. |
 | light | `kind`: enum (`point`, `spot`, `directional`); `enabled`: boolean; `r`, `g`, `b`: number in [0,1] linear hue; `intensity`: number in [0,1000000], candela for point/spot or lux for directional; `range`: number in [0.01,1000000] metres; `innerAngle`, `outerAngle`: number in degrees, 0 ≤ inner < outer < 90. |
-| luminaire | `enabled`: boolean; `halfExtent`: number in [0.001,1000] metres; `radianceScale`: number in [0,1000000]; `beamWidth`: number in [0.001,1]; `beamSteering`, `beamSpread`, `beamTwist`: number in [0,2]. See the [slice-sampling-luminaire template](render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling) for their meaning. |
+| luminaire | `enabled`: boolean; `halfExtent`: number in [0.001,1000] metres; `radianceScale`: number in [0,1000000]; `beamWidth`: number in [0.001,1]; `beamSteering`, `beamSpread`, `beamTwist`: number in [0,2]. See the [slice-sampling-luminaire template](render-graph-templates.md#sample-a-directional-luminaire-with-slice-sampling) for their meaning. |
 | analyticSurface | `shape`: enum (`sphere`, `plane`, `halfPlane`); `enabled`: boolean; `r`, `g`, `b`: number in [0,1] linear base color; `metallic`: number in [0,1]; `roughness`: number in [0.045,1]. |
 
 Renderable/camera/light/luminaire entities must also have the mapped transform
@@ -3790,7 +3790,7 @@ field. In either case the value looks like this:
 
 - `mode` is `opaque` (the default without the field) or `masked`. A masked
   object is drawn only by the graph's authored `DefaultStaticMasked`
-  techniques, as described in [Masked coverage](render-graph-authoring.md#masked-coverage).
+  techniques, as described in [Masked coverage](render-graph-packages.md#masked-coverage).
   A graph without one shows the object in the diagnostic colour.
 - `values` maps uniform field names to a number, or to an array of one to four
   numbers for a `Float2` to `Float4` field. A name is a field ID, such as
@@ -3819,7 +3819,7 @@ Then set the real values in the inspector. The **Renderable** section shows a
 authored value. Save the World to keep the edit. An old cook whose names file
 lists no uniform fields asks you to recook the graph instead. The renderer side
 of this lookup is
-[`RenderGraphActivation::AdmitNamedUniforms`](render-graph-authoring.md#runtime-generations-and-activation).
+[`RenderGraphActivation::AdmitNamedUniforms`](render-graph-shader-editing.md#runtime-generations-and-activation).
 
 Each of the graph's techniques draws at most 16 distinct combinations of
 per-draw values; objects with equal values share one. When a World uses more,
@@ -4284,7 +4284,7 @@ material. The assignment, each edit and the restore are undoable, and **Save
 World** keeps them across reopening and reimport. Slots with equal values share
 one cooked material.
 
-Use the [Forward lit template](render-graph-authoring.md#use-the-forward-lit-template)
+Use the [Forward lit template](render-graph-templates.md#use-the-forward-lit-template)
 in the project's World viewport to see the strand highlights. On the bust,
 set **Strand direction (°)** to 90 to follow the ribbons from root to tip.
 Clustered deferred, ray previews and reference captures use the card's
@@ -4710,7 +4710,7 @@ In a built-in World, select a light and clear **Light → Raster Shadows** in
 Apply the edit and save the World to keep the setting. The checkbox is on by
 default, including for older Worlds.
 
-The [default Raster graph](render-graph-authoring.md#directional-shadows) assigns
+The [default Raster graph](default-render-graph.md#directional-shadows) assigns
 maps to the two brightest eligible directional lights, such as an Atmosphere's
 Sun and Moon, and cube-map faces to eligible point and spot lights. Moving a light
 updates its shadows. The native Lit preview also supports point and spot shadows.
@@ -4734,7 +4734,7 @@ one term of its lighting with the final output's camera, shadows and exposure:
 - **Lighting: Sky diffuse** and **Sky specular** show environment and Atmosphere sky
   light, and **Lighting: Sky visibility** how much of the sky each surface sees
   past the World's geometry. Sky light enters interiors only through openings
-  ([Sky visibility](render-graph-authoring.md#sky-visibility)).
+  ([Sky visibility](default-render-graph.md#sky-visibility)).
 - **Lighting: Area lights** shows emissive meshes, and **Lighting: Aerial
   perspective** the light an Atmosphere scatters toward the camera.
 - **Lighting: Dominant light** colours each pixel by its largest contributor. The
@@ -4890,7 +4890,7 @@ pick a directional light in Properties.
 
 Clustered deferred raster configurations draw the whole Atmosphere. A
 ray-traced configuration draws the parts its ray kernels call
-[scene functions](render-graph-authoring.md#world-features) for. Most ray
+[scene functions](render-graph-diagnostics.md#world-features) for. Most ray
 templates show the sky, without the night sky, and light the scene with it and
 the dimmed Sun, but add no haze. A forward configuration still draws the rest
 of the World. Its background is the World environment, and the linked Sun is
@@ -5061,7 +5061,7 @@ uses the saved charts and any saved probe atlas when the bake inputs match.
 Edits to the geometry, placements, materials, lights or probe settings return
 affected draws to realtime while the new bake prepares.
 
-The native [Forward lit template](render-graph-authoring.md#use-the-forward-lit-template)
+The native [Forward lit template](render-graph-templates.md#use-the-forward-lit-template)
 can use these charts through its **Baked Lighting** connection. Its preview
 status reports when surface charts are ready and how many draws use them.
 GI Probe Receivers use realtime lighting in this graph. The built-in Lit
@@ -5070,7 +5070,7 @@ default raster graph, which **Force raster** and the **Raster** starter use.
 That graph also draws static surfaces with their surface charts, so Force raster
 shows the bake as the Lit viewport does. Its status reports how many draws use
 surface charts and how many receiver draws use the probe volume
-([Baked lighting: probe GI and surface charts](render-graph-authoring.md#deferred-baked-probe-gi)).
+([Baked lighting: probe GI and surface charts](default-render-graph.md#baked-lighting-probe-gi-and-surface-charts)).
 Browser and packaged game hosts continue to use their existing inputs.
 
 #### Compare realtime and baked lighting
@@ -5926,7 +5926,7 @@ The editor starts its own worker from the build tree, with a private socket that
 it removes on exit. Native editor builds with 3D preview include this worker
 automatically, including direct CMake builds and reconfiguration of older build
 caches where `LUDUS_BUILD_SHADER_WORKER` was off; see
-[Native shader worker](render-graph-authoring.md#native-shader-worker-and-live-development-builds).
+[Native shader worker](render-graph-packages.md#native-shader-worker-and-live-development-builds).
 On macOS this needs macOS 15. To use a worker you started yourself, set
 `LUDUS_SHADER_WORKER_SOCKET`, or set **Native shader worker** in **Tools → Options...
 → Render Graph**. Without a worker the overlay explains how to get one. Live shaders
@@ -6154,7 +6154,7 @@ The PNG and the window show the reference the way the viewport displays its
 output when the capture starts. When a ToneMap draws that output, they use its
 curve and the viewport's **Exposure** choice: **Automatic**, **Physical camera**
 or graph exposure, plus the compensation in stops (see
-[render-graph authoring](render-graph-authoring.md)). Otherwise they use exposure
+[render-graph authoring](render-graph-output.md#tone-map-ray-output-explicitly)). Otherwise they use exposure
 one and Khronos PBR Neutral. sRGB follows in both cases. The status line names the
 exposure, and the comparison JSON records it as `displayExposure` and
 `displayCurve`. The linear `LUHDR01` file is never scaled.
@@ -6287,7 +6287,7 @@ the frozen camera, and saves the linear mean as a `.lurgcap` file with a PNG
 beside it. The preview and PNG use the captured ray pass's ToneMap curve and
 exposure multiplier when it has a ToneMap. It needs a project graph in the
 viewport. Maximum depth, traversal and comparison describe RT1 and are disabled.
-To check a number instead of an image, [save a baseline](render-graph-authoring.md#save-and-compare-a-baseline);
+To check a number instead of an image, [save a baseline](render-scripts.md#save-and-compare-a-baseline);
 it can link this capture's `comparison.json`.
 
 The **Graph** list chooses what the capture renders. **Viewport output**, the
@@ -6301,7 +6301,7 @@ comparison uses the same choice.
 The list also offers every colour output of every library configuration in the
 graph package, written `PointLineMis.lurender.json#PointLineMis.lineSampling`.
 Choose one to capture a slow reference template offline, such as
-[Salesin & Jarosz](render-graph-authoring.md), without making it the viewport's
+[Salesin & Jarosz](render-graph-templates.md#combine-point-and-line-samples), without making it the viewport's
 graph: the viewport keeps drawing its fast output. The window builds a separate
 capture package for that output from the viewport's current generation, the same
 saved sources the viewport draws, with a generated root that feeds the library its
@@ -6334,7 +6334,7 @@ for example where a shader exceeded its query budget, fail the capture and are
 counted.
 
 When the graph declares a larger
-[capture budget](render-graph-authoring.md#author-pipeline-nodes)
+[capture budget](render-graph-canvas.md#author-pipeline-nodes)
 (`capture_visibility_queries`), the capture uses the graph's capture profile. The
 window builds it while it is open with **Render graph** or a comparison selected,
 from the drawing generation's saved sources, and reuses it until the graph is
@@ -6385,7 +6385,7 @@ For a comparison, add a **Reference pattern (optional)** to see where light
 lands differently. Use a matching linear capture from an independent
 diffraction render. Ludus scales the reference pattern to the predicted
 transmission, then shows differences in the spatial distribution. Right-click
-the heatmap to copy or save it. See the [power budget setup](render-graph-authoring.md#check-a-diffraction-renders-power-budget).
+the heatmap to copy or save it. See the [power budget setup](wave-optics-rendering.md#check-a-diffraction-renders-power-budget).
 
 To audit a single absorbing diffraction mask, choose **Gaussian knife edge**,
 **Gaussian single slit** or **Gaussian double slit** under **Optional settings → Comparison**.
@@ -6532,8 +6532,8 @@ cells. The saved cell flags keep bit 0 for direct visibility, bit 1 for blocked
 geometry and bit 2 for omitted edges. The CPU control always includes every
 screen edge. Compare full fields with all edges selected.
 
-[What a cell holds](render-graph-authoring.md#what-a-cell-holds) defines the values,
-and [Virtual detector limits](render-graph-authoring.md#virtual-detector-limits) lists what is not measured.
+[What a cell holds](render-graph-diffraction-templates.md#what-a-cell-holds) defines the values,
+and [Virtual detector limits](render-graph-diffraction-templates.md#virtual-detector-limits) lists what is not measured.
 
 **Replay an extended-source proposal.** Open the knife-edge World below and
 choose **Measure**. The report adds a separate **Optical slice** experiment
@@ -6547,7 +6547,7 @@ metre. **Save…** includes that report in the optional `sliceReplay` field.
 Compare the first successful draw with the first null and the deliberately
 short one-step solve. A null counts as zero. An exhausted solve invalidates
 the estimate. Opening the slit instead reports a missing geometry mapping.
-See [the integral and limits](render-graph-authoring.md#qualify-an-incoherent-source-at-a-knife-edge)
+See [the integral and limits](render-graph-diffraction-templates.md#qualify-an-incoherent-source-at-a-knife-edge)
 before interpreting the draw.
 
 #### Inspect a detector row and sweep the opening
@@ -6667,7 +6667,7 @@ To build the knife edge from an empty project:
 A detector takes at most 65,536 samples, so 121 × 121 cells allow only one footprint
 sample. To average each cell over 4 × 4 points, set **Columns** and **Rows** to 61 first.
 
-To [compare detector responses](render-graph-authoring.md#calibrate-a-planar-detector)
+To [compare detector responses](render-graph-diffraction-templates.md#calibrate-a-planar-detector)
 in the saved single slit, set **Columns** and **Rows** to 5 and **Footprint
 samples** to 4. Measure with `uniformV1`, save the result, then change only
 **Power response** to `linearXV1`. Apply, save and reopen the World and measure
@@ -6808,7 +6808,7 @@ A graph that renders at a scaled resolution sets the extent, which can differ
 from **Long side**. The comparison measures the scheme the viewport actually
 uses. It is not the built-in Lit renderer. The editor's default graph shades the
 World's lights, environment and emissive meshes, with
-[live diffuse bounce off](render-graph-authoring.md#default-clustered-deferred-lighting),
+[live diffuse bounce off](default-render-graph.md),
 so indirect light is a difference to expect. The browser editor
 has no project graph viewport and offers only the reference.
 
@@ -7255,7 +7255,7 @@ metre right and down. The cooked graph in `tests/sdk_consumer/raster_baseline/la
 has two static raster passes from the same camera and extent. `Main/labels`
 writes the visibility-buffer identity. Alpha is the object's position among the
 World's renderables plus one, RGB is its mesh-local triangle, and the cleared
-background is zero in every channel. The [visibility codec](render-graph-authoring.md#raster-first-hits-and-secondary-rays)
+background is zero in every channel. The [visibility codec](render-graph-scene-shaders.md#raster-first-hits-and-secondary-rays)
 reserves alpha 255 for invalid data. Above 254 renderables the graph rejects
 the extraction before either export and the preview keeps the previous view.
 Reduce the renderables in the view or switch to a configuration without visibility.

@@ -48,7 +48,7 @@ extern slang
 // Chords of emissive triangles for line sampling: the segment of an emitter triangle through a point along a
 // direction in its plane, ready for FindVisibleLineIntervals, and the draws of one line strategy built on it. Every
 // scene compute and ray program receives this file through scene_shader.slang; see
-// docs/development/render-graph-authoring.md#sample-lights-along-lines.
+// docs/development/render-graph-templates.md#sample-lights-along-lines.
 // Thanks to Niels Billen and Philip Dutre, "Line Sampling for Direct Illumination", Computer Graphics Forum 35(4)
 // (EGSR 2016), pp. 93-102, https://doi.org/10/f84z2h : their surface-area line estimator places a line with density
 // proportional to its chord length and integrates only the chord's visible parts. Thanks to Katherine Salesin and

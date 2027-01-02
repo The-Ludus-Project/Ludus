@@ -354,7 +354,7 @@ To update a project:
 
 1. Commit or back up the package, then save and close its graph in the Editor.
 2. For a copied ReSTIR DI graph, preview
-   [`render-graph update-template`](../../development/render-graph-authoring.md#use-the-built-in-restir-di-template).
+   [`render-graph update-template`](../../development/render-graph-restir-templates.md#use-the-built-in-restir-di-template).
    It replaces the initial-sampling callback if you have not edited it, along
    with the helpers that callback needs. It does not update other shaders.
 3. For any other shader you have not edited, create the same template in an empty
@@ -958,7 +958,7 @@ depend on the style setting.
 Each of the three errors has a [fix](#fixes) and names the
 [argument migration](#argument-migration), which rewrites a file or a whole
 project. To upgrade a render graph copied from an older SDK, follow
-[Migrate calls to direction operators](../../development/render-graph-authoring.md#migrate-calls-to-direction-operators).
+[Migrate calls to direction operators](../../development/render-graph-scene-shaders.md#migrate-calls-to-direction-operators).
 
 Built-in functions take positional arguments, except that the
 [atomic operations](#resources-and-bindings) also have labels. Most lower to the Slang intrinsic of the same name.
@@ -1321,7 +1321,7 @@ the place, the reason and the owner or manual fix:
 
 Three tools use it. [`luslc migrate`](#luslc) takes files, the
 [language server](#language-server) offers it at a call or for the open file, and
-[`ludus render-graph migrate-arguments`](../../development/render-graph-authoring.md#migrate-calls-to-direction-operators)
+[`ludus render-graph migrate-arguments`](../../development/render-graph-scene-shaders.md#migrate-calls-to-direction-operators)
 migrates a project's render graph, including one copied from a template.
 
 ## Resources and bindings
@@ -2095,8 +2095,8 @@ generated `.lusl.slang` module stays Slang):
   formatter in process as one undoable edit. Every cursor, selection and fold
   stays with its code, in each view of the file. A source that does not lex is
   retained, with the reason in the status bar. See
-  [Format shader source](../../development/render-graph-authoring.md#format-shader-source).
-- **[Automatic formatting](../../development/render-graph-authoring.md#automatic-shader-formatting)**
+  [Format shader source](../../development/render-graph-shader-editing.md#format-shader-source).
+- **[Automatic formatting](../../development/render-graph-shader-editing.md#automatic-shader-formatting)**
   in the desktop editor can restrict a save to changed shader units and format
   completed statements and blocks while typing. Choose these options separately
   for LUSL and Slang in the source context menu.
@@ -2188,7 +2188,7 @@ The SDK scene header documents `TestVisibility` this way: pass a `SurfaceHit` as
 `SpawnSurfaceRay`'s offset, an `EdgeHit` for a checked diffraction point on a
 mesh edge, or `originWorld` for an exact free point; all take
 an `IncidentLightSample` or a legacy `LightSample`. See
-[Choose a visibility receiver](../../development/render-graph-authoring.md#choose-a-visibility-receiver).
+[Choose a visibility receiver](../../development/render-graph-scene-shaders.md#choose-a-visibility-receiver).
 
 `luslc_tests` checks the scene header's overloads for positional, named,
 reordered and mixed calls, unfinished calls, a nested call, a line with
@@ -2371,7 +2371,7 @@ wrapper includes `scene_shader.slang` before any callback:
   `SampleSceneWeightedIndex`;
 - the failure reasons as LUSL constants (`SCENE_FAILURE_AUTHORED_FIRST`, ...).
 
-See [Migrate existing shader draws](../../development/render-graph-authoring.md#migrate-existing-shader-draws)
+See [Migrate existing shader draws](../../development/render-graph-scene-shaders.md#migrate-existing-shader-draws)
 for the call replacements in existing Slang and LUSL projects.
 
 It includes `foundation_math.luslh`. A scene-interface program includes
@@ -2389,7 +2389,7 @@ void ShadeMiss(in SceneContext scene, in Ray ray, inout RayQueryContext queries,
 ```
 
 `scene_triangle_queries.luslh` declares the `TriangleQueries` interface that
-[triangle query providers](../../development/render-graph-authoring.md#bind-triangle-query-providers)
+[triangle query providers](../../development/render-graph-ray-passes.md#bind-triangle-query-providers)
 implement, with `Hit`, `QUERY_MISS_TRIANGLE`, `QUERY_FAILED_TRIANGLE` and the
 engine queries `TraceTriangleLoop` and `TraceComputeBvh` in a path-less block.
 The scene ray wrapper defines them before it includes the build's generated
@@ -2398,7 +2398,7 @@ provider passes that argument explicitly. `triangle_loop_queries.luslh` and
 `compute_bvh_queries.luslh` implement the interface with those queries. The SDK
 catalog `query_providers.json` names them `Ludus.TriangleLoop` and
 `Ludus.ComputeBvh` for the
-[Algorithm Library](../../development/render-graph-authoring.md#use-the-algorithm-library).
+[Algorithm Library](../../development/render-graph-ray-passes.md#use-the-algorithm-library).
 
 **Maintaining an import.** Edit the LUSL owner and regenerate the Slang
 module using the [shared helper workflow](../../architecture/shading-language.md#changing-a-shared-helper).
@@ -2568,12 +2568,12 @@ declare an `in <FunctionName>Resources resources` parameter. Connected Buffer
 ports supply the members, with `GetCount()` and `Load(index)` on readable views
 and `Store(index, value)` on writable views. The language server checks the same
 generated declarations as the build. See [access a Buffer by port
-name](../../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name).
+name](../../development/render-graph-ray-passes.md#access-an-ordered-buffer-by-port-name).
 
 Textures marked **Shader read/write** also appear by port name in
 `resources`. Each texture view exposes `GetDimensions()`,
 `Load(positionPixel)`, and `Store(positionPixel, value)`. See
-[write a texture by port name](../../development/render-graph-authoring.md#write-a-storage-texture-at-an-independent-launch-size).
+[write a texture by port name](../../development/render-graph-ray-passes.md#write-a-texture-by-port-name-from-a-ray-shader).
 
 A render-graph program's `source` may name a `.lusl` file:
 

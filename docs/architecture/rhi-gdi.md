@@ -244,7 +244,7 @@ workload needs them today, as the following cases show:
 
 - The light-transformer encoder deliberately has no subgroup-width requirement.
 - The tiled-NEE prefix loop accounted for at most 4.9% of a many-emitter frame
-  ([profile](../development/render-graph-authoring.md#profile-tile-preparation)).
+  ([profile](../development/render-graph-templates.md#profile-tile-preparation)).
 - Ray-path capture's per-record atomic append is diagnostic-only.
 
 [Issue 3226](https://github.com/The-Ludus-Project/Ludus/issues/3226) tracks
@@ -1183,7 +1183,7 @@ Metal and Vulkan refit update-enabled geometry and scenes, and compact
 compaction-enabled geometry. Each operation publishes a new incarnation, rejects
 topology changes and retains its source until completion. Metal parity with rebuilt
 structures ran locally. Vulkan parity waits for a ray-capable host. R17b implements
-[dedicated triangle ray stages on Metal](../development/render-graph-authoring.md#qualify-dedicated-ray-stages).
+[dedicated triangle ray stages on Metal](../development/render-graph-ray-passes.md#qualify-dedicated-ray-stages).
 Metal devices must enable hardware ray traversal and function pointers. Vulkan,
 Direct3D 12, WebGPU and WebGL 2 report dedicated stages as unsupported. The R16c/R17c
 [procedural bounds and triangle motion contract](../development/fullscreen-rendering.md#procedural-bounds-and-triangle-motion-r16cr17c)
@@ -1486,7 +1486,7 @@ preparation before buffers or the private queue are destroyed. Prefix command
 buffers remain
 retained for error checks. The renderer owns OIDN policy and library objects; RHI
 contains no denoising dependency. Vulkan/browser adapters are unsupported.
-See the [OIDN graph contract](../development/render-graph-authoring.md#denoise-ray-output-with-oidn)
+See the [OIDN graph contract](../development/render-graph-output.md#denoise-ray-output-with-oidn)
 for quality, signal and accounting limitations.
 
 ## Native spatial reconstruction
@@ -1507,4 +1507,4 @@ depth/stencil, and requires BeginRasterPass before subsequent raster draws.
 Framework-private GPU allocations are opaque, and cannot be reported as measured
 texture bytes. Prepare/reuse effects outside frames because creation may compile
 vendor pipelines. See [graph integration](render-graph-authoring.md#upscaling-operations-and-presets)
-and the [authoring workflow](../development/render-graph-authoring.md#run-metalfx-spatial).
+and the [authoring workflow](../development/render-graph-output.md#run-metalfx-spatial).

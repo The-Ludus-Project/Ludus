@@ -65,7 +65,7 @@ protected:
 /// slot default after showing the affected passes. The list is the CLI's `render-graph providers` result for the
 /// captured draft; a later edit marks it stale and disables edits until it is read again.
 /// Used as a tool window and inside the modal chooser of a pass. GUI thread only.
-/// See docs/development/render-graph-authoring.md#use-the-algorithm-library.
+/// See docs/development/render-graph-ray-passes.md#use-the-algorithm-library.
 class RenderGraphProviderLibraryWindow final : public QWidget
 {
     Q_OBJECT

@@ -164,8 +164,8 @@ the workspace never asks for a graph. The first edit makes that default an
 undoable project draft, and Save creates it under `graphs/Main/`. Builds detect
 shader tools from the project's selected SDK. See
 [start customizing the renderer](../development/render-graph-authoring.md#start-customizing-the-renderer),
-[edit and reload graphs](../development/render-graph-authoring.md#edit-and-reload-graphs-rg3)
-and [node canvas and preview](../development/render-graph-authoring.md#node-canvas-and-preview-rg3b).
+[edit and reload graphs](../development/render-graph-shader-editing.md#edit-and-reload-graphs-rg3)
+and [node canvas and preview](../development/render-graph-canvas.md#node-canvas-and-preview-rg3b).
 
 The [proposed rendering contributor workflows](rendering-workflows.md)
 connect World selection, shader authoring, plan inspection and repeatable

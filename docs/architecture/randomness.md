@@ -964,7 +964,7 @@ there is no allocation, shared mutable RNG or hidden reset. Invalid input and
 overflow preserve CPU outputs. The shader reports failure before publishing its
 candidate state. Zero-weight updates are no-ops and an empty sum resolves to black.
 
-The [MH template contract](../development/render-graph-authoring.md#use-the-rao-blackwellized-mh-template)
+The [MH template contract](../development/render-graph-templates.md#use-the-rao-blackwellized-mh-template)
 owns transport, random scopes, iteration counts, lifecycle and the estimator's
 finite-sample bias. It credits Holl, Singh and Seidel (2026), section 5.4 and
 Algorithms 5.2/6.2 and section 6. Jump Restore uses unit local rate and a uniform
@@ -1005,7 +1005,7 @@ The library cannot establish unbiasedness alone: the consumer owns valid input
 UCWs, consistent targets, shift Jacobians, forward/inverse support and visibility.
 Renderer owns the storage-independent clipped screen-tile CDF sampler and the
 DI/GI adapters; their workflow and limitations belong to
-[the render-graph guide](../development/render-graph-authoring.md#use-stochastic-pairwise-mis-for-large-spatial-kernels).
+[the render-graph guide](../development/render-graph-restir-templates.md#use-stochastic-pairwise-mis-for-large-spatial-kernels).
 Independent finite-domain enumeration and CPU/GPU/installed-SDK parity cover the
 scalar operations, zero support, non-unit Jacobians and invalid inputs. They do
 not establish the full path-space algorithm or a device performance gain.

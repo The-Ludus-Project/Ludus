@@ -652,7 +652,7 @@ TEST_CASE("UTD connections see edges inside an envelope cone that grows along th
     }
 }
 
-// Analytic validation of the UTD operator (issue #1612). The frozen comparison, declared in render-graph-authoring.md
+// Analytic validation of the UTD operator (issue #1612). The frozen comparison, declared in wave-optics-rendering.md
 // ("Analytic validation of the UTD operator"): the 5 mm design wavelength of tests/scenes/diffraction, perfectly
 // conducting faces, and fields relative to the incident field at the receiver. The operator keeps only the incident
 // shadow-boundary terms, so it reproduces the mean of the soft (Dirichlet) and hard (Neumann) solutions, in which the
@@ -1013,7 +1013,7 @@ TEST_CASE("A UTD wedge lit on both faces from both ends omits its smooth inciden
     CHECK(largestOmitted > OMITTED_MINIMUM);
 }
 
-// Conducting edges ("Conducting edges" in render-graph-authoring.md): with UtdEdge::IsConducting, an edge carries
+// Conducting edges ("Conducting edges" in polarimetric-wave-tracing.md): with UtdEdge::IsConducting, an edge carries
 // Kouyoumjian and Pathak's reflection shadow-boundary terms as ReflectionField, so its soft (Dirichlet) field is
 // Field - ReflectionField and its hard (Neumann) field Field + ReflectionField. The operator carries no reflected
 // geometric-optics wave (path tracing reflects off the conducting faces), so the references below add that wave back,

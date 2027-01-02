@@ -404,7 +404,7 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     # First 24 images shared with [.directional-near-world], recorded in
-    # docs/development/render-graph-authoring.md, Doorway replay on Metal.
+    # docs/development/default-render-graph.md, Doorway replay on Metal.
     digest = hashlib.sha256(args.capture.read_bytes()).hexdigest()
     if digest != "88a9d2aa8dd4f913b2ed93362873b6daae3d0e6083143cc19df5a28b598a26b2":
         raise ValueError(

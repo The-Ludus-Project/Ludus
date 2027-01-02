@@ -79,7 +79,7 @@ struct DirectLight final
     /// then average incoherently over directions spread about the sampled one by lambda / (2 pi l) radians per
     /// transverse axis. Zero keeps each direction one coherent beam. The apparent disk (AngularRadiusRadians) already
     /// adds its directions incoherently, so declare the width a delta light lacks, or the coherence its disk does not
-    /// model. See "Distant and environment emission" in docs/development/render-graph-authoring.md.
+    /// model. See "Distant and environment emission" in docs/development/wave-optics-rendering.md.
     ludus::foundation::float32 CoherenceWidthMeters = 0;
     /// Allows automatic shadow-map assignment in raster graphs that support this light kind.
     /// The graph's shadow budget and selection rule still apply. Ray visibility is independent.
@@ -145,7 +145,7 @@ inline constexpr ludus::foundation::float32 DEFAULT_PANEL_LUMINAIRE_BEAM_TWIST =
 /// shaders that read it, such as the slice-sampling-luminaire render-graph template, are lit by it; the raster,
 /// clustered and reference renderers ignore it. The template owns the per-tile tables; these values place the panel
 /// and scale its beams. See "Sample a directional luminaire with slice sampling" in
-/// docs/development/render-graph-authoring.md.
+/// docs/development/render-graph-templates.md.
 struct PanelLuminaire final
 {
     /// Unique nonzero source identity within the submitted list; defines the stable order.

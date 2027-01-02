@@ -25,7 +25,7 @@
 #define LUDUS_GPU_PREVIEW_LUMINAIRE_BEAM_WORD 3
 // 22: analytic surfaces after the closure programs, addressed by the luminaire header's Z and W; 21: a directional
 // light's coherence width in light word LIGHT_SOURCE_WORD X and the environment's in the luminaire header's Y
-// (render-graph-authoring.md, "Distant and environment emission"); 20: the coated-conductor model, whose conductor
+// (wave-optics-rendering.md, "Distant and environment emission"); 20: the coated-conductor model, whose conductor
 // alpha is scattering word X; 19: the Oren-Nayar closure-program lobe; 18: the camera matrix maps clip to
 // eye-relative world (ClipToEye); 17: optional RT1 camera sky; 16: an RT1 reference medium
 // (renderer_reference_layout.h); 15: closure programs after the environment; 12: panel luminaires after the lights; 9:
@@ -331,7 +331,7 @@
 #define LUDUS_GRAPH_FAILURE_WORD_BYTES 4
 #define LUDUS_GRAPH_FAILURE_BYTES (LUDUS_GRAPH_FAILURE_WORDS * LUDUS_GRAPH_FAILURE_WORD_BYTES)
 
-// World-feature tables (graphics::renderer::WorldFeature; docs/development/render-graph-authoring.md#world-features).
+// World-feature tables (graphics::renderer::WorldFeature; docs/development/render-graph-diagnostics.md#world-features).
 // The renderer binds each read-only float4 table only to a scene compute kernel whose reflection keeps its slot, which
 // happens exactly when the kernel calls the scene function that reads it. Native ray stages reserve slot 11 for their
 // function table and bind neither. Both tables live in the job's scene buffer at a

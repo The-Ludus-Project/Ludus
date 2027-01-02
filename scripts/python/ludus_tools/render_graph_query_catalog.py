@@ -5,7 +5,7 @@ manifest may bind by ID: `{"id": "Bvh", "implementation": "Ludus.ComputeBvh"}`. 
 implementation's type, source, resources and measured evidence, so a package never copies them.
 Projects read the catalog and its headers; they change a provider only through a project-owned copy.
 
-docs/development/render-graph-authoring.md#use-the-algorithm-library owns the authoring contract.
+docs/development/render-graph-ray-passes.md#use-the-algorithm-library owns the authoring contract.
 """
 from __future__ import annotations
 

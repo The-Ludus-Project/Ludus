@@ -650,5 +650,5 @@ nearly equal distances can be ordered differently on different processors.
 `GetNodes` exposes immutable packed nodes for GPU upload. `point_search_layout.h`
 owns the shared CPU/GPU representation and traversal limits. The portable shader
 implementation is installed beside the renderer recipes; the
-[scene preparation guide](../../development/render-graph-authoring.md#prepare-point-features-and-neighborhoods)
+[scene preparation guide](../../development/render-graph-templates.md#prepare-point-features-and-neighborhoods)
 explains the GPU query helper and its explicit failure sentinel.

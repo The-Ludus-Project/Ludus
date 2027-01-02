@@ -14,7 +14,7 @@ The [voxel worlds architecture](../../architecture/voxel-worlds.md#data-model)
 defines the cooked grid in V1. Choose how to use it in a World.
 
 - For cell-level ray queries, [place a cooked grid in the Editor](../../development/editor-workspace.md#place-a-voxel-grid).
-  The [V2 query provider](../../development/render-graph-authoring.md#trace-voxel-grids)
+  The [V2 query provider](../../development/render-graph-scene-shaders.md#trace-voxel-grids)
   reads the cooked bytes on the CPU and GPU.
 - For the viewport, Play and packaged games, [import a voxel file as meshes](#draw-a-voxel-file-in-a-world)
   using the V4 scene importer.
@@ -215,7 +215,7 @@ vertices are never too small. A material without faces keeps an entry with no in
 `GetChanges` lists, for each mesh, the corners and indices that the last eight updates
 wrote, with a revision that grows when that mesh changes. The player passes them to the
 renderer as a mesh's
-[changed runs](../../development/render-graph-authoring.md#change-part-of-a-mesh), so
+[changed runs](../../development/render-graph-packages.md#change-part-of-a-mesh), so
 the next frame's cost follows the edited chunks too.
 
 The tests check the triangles against the cells face by face, and cast rays at

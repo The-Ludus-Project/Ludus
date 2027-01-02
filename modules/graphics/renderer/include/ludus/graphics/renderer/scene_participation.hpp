@@ -12,7 +12,7 @@
 /// Whether and how a World member takes part in each role of a graph's scene passes: seen by the camera, blocking
 /// light, hit by reflected paths, or diffracting. The Scene node declares the intended classes per role, each pass
 /// declares what it serves, and RenderGraph compares both with the members of one extraction.
-/// docs/development/render-graph-authoring.md, "Declare scene domains per role", owns the rules.
+/// docs/development/render-graph-diagnostics.md, "Declare scene domains per role", owns the rules.
 namespace ludus::graphics::renderer
 {
 /// Which extraction of a RenderGraph a participation query reads.

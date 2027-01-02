@@ -872,7 +872,7 @@ float32x3 EvaluateEmission(SceneContext scene, SurfaceHit hit, float32x3 directi
     }
     return material.Emission;
 }
-// World features (graphics::renderer::WorldFeature; docs/development/render-graph-authoring.md#world-features). A
+// World features (graphics::renderer::WorldFeature; docs/development/render-graph-diagnostics.md#world-features). A
 // renderer-owned table backs each feature's function. The scene ray wrapper defines a table's slot only for kernels
 // that can bind it, and reflection keeps the table exactly when the kernel calls the function, which is how the
 // builder records the graph's support. Without the slot each function keeps its plain behaviour. The tables come
@@ -1328,7 +1328,7 @@ uint32 GetEnvironmentLightIndex(SceneContext scene)
 /// directional light lightIndex (DirectLight::CoherenceWidthMeters) or, for GetEnvironmentLightIndex, the environment
 /// (SceneShaderInputs::EnvironmentCoherenceWidthMeters). Zero for every other source, for a source that declares no
 /// width, and without the lights scene data. A positive width declares a Gaussian Schell-model field; see
-/// render-graph-authoring.md, "Distant and environment emission".
+/// wave-optics-rendering.md, "Distant and environment emission".
 float32 GetDistantCoherenceWidth(SceneContext scene, uint32 lightIndex)
 {
     if (HasSceneData(scene, SCENE_DATA_LIGHTS) == false)
@@ -2655,7 +2655,7 @@ StandardBsdfTransportSample
 /// (IsSmoothConductorModel, material_scattering.slang). The standard BSDF calls keep its GGX lobe at the authored
 /// alpha; a graph whose estimator cannot connect lights through that near-delta lobe opts into a mirror with
 /// SampleSmoothConductorTransport, skips its light samples and continues from it as from glass. The wave-tracing
-/// template does, as optical reference captures do (render-graph-authoring.md, "Smooth conductors").
+/// template does, as optical reference captures do (polarimetric-wave-tracing.md, "Smooth conductors").
 bool IsSmoothConductorMaterial(MaterialSample material)
 {
     return IsSmoothConductorModel(material.Model, material.AlphaU, material.AlphaV);
@@ -3114,7 +3114,7 @@ extern slang "scene_edge_visibility.slang"
 extern slang "scene_detector.slang"
 {
 };
-// Polarimetric wave tracing (wave_polarization.slang; render-graph-authoring.md, "Polarimetric wave tracing") of the
+// Polarimetric wave tracing (wave_polarization.slang; polarimetric-wave-tracing.md, "Polarimetric wave tracing") of the
 // standard BSDF's events.
 /// The normal reflectance of the metallic-roughness model's dielectric specular.
 static const float32 SCENE_DIELECTRIC_REFLECTANCE = 0.04;
@@ -3200,7 +3200,7 @@ void ScatterSmoothConductorPolarization(inout WavePolarization state,
                                                  GetStandardBsdfWaveIndex(material, wavelengthNanometers));
     ScatterWavePolarization(inoutState <=> state, incidentWorld = -sampledDirectionWorld, normalWorld = material.ShadingNormalWorld, mueller = mueller, polarizingWeight = 1);
 }
-// Wave-aware light sampling (wave_sampling.slang; render-graph-authoring.md, "Wave-aware light sampling"): a graph
+// Wave-aware light sampling (wave_sampling.slang; wave-optics-rendering.md, "Wave-aware light sampling"): a graph
 // records a mesh light triangle's single-edge UTD terms through its own solver call on this connection, then builds the
 // triangle's model from them.
 /// The straight connection from the centroid of the mesh light triangle of `light` to `receiver`, whose recorded

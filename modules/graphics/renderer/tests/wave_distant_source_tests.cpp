@@ -4,7 +4,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
-// Analytic checks of the distant-source connection (render-graph-authoring.md, "Distant and environment emission"):
+// Analytic checks of the distant-source connection (wave-optics-rendering.md, "Distant and environment emission"):
 // a directional light above a screen at z = 0 diffracts onto receivers one metre below it. The references are
 // independent of the operators. Plane-wave Fresnel-Kirchhoff diffraction uses wave_fresnel_reference.h; the declared
 // Gaussian beam (waist Sigma^2 = D / k at the receiver) observed on the axis behind a thin screen gives

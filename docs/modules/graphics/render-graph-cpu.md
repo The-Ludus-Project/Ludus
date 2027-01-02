@@ -19,7 +19,7 @@ See [Run scene compute passes](#run-scene-compute-passes) for the lower-level sc
 ## Capture a configuration on the CPU
 
 Install the native SDK, the matching `ludus-tools` package, CMake 3.29 or newer, Ninja,
-a compatible C++23 toolchain and the [pinned Slang compiler](../../development/render-graph-authoring.md).
+a compatible C++23 toolchain and the [pinned Slang compiler](../../development/render-graph-packages.md#build-explicit-shader-packages-rg1).
 Set `SDK` to the install prefix and `SLANGC` to the compiler executable. The SDK provides
 `luslc`, shader helpers and a small C++ consumer under `lib/cmake/Ludus/render_graph/cpu_host`.
 No graphics adapter, display server or Editor is required.
@@ -271,7 +271,7 @@ computed from the triangles, UTD against its binary64 reference, the history by 
 counts, and binary64 against closed forms.
 
 Direct3D 12 scene compute needs an
-[ordered structured record](../../development/render-graph-authoring.md) and reads no visibility
+[ordered structured record](../../development/render-graph-ray-passes.md#access-an-ordered-buffer-by-port-name) and reads no visibility
 buffer. Its profile rejects the unchanged starter, UTD and history graphs, so Windows runs
 their host checks only ([#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242)).
 The bounds below were chosen from the arithmetic before the comparison.

@@ -1,7 +1,7 @@
 #pragma once
 
 // Authored Analytic Surfaces as the screens whose boundaries World Data can enumerate (#4217).
-// docs/development/render-graph-authoring.md, "Enumerate the boundaries of a screen".
+// docs/development/render-graph-world-data.md, "Enumerate the boundaries of a screen".
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/static_array.hpp>

@@ -1,7 +1,7 @@
 /// \file virtual_detector_layout.h
 /// The virtual detector's shared limits, its scene words and the records that a graph writes for it, shared by native
-/// consumers and scene_detector.slang. docs/development/render-graph-authoring.md, "Measure a field on a virtual
-/// detector", owns the contract.
+/// consumers and scene_detector.slang. docs/development/render-graph-diffraction-templates.md, "Measure a field on a
+/// virtual detector", owns the contract.
 ///
 /// The fixed knife-edge slice uses these constants on the CPU and GPU.
 /// - `LUDUS_SLICE_HALF_WIDTH_WORLD` and `LUDUS_SLICE_HEIGHT_WORLD` give the X half width and full Y height in metres.

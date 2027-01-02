@@ -9,7 +9,7 @@
 // compares the results with RT1's CPU twin of these functions. ris_projected_solid_angle_weights_layout.h owns the ABI.
 // A kernel of its own: in ris_projected_solid_angle_weights.slang's ComputeMain, these receivers made the Metal results
 // of both kernels' receivers vary between runs on Apple M5, as large thread arrays have before
-// (render-graph-authoring.md, the line-sampling template's visibility intervals); each kernel alone repeats bit for
+// (render-graph-templates.md, the line-sampling template's visibility intervals); each kernel alone repeats bit for
 // bit.
 
 LUDUS_SHADER_BINDING(0) RWStructuredBuffer<uint4> Results;
@@ -49,7 +49,8 @@ uint4 PackFloats(float x, float y, float z, float w)
 // mapping produces, and a drawn triangle. TryLoadShadingPoint clips the normal towards the view before
 // MakeReceiverLightingFrame.
 [shader("compute")][numthreads(LUDUS_RIS_WEIGHTS_GROUP_SIZE, 1, 1)] void
-ClippedReceiverMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
+ClippedReceiverMain(uint3 dispatchThreadId : SV_DispatchThreadID)
+{
     uint invocation = dispatchThreadId.x;
     uint base = invocation * LUDUS_RIS_CLIPPED_RECORDS_PER_INVOCATION;
     ClippedTestRandom random;

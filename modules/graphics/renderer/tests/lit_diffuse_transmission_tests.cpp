@@ -172,7 +172,7 @@ TEST_CASE("Raster mesh-light diffuse keeps the reference's radiance at grazing v
           "[renderer][mesh-area][lit-diffuse]")
 {
     // The raster term multiplies the exact form factor by (1 - F0) A(n.v), the lobe's mean over the hemisphere rather
-    // than over the emitter. These bounds are the declared approximation error (render-graph-authoring.md).
+    // than over the emitter. These bounds are the declared approximation error (default-render-graph.md).
     constexpr float32 SAME_SIDE_TOLERANCE = 0.03F;
     constexpr float32 OPPOSITE_SIDE_TOLERANCE = 0.2F;
     constexpr float32 OPPOSITE_DEGREES = 180;

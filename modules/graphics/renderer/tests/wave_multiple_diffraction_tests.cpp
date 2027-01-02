@@ -345,7 +345,7 @@ TEST_CASE("A plane-wave UTD chain matches the double Fresnel integral of a plane
 TEST_CASE("A UTD chain whose second edge lies in the first edge's transition region keeps a bounded error",
           "[renderer][wave-utd-multiple]")
 {
-    // Declared limit (render-graph-authoring.md, "Multiple edge diffraction"): the cascade treats the wave that the
+    // Declared limit (wave-optics-rendering.md, "Multiple edge diffraction"): the cascade treats the wave that the
     // first edge diffracts as a ray field at the second edge. Here the second edge lies 1 mm above the source's ray
     // past the first edge (Fresnel number 0.4 of the first edge for that ray), so the source-to-second-edge ray is
     // nearly grazing and the chain stands in for its half-shadowed single diffraction. The error peaks near 10% where

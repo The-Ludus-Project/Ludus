@@ -21,7 +21,7 @@
 
 // Scene domains per role: the Scene node's declaration, edited from Properties, node Details and the canvas menu
 // through one document edit, and the Scene participation panel that explains one World object of the drawing graph.
-// docs/development/render-graph-authoring.md, "Declare scene domains per role".
+// docs/development/render-graph-diagnostics.md, "Declare scene domains per role".
 namespace ludus::editor
 {
 using namespace foundation;

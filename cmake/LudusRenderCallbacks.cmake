@@ -1,5 +1,5 @@
 # Project C++ render callbacks (RV4). See
-# docs/development/render-graph-authoring.md#write-a-render-callback-in-c.
+# docs/development/render-scripts.md#write-a-render-callback-in-c.
 include_guard(GLOBAL)
 
 # ludus_add_render_callbacks(<target> (WORLD <path> | SCENE <path>) [PROJECT <directory>]

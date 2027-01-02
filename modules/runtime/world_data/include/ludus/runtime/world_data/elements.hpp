@@ -2,7 +2,7 @@
 
 // Expansion of selected entities into typed elements (WD11). The design is in
 // docs/architecture/render-graph-authoring.md#world-data-extraction-pipeline and the host guide in
-// docs/development/render-graph-authoring.md#expand-entities-into-elements.
+// docs/development/render-graph-world-data.md#expand-entities-into-elements.
 
 #include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/base/core.h>

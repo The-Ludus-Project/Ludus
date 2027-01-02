@@ -838,7 +838,7 @@ binary asset format to improve today's bounded JSON diagnostics.
 
 ### P3 render-graph authoring trial
 
-The [render-graph diagnostics guide](../development/render-graph-authoring.md#locate-the-authored-json-value)
+The [render-graph diagnostics guide](../development/render-graph-shader-editing.md#locate-the-authored-json-value)
 describes the first Source consumer. Its regression fixture is
 `apps/editor/tests/fixtures/source-provenance.lurender.json`. Copy it over
 `main.lurender.json` in a disposable copy of the offscreen RG2 test package.

@@ -5,7 +5,7 @@
 #include <ludus/graphics/renderer/reference.hpp>
 
 // The reference BSDF's terms for polarimetric wave tracing (ReferenceOpticalPolarization::Polarimetric; see
-// wave_polarization.cpp and render-graph-authoring.md, "Polarimetric wave tracing").
+// wave_polarization.cpp and polarimetric-wave-tracing.md, "Polarimetric wave tracing").
 namespace ludus::graphics::renderer::internal
 {
 /// The single-scattering GGX reflection lobe's part of EvaluateReferenceBsdf's value for the same unit directions:

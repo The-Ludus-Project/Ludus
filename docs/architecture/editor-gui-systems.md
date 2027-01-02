@@ -498,7 +498,7 @@ objectNames. This reverses today's order, where the well restores before
 | 2 | Error List `Owner` and project-relative render-graph File | Per-owner replacement keeps other owners' rows; activation reaches the owning document's `ActivateDiagnostic` |
 | 3 | Extract `RenderGraphDocuments` holding only the main document, with no behaviour change: creation, build settings, preview-source assignment, current-graph tracking. `RendererWorkspace` gains a project binding that does not open the main graph | Existing `editor_shell_tests` and `renderer_workspace_tests` pass unchanged |
 | 4 | Dynamic documents: admission, cap, per-document Properties and preview pages, current-graph routing, Live Preview handoff, close and destroy | `editor_shell_tests`: two graphs open in two tabs, Properties follows the active one, B's rows navigate to B, closing B cancels its job and removes its rows and pages, an overlapping package is refused, only the current document is attached (native preview builds) |
-| 5 | Per-project restore of `renderGraphs`; user guides ([workspace layout](../development/editor-workspace.md#workspace-layout), [render-graph authoring](../development/render-graph-authoring.md#node-canvas-and-preview-rg3b)) | Restore reopens graphs by relative path, skips missing or escaping entries, and keeps the main document's objectName |
+| 5 | Per-project restore of `renderGraphs`; user guides ([workspace layout](../development/editor-workspace.md#workspace-layout), [render-graph authoring](../development/render-graph-canvas.md#node-canvas-and-preview-rg3b)) | Restore reopens graphs by relative path, skips missing or escaping entries, and keeps the main document's objectName |
 
 ### Docking middleware evaluation
 
@@ -1805,7 +1805,7 @@ steps are in [Rendering layouts](../development/editor-workspace.md#rendering-la
    show the choices and keep the current source until one is chosen.
 3. A pin holds a logical target while its values refresh. Freeze holds an
    immutable image with its metadata. Keep the existing
-   [resource pin semantics](../development/render-graph-authoring.md#inspect-a-resource-from-the-canvas)
+   [resource pin semantics](../development/render-graph-canvas.md#inspect-a-resource-from-the-canvas)
    for explicit reinspection. On revision change re-resolve by verified identity
    or an owner's explicit rename map. If ambiguous, removed or rebound, retain
    the last labelled result and offer reselect or unpin. Never match by display
@@ -1861,7 +1861,7 @@ success, old diagnostic or stale texture conversion cannot replace current
 state. Keep World navigation and resize responsive during work. Ordinary raster
 must work without ray hardware. Report unsupported capabilities explicitly.
 
-Reuse the [texture viewer](../development/render-graph-authoring.md#texture-viewer)
+Reuse the [texture viewer](../development/render-graph-canvas.md#texture-viewer)
 and its completion, cancellation and memory bounds. A stored end-of-frame value
 may be the last write of a pooled allocation. Report discarded, overwritten or
 unavailable contents honestly. A freeze owns a bounded copy, never a transient

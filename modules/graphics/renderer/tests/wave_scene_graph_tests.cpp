@@ -692,7 +692,7 @@ void CheckPolarizedReceivers(WaveConnection connection)
 TEST_CASE("Scene wave graph measures crossed polarizers through diffuse and polished receivers",
           "[renderer][gpu][wave-tracing][graph][wave-polarization]")
 {
-    // render-graph-authoring.md, "Polarimetric wave tracing". The lamp above the receiver shines through a polarizer
+    // polarimetric-wave-tracing.md, "Polarimetric wave tracing". The lamp above the receiver shines through a polarizer
     // along world x and the camera looks down through an analyzer at 90 degrees. Polarization draws no random numbers,
     // so each pixel of the crossed cook divides by the same pixel of the shipped unpolarized cook. A diffuse receiver
     // depolarizes: each polarizer halves the light, a quarter in all. A polished conductor seen at normal incidence
@@ -703,7 +703,7 @@ TEST_CASE("Scene wave graph measures crossed polarizers through diffuse and poli
 TEST_CASE("Scene wave graph flips circular handedness at a polished receiver",
           "[renderer][gpu][wave-tracing][graph][wave-polarization]")
 {
-    // render-graph-authoring.md, "Circular and elliptical polarization" (issue #2957). The lamp above the receiver
+    // polarimetric-wave-tracing.md, "Circular and elliptical polarization" (issue #2957). The lamp above the receiver
     // shines right-circular light and the camera looks down through a right-circular analyzer (a quarter-wave retarder
     // and a linear polarizer). A diffuse receiver depolarizes: each polarizer halves the light, a quarter in all. A
     // polished conductor seen at normal incidence reflects right-circular light as left-circular, which the
@@ -714,7 +714,7 @@ TEST_CASE("Scene wave graph flips circular handedness at a polished receiver",
 TEST_CASE("Scene wave graph turns polarized light through a birefringent plate between crossed polarizers",
           "[renderer][gpu][wave-tracing][graph][wave-polarization][birefringent-plate]")
 {
-    // render-graph-authoring.md, "Birefringent plate". The crossed-polarizer scene with a 1 mm quartz plate at 45
+    // polarimetric-wave-tracing.md, "Birefringent plate". The crossed-polarizer scene with a 1 mm quartz plate at 45
     // degrees in front of the analyzer. Light that a diffuse receiver depolarized stays unpolarized through the plate:
     // still a quarter of the shipped cook at every pixel. The polished conductor's reflection keeps the lamp's
     // polarization, which the plate retards by delta = 2 pi Gamma / lambda with Gamma about 9 um: the crossed analyzer
@@ -859,7 +859,7 @@ TEST_CASE("Scene wave graph with UTD edge diffraction lights, blocks and diffrac
 TEST_CASE("Scene wave graph with conducting UTD edges keeps absorbing screens and adds reflection power at conductors",
           "[renderer][gpu][wave-tracing][wave-utd][wave-conducting][graph]")
 {
-    // render-graph-authoring.md, "Conducting edges". The half screen of CheckEdgeConnectionGraph, cooked with
+    // polarimetric-wave-tracing.md, "Conducting edges". The half screen of CheckEdgeConnectionGraph, cooked with
     // WT_EDGE_BOUNDARY 1. A screen with the default material keeps the absorbing UTD cook's transmission bit for bit.
     // A conductor screen's edge adds its reflection terms: unpolarized light transmits |F|^2 + |R|^2, never less than
     // the absorbing |F|^2. Every receiver lies within 0.14 Fresnel units of the shadow boundary, where Kouyoumjian and
@@ -1119,7 +1119,7 @@ struct KnifeEdgeTable final
 TEST_CASE("Scene wave graph blurs a directional light's knife-edge fringes by its declared coherence width",
           "[renderer][gpu][wave-tracing][wave-distant][wave-utd][graph]")
 {
-    // A sun-like coherence width of 60 um (render-graph-authoring.md, "Distant and environment emission"): the light's
+    // A sun-like coherence width of 60 um (wave-optics-rendering.md, "Distant and environment emission"): the light's
     // plane waves spread by 550 nm / (2 pi * 60 um) = 1.46 mrad, so the knife-edge pattern 1 m below the half screen
     // is averaged over 1.46 mm, about 2.8 Fresnel units at 550 nm, and the shadow boundary's power rises from about a
     // quarter towards a half. The reference averages the Fresnel knife-edge power over the normal tilts (Simpson) and
@@ -1471,9 +1471,9 @@ void CaptureCopperMirror(WaveConnection connection,
 TEST_CASE("Scene wave graph relays a lamp by a smooth copper mirror with its Fresnel polarization",
           "[renderer][gpu][wave-tracing][wave-relay][wave-polarization][graph]")
 {
-    // Issue #2953 (render-graph-authoring.md, "Smooth conductors"). A Conductor below LUDUS_SMOOTH_INTERFACE_ALPHA is
-    // a delta mirror, so the camera sees the lamp at its unpolarized Fresnel reflectance R = (|r_s|^2 + |r_p|^2) / 2,
-    // which a rough lobe at alpha 1e-4 could not deliver: optical captures count no emission that a rough vertex's
+    // Issue #2953 (polarimetric-wave-tracing.md, "Smooth conductors"). A Conductor below LUDUS_SMOOTH_INTERFACE_ALPHA
+    // is a delta mirror, so the camera sees the lamp at its unpolarized Fresnel reflectance R = (|r_s|^2 + |r_p|^2) /
+    // 2, which a rough lobe at alpha 1e-4 could not deliver: optical captures count no emission that a rough vertex's
     // continuation finds. With crossed polarizers, the lamp's polarizer along world x passes s-polarized light (the
     // plane of incidence is vertical), the mirror reflects |r_s|^2 of it and the analyzer along y passes half, so the
     // crossed cook measures |r_s|^2 / (4 R) of the unpolarized one in every pixel: 0.2574 at 45 degrees for copper,
@@ -1777,7 +1777,7 @@ void CaptureLitCorner(WaveConnection connection,
 
 namespace
 {
-/// The shipped template and its WT_BIDIRECTIONAL 1 cook estimate one declared integral (render-graph-authoring.md,
+/// The shipped template and its WT_BIDIRECTIONAL 1 cook estimate one declared integral (wave-optics-rendering.md,
 /// "Bidirectional optical connections"). Their camera subpaths share random dimensions, so each pixel's difference
 /// carries only the light-vertex strategy and the next-event weights; over the image those differences have zero mean
 /// within four standard errors. Every pixel sees the same wall point, so pixels are independent samples.
@@ -1828,7 +1828,7 @@ TEST_CASE("Scene wave graph's bidirectional light vertices estimate the camera-s
 
 namespace
 {
-/// WT_BIDIRECTIONAL 2 continues each light subpath past its first rough vertex (render-graph-authoring.md, "Deeper
+/// WT_BIDIRECTIONAL 2 continues each light subpath past its first rough vertex (wave-optics-rendering.md, "Deeper
 /// light subpaths"). It estimates scalar transport, so it is compared with the scalar camera-subpath and
 /// WT_BIDIRECTIONAL 1 cooks. Each light makes four captures, so each is its own TEST_CASE with its own CTest deadline:
 /// together they took 517.6 s of 600 s under ASan on lavapipe (run 51030883391).
@@ -1883,7 +1883,7 @@ TEST_CASE("Scene wave graph's distant light subpaths estimate the camera-subpath
           "[renderer][gpu][wave-tracing][wave-bidirectional][wave-distant][graph][reference-compute]")
 {
     // Light subpaths of a directional light and of the environment start on the light disk across their sampled
-    // direction (render-graph-authoring.md, "Distant and environment emission").
+    // direction (wave-optics-rendering.md, "Distant and environment emission").
     const CornerLight light = GENERATE(CornerLight::Directional, CornerLight::Environment, CornerLight::EnvironmentMap);
     CAPTURE(static_cast<uint32>(light));
     CheckCornerAgreement(light);
@@ -2094,7 +2094,7 @@ void CaptureDoubleSlit(const WaveDevice& device,
 TEST_CASE("Scene wave graph's wave-aware light points estimate the classical integral through a double slit",
           "[renderer][gpu][wave-tracing][wave-sampling][wave-utd][graph][reference-compute]")
 {
-    // render-graph-authoring.md, "Wave-aware light sampling": WT_WAVE_SAMPLING 1 redraws next-event estimation's lamp
+    // wave-optics-rendering.md, "Wave-aware light sampling": WT_WAVE_SAMPLING 1 redraws next-event estimation's lamp
     // point by wave-aware rejection over the UTD terms through the slits, and divides by its density. Both cooks
     // share every other random dimension, so each pixel's difference carries only the redrawn point; over the
     // independent pixels those differences have zero mean within four standard errors. The wall points lie between

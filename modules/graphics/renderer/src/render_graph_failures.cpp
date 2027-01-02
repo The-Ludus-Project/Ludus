@@ -9,7 +9,7 @@
 #include "../shaders/renderer_gpu_preview_layout.h"
 
 // Failure reasons a graph ray kernel counts (renderer_gpu_preview.slang, CountGraphFailure). The shader codes in
-// scene_shader_layout.h and this enum are one contract; see docs/development/render-graph-authoring.md, "Explain
+// scene_shader_layout.h and this enum are one contract; see docs/development/render-graph-diagnostics.md, "Explain
 // failed pixels".
 namespace ludus::graphics::renderer
 {

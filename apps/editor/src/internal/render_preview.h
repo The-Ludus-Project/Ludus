@@ -442,7 +442,7 @@ public:
     /// Atmosphere cannot be metered. GUI thread only.
     [[nodiscard]] ViewportExposure ResolveExposure();
     /// Lighting term the clustered deferred World output draws instead of its final colour, and the analytic light
-    /// that Light and ShadowCoverage isolate (render-graph-authoring.md, "Lighting views"). A view session choice,
+    /// that Light and ShadowCoverage isolate (default-render-graph.md, "Lighting views"). A view session choice,
     /// not persisted; graphs without a clustered deferred final output ignore it. Values outside DeferredLightingView
     /// preserve the current choice. GUI thread only.
     void SetLightingView(graphics::renderer::DeferredLightingView view, foundation::uint64 sourceId);

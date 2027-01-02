@@ -79,7 +79,7 @@
 /// Pass::RayProgram k dispatch the kernel in role RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST + k instead of the persistent
 /// compute kernel, or of the record reader kernel when the record reader mask also has bit k; that kernel shares the
 /// replaced kernel's bindings and workgroup. The cooker writes version 50 only for a nonzero mask
-/// (scene_interface.kernel_linking "PerProgram"); see docs/development/render-graph-authoring.md, "Link one kernel
+/// (scene_interface.kernel_linking "PerProgram"); see docs/development/render-graph-ray-passes.md, "Link one kernel
 /// per ray program".
 /// Version 51 adds a length-prefixed, padded program ID to each stage record.
 /// Version 52 appends ResourceCount ColorEncoding words after the program compute mask.
@@ -163,7 +163,7 @@ inline constexpr foundation::uint32 DEFERRED_SURFACE_CHART_GBUFFER_PACKAGE_VERSI
 inline constexpr foundation::uint32 WORLD_FEATURE_PACKAGE_VERSION = 38;
 /// Scene resource bit: the linked scene ray kernel calls EvaluateEnvironment and reads the renderer's Atmosphere sky
 /// table at LUDUS_GRAPH_ATMOSPHERE_SKY_BINDING, its last binding after the failure summary
-/// (docs/development/render-graph-authoring.md, "World features").
+/// (docs/development/render-graph-diagnostics.md, "World features").
 inline constexpr foundation::uint32 SCENE_RESOURCE_ATMOSPHERE_SKY = 8U;
 /// Scene resource bit: the linked scene ray kernel calls ApplyAerialPerspective and reads the renderer's aerial
 /// perspective table at LUDUS_GRAPH_AERIAL_PERSPECTIVE_BINDING, before the LTC table.
@@ -171,7 +171,7 @@ inline constexpr foundation::uint32 SCENE_RESOURCE_AERIAL_PERSPECTIVE = 16U;
 /// Scene resource bit: the package declares the "Analytic" scene query provider, so interface v2 queries intersect the
 /// scene's analytic surfaces. Admitted from WORLD_FEATURE_PACKAGE_VERSION without a version of its own: decoders that
 /// predate the bit reject the unknown value, and it changes no record width. A ray package without it cannot draw a
-/// scene with analytic surfaces (docs/development/render-graph-authoring.md, "Trace analytic spheres and planes").
+/// scene with analytic surfaces (docs/development/render-graph-scene-shaders.md, "Trace analytic spheres and planes").
 inline constexpr foundation::uint32 SCENE_RESOURCE_ANALYTIC_QUERIES = 32U;
 /// Ray kernels link voxel closest and visibility queries, without a voxel light proposal.
 inline constexpr foundation::uint32 SCENE_RESOURCE_VOXEL_QUERIES = 64U;

@@ -91,7 +91,7 @@ constexpr usize CALIBRATION_CELLS = 5;
 constexpr usize CALIBRATION_SAMPLES = 4;
 
 /// The detector's point-source error is at most this over kL per edge, plus the transition function's accuracy; see
-/// docs/development/render-graph-authoring.md, "Measure a field on a virtual detector".
+/// docs/development/render-graph-diffraction-templates.md, "Measure a field on a virtual detector".
 constexpr float64 POINT_ERROR_SCALE = 0.012;
 constexpr float64 EXACT_TOLERANCE = 1e-6;
 /// kL at normal incidence, L = 0.5 * 1 / (0.5 + 1). Every oblique path of these Worlds has a larger L.

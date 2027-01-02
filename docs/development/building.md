@@ -341,7 +341,7 @@ the download and builds without the denoiser and its runtime; editors and games
 then show Denoise nodes unfiltered with a note. Linux, browser and Windows
 setups always build without it, which init reports instead of failing; only an
 explicit `--with-denoiser` on those presets is an error. See
-[Denoise ray output with OIDN](render-graph-authoring.md#denoise-ray-output-with-oidn).
+[Denoise ray output with OIDN](render-graph-output.md#denoise-ray-output-with-oidn).
 
 Editor setup also keeps this checkout's engine installs current. Game projects
 build against an installed engine below `out/install/` (selected in their
@@ -1219,7 +1219,7 @@ except unspellable lambdas or explained iterator/dependent types, checks Slang
 function/member/out names and coordinate member labels, requires Slang enums to
 be PascalCase with an explicit underlying type, rejects new uses of the scene
 interface v1 aliases (`SCENE_QUERY_*`, `SCENE_LIGHT_*`) in favor of their
-[enumerators](render-graph-authoring.md#name-results-and-kinds-with-the-scene-enumerations),
+[enumerators](render-graph-scene-shaders.md#name-results-and-kinds-with-the-scene-enumerations),
 and keeps target annotations at the RHI shader interface boundary. Existing violations are
 migration debt and cannot excuse newly added violations; no debt manifest is
 regenerated. This is a lexical check: it does not resolve C++ types, prove a

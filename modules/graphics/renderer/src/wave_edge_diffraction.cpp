@@ -15,7 +15,7 @@
 // plane wave takes the same coefficient's plane-wave incidence: L = s sin^2(beta0) and a unit spreading factor, the
 // spherical forms' limit as the source recedes (EvaluateUtdPlaneWaveEdgeField).
 //
-// Departures, each declared in render-graph-authoring.md ("Edge diffraction"): this scalar operator keeps the
+// Departures, each declared in wave-optics-rendering.md ("Edge diffraction"): this scalar operator keeps the
 // coefficient's incident shadow-boundary terms only. Ludus surfaces scatter through their classical BSDFs, so
 // there is no coherent reflected field for the reflection shadow-boundary terms to complete; the remaining
 // terms are identical for both polarizations and behave as an absorbing (Kirchhoff) edge, which matches
@@ -27,7 +27,7 @@
 // G is evaluated with its Taylor series for small arguments and Laplace's continued fraction for the
 // complementary error function otherwise; this implementation is original.
 //
-// Conducting edges (render-graph-authoring.md, "Conducting edges"): with the conducting edge model, an edge whose
+// Conducting edges (polarimetric-wave-tracing.md, "Conducting edges"): with the conducting edge model, an edge whose
 // covered faces are all conductors (IsWaveTriangleConducting) also takes Kouyoumjian and Pathak's reflection
 // shadow-boundary terms, the same form in phi + phi', subtracted for the soft (Dirichlet) coefficient, which applies to
 // the field component along the edge-fixed unit vector beta0 (parallel to the edge, across the ray), and added for the
@@ -1424,7 +1424,7 @@ EvaluateWaveFreeSpaceField(math::Vector3d sourceWorld, math::Vector3d receiverWo
 // shadow-boundary terms for that wave (their Eq. 29). The cascade's diffraction points are found jointly as the
 // stationary point of the convex path length (the generalized Fermat principle of Joseph B. Keller, "Geometrical
 // Theory of Diffraction", Journal of the Optical Society of America 52(2), 116-130 (1962),
-// https://doi.org/10.1364/JOSA.52.000116 ), by Newton's method. Departures, declared in render-graph-authoring.md
+// https://doi.org/10.1364/JOSA.52.000116 ), by Newton's method. Departures, declared in wave-optics-rendering.md
 // ("Multiple edge diffraction"): adjacent edges add the first-order slope-diffraction term, but the transition terms
 // that make a cascade uniform where one edge lies in the previous edge's transition region (J. B. Andersen, "UTD
 // multiple-edge transition zone diffraction", IEEE Transactions on Antennas and Propagation 45(7), 1093-1097 (1997),

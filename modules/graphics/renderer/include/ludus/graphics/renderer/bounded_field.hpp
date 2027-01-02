@@ -9,7 +9,7 @@
 
 /// @file
 /// Bounded signed-distance fields: rounded boxes that scene query interface v2 marches within a finite step budget.
-/// docs/development/render-graph-authoring.md, "Trace bounded distance fields", owns their bounds, convergence and
+/// docs/development/render-graph-scene-shaders.md, "Trace bounded distance fields", owns their bounds, convergence and
 /// failure rules, supported materials and limits.
 namespace ludus::graphics::renderer
 {

@@ -3,7 +3,7 @@
 /// @file
 /// Diffraction boundaries of evaluated planar screens as World Data elements: the "Enumerate Boundaries" operation.
 /// One evaluation supplies the visibility mask and the boundary list, so they cannot disagree.
-/// docs/development/render-graph-authoring.md, "Enumerate the boundaries of a screen", owns the host guide.
+/// docs/development/render-graph-world-data.md, "Enumerate the boundaries of a screen", owns the host guide.
 
 #include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/base/core.h>

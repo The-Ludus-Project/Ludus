@@ -3,7 +3,7 @@
 **Proposed architecture** · [Design issue and delivery plan](https://github.com/The-Ludus-Project/Ludus/issues/3784)
 
 Ludus can trace a cooked grid on the CPU and GPU through the
-[voxel query provider](../development/render-graph-authoring.md#trace-voxel-grids),
+[voxel query provider](../development/render-graph-scene-shaders.md#trace-voxel-grids),
 [import a voxel file as triangle meshes](../modules/content/voxel.md#draw-a-voxel-file-in-a-world)
 for the viewport, Play and packaged games, and
 [edit cells of a placed voxel grid in the World](../development/editor-workspace.md#place-a-voxel-grid)
@@ -327,7 +327,7 @@ those faces is left, because they are staged before the colliders are published.
 draw geometry. For the next frame, the renderer used to compare each mesh byte for byte,
 compute the bounds of all vertices and upload each changed mesh whole. Now the grid gives
 each draw mesh an identity and reports the runs of vertices and indices that changed. The
-renderer writes only those runs into a [spare copy of the mesh](../development/render-graph-authoring.md#change-part-of-a-mesh).
+renderer writes only those runs into a [spare copy of the mesh](../development/render-graph-packages.md#change-part-of-a-mesh).
 
 The time of `Renderer.Update` for each edit, in ms:
 
@@ -356,7 +356,7 @@ again and did not depend on the size of the meshes. On the larger grid, the larg
 were creating the materials (2.5 ms), releasing the old ones (1.8 ms), creating the
 antialiasing resources with a new G-buffer (1.1 ms) and allocating a 6 MB draw table (0.7
 to 0.8 ms). Now a new scene
-[keeps the materials and the G-buffer](../development/render-graph-authoring.md#what-a-changed-scene-keeps)
+[keeps the materials and the G-buffer](../development/render-graph-packages.md#what-a-changed-scene-keeps)
 of the scene it replaces, and its draw table holds only its draws.
 
 The time of `Renderer.Update` for each edit, in ms:

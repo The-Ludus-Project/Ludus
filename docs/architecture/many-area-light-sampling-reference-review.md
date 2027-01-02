@@ -19,8 +19,8 @@ estimation (NEE) for emissive triangles, delivered in two stages:
 
 1. A built-in render graph template, `ris-projected-solid-angle`: single-bounce
    direct lighting beside the existing
-   [MIS](../development/render-graph-authoring.md#compare-light-and-bsdf-sampling-with-mis)
-   and [ReSTIR DI](../development/render-graph-authoring.md#use-the-built-in-restir-di-template)
+   [MIS](../development/render-graph-templates.md#compare-light-and-bsdf-sampling-with-mis)
+   and [ReSTIR DI](../development/render-graph-restir-templates.md#use-the-built-in-restir-di-template)
    templates.
 2. An explicit second light-sampling profile for the RT1 progressive reference,
    delivered in the CPU oracle and the GPU-compute reference in the same change.
@@ -41,7 +41,7 @@ function that both templates share. The polygonal-light template's limit of eigh
 emissive triangles
 stays: lifting it needs a change to the scene-interface contract. Its usage,
 departures, evidence and those options are in the
-[authoring guide](../development/render-graph-authoring.md#compare-brdf-importance-sampling-for-polygonal-lights).
+[authoring guide](../development/render-graph-templates.md#compare-brdf-importance-sampling-for-polygonal-lights).
 
 ## Sources reviewed
 
@@ -246,7 +246,7 @@ library: hits Buffer (32 B/px, RenderSize)
   native ray tracing.
   - Graph passes select it with `"traversal": "ComputeBvh"`, the strategy added
     once at the shared
-    [traversal boundary](../development/render-graph-authoring.md#reuse-ray-callbacks-in-compute-pipelines)
+    [traversal boundary](../development/render-graph-ray-passes.md#reuse-ray-callbacks-in-compute-pipelines)
     rather than inside either template's callbacks. `TriangleLoop` remains a
     linear scan meant for small scenes.
   - A `NativeQuery` configuration can follow later as a separate configuration.
@@ -299,7 +299,7 @@ library: hits Buffer (32 B/px, RenderSize)
 The template ships as
 [`render_graphs/ris_projected_solid_angle`](../../modules/graphics/renderer/render_graphs/ris_projected_solid_angle/main.lurender.json).
 Its usage is in the
-[authoring guide](../development/render-graph-authoring.md#resample-many-area-lights-with-projected-solid-angle-sampling).
+[authoring guide](../development/render-graph-templates.md#resample-many-area-lights-with-projected-solid-angle-sampling).
 It follows the estimator, BSDF-hit decision, settings and random table above, with
 these departures and choices:
 
@@ -369,7 +369,7 @@ Evidence and remaining acceptance work, against [Acceptance](#acceptance) item 3
 The opt-in Catch2 tag `[.ris-projected-solid-angle-benchmark]` in
 `ludus_render_graph_ray_tests` measures Shah et al.'s claim: lower error at equal
 time with many lights. Its
-[usage](../development/render-graph-authoring.md#resample-many-area-lights-with-projected-solid-angle-sampling)
+[usage](../development/render-graph-templates.md#resample-many-area-lights-with-projected-solid-angle-sampling)
 is in the authoring guide.
 
 - **Scene.** The Cornell room has its light replaced by a 40 × 40 field of one-sided
@@ -486,7 +486,7 @@ package, which showed one by sample 256 at another pixel with this seed.
 - the identity lists in the Python and editor template tests;
 - the renderer GPU staging loop;
 - a usage section in the authoring guide beside
-  [Compare light and BSDF sampling with MIS](../development/render-graph-authoring.md#compare-light-and-bsdf-sampling-with-mis),
+  [Compare light and BSDF sampling with MIS](../development/render-graph-templates.md#compare-light-and-bsdf-sampling-with-mis),
   added with the template.
 
 ## RT1 profile split and identity
@@ -1036,7 +1036,7 @@ These measurements cover direct illumination on one device.
 | Sequential weighted reservoir | FoundationMath | Implemented as `weighted_reservoir.hpp` and `shaders/weighted_reservoir.slang` ([contract](randomness.md#sequential-weighted-reservoir)): explicit order, zero totals, and selection-frequency tests on exact small integers. The ReSTIR template may adopt it separately; this design does not change that template. |
 | LTC table for Ludus GGX/correlated Smith/Schlick, its fitter and provenance | Renderer (embedded table and a GPU buffer) plus an offline Ludus tool. **Owned by this RIS/many-area-light workstream** (decided October 27, 2026). The polygonal-light LTC templates reuse the same table and fitter rather than building their own. | Implemented as `tools/ltc-fit`, `data/ltc_table.bin` with its provenance and `shaders/ltc_table_layout.h`, and the `ltc_table.slang` and CPU lookups ([fit, regeneration and accuracy](../development/ltc-table.md)). Reimplemented from Heitz et al. §4 and Peters §§4.1–4.2, not from GPLv3 utilities. Like Peters' renderer it has 51 `F0` slices, chosen by the luminance of `F0`; the albedo stays exact per channel. It covers roughness down to 0.045. A poor fit costs variance, not correctness. Render graphs bind it with `scene_interface.polygonal_light_sampling`. |
 | Compute-BVH graph traversal strategy | Renderer, at the shared traversal boundary | Implemented as `ComputeBvh`, sharing the RT1 GPU reference's BVH traversal. Shared with the polygonal-light templates; a prerequisite for both |
-| Power-CDF scene-interface accessors | Renderer | Implemented as `SelectEmissiveTriangle` and `EvaluateEmissiveTriangleSelectionPmf` in `scene_shader.slang` ([usage](../development/render-graph-authoring.md#select-emissive-triangles-by-power)). They read the CDF that `PackReferenceEmitterSelection` packs for RT1, and the private C++ counterparts `SelectReferenceEmissiveTriangle` and `EvaluateReferenceEmissiveTriangleSelectionPmf` match them in the `[power-cdf]` GPU parity test |
+| Power-CDF scene-interface accessors | Renderer | Implemented as `SelectEmissiveTriangle` and `EvaluateEmissiveTriangleSelectionPmf` in `scene_shader.slang` ([usage](../development/render-graph-scene-shaders.md#select-emissive-triangles-by-power)). They read the CDF that `PackReferenceEmitterSelection` packs for RT1, and the private C++ counterparts `SelectReferenceEmissiveTriangle` and `EvaluateReferenceEmissiveTriangleSelectionPmf` match them in the `[power-cdf]` GPU parity test |
 | Diffuse albedo approximation, RT1 path state | Renderer | One packed CDF serves RT1 and graph shaders |
 
 ## Acceptance

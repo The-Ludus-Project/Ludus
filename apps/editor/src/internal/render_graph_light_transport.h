@@ -11,7 +11,7 @@ namespace ludus::editor
 {
 /// A graph file's `light_transport` declaration: the configuration each World viewport
 /// render mode builds. Both names are empty when the graph declares no render modes.
-/// See docs/development/render-graph-authoring.md, "Switch between RGB and wave rendering".
+/// See docs/development/wave-optics-rendering.md, "Switch between RGB and wave rendering".
 struct RenderGraphLightTransport final
 {
     /// Configuration the World viewport builds for **RGB**.
