@@ -71,7 +71,7 @@ to see what diffraction adds, as the paper's Fig. 8 compares its "wave" and
 
 World units are metres. Change the settings in Properties or with the canvas's
 **Edit Graph Settings...** action, as for the
-[ReSTIR DI template](render-graph-ray-passes.md#use-the-built-in-restir-di-template).
+[ReSTIR DI template](render-graph-restir-templates.md#use-the-built-in-restir-di-template).
 
 ### What the passes compute
 

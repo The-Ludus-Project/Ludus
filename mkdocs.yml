@@ -106,6 +106,7 @@ nav:
       - Rendering and shaders: development/fullscreen-rendering.md
       - Graphics debugging architecture and plan: architecture/graphics-debugging.md
       - Save, validate and build render graphs: development/render-graph-authoring.md
+      - Use the ReSTIR templates: development/render-graph-restir-templates.md
       - Execute a triangle ray pipeline: development/render-graph-ray-passes.md
       - Send World Data to render graphs: development/render-graph-world-data.md
       - Trace scene optical connections: development/wave-optics-rendering.md

@@ -1019,7 +1019,7 @@ partial shift. Invalid domains, nonfinite inputs and overflowing intermediates
 fail explicitly. Division and subnormal flushing need numerical CPU/GPU tolerance.
 The complete measure, support and sampling contract is in
 [the randomness architecture](../../architecture/randomness.md#stochastic-pairwise-mis).
-The [render-graph guide](../../development/render-graph-ray-passes.md#use-stochastic-pairwise-mis-for-large-spatial-kernels)
+The [render-graph guide](../../development/render-graph-restir-templates.md#use-stochastic-pairwise-mis-for-large-spatial-kernels)
 covers the supplied adapters and reusable cell sampler.
 
 ## Multiple importance sampling weights

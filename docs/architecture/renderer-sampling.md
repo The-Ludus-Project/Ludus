@@ -238,7 +238,7 @@ rules of the selected estimator. Document any change-of-variables and
 visibility or history decisions for that particular reuse algorithm. A new
 candidate sampler supplies its own draw and probability together. A new
 reuse algorithm changes a pass or estimator and requires its own reference
-evidence. The [ReSTIR DI template](../development/render-graph-ray-passes.md#use-the-built-in-restir-di-template)
+evidence. The [ReSTIR DI template](../development/render-graph-restir-templates.md#use-the-built-in-restir-di-template)
 is the existing graph consumer. [Bitterli et al., *Spatiotemporal reservoir resampling for real-time
 ray tracing with dynamic direct lighting*, SIGGRAPH 2020](https://research.nvidia.com/publication/2020-07_spatiotemporal-reservoir-resampling-real-time-ray-tracing-dynamic-direct)
 is the reference for that distinction.
@@ -507,7 +507,7 @@ budgets by 0.004–1.01 ms because they stopped on frame boundaries.
 
 ### Bind ReSTIR DI's initial candidate proposal
 
-The [ReSTIR DI template](../development/render-graph-ray-passes.md#use-the-built-in-restir-di-template)
+The [ReSTIR DI template](../development/render-graph-restir-templates.md#use-the-built-in-restir-di-template)
 uses `main_shaders/initial_candidate_proposal.luslh` for Default and
 StochasticPairwise. The stock `StandardEmitterProposal` keeps the
 [prepared emitter selector](#prepared-emitter-selection-in-restir-di),

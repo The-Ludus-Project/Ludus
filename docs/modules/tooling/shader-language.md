@@ -354,7 +354,7 @@ To update a project:
 
 1. Commit or back up the package, then save and close its graph in the Editor.
 2. For a copied ReSTIR DI graph, preview
-   [`render-graph update-template`](../../development/render-graph-ray-passes.md#use-the-built-in-restir-di-template).
+   [`render-graph update-template`](../../development/render-graph-restir-templates.md#use-the-built-in-restir-di-template).
    It replaces the initial-sampling callback if you have not edited it, along
    with the helpers that callback needs. It does not update other shaders.
 3. For any other shader you have not edited, create the same template in an empty

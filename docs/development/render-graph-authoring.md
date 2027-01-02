@@ -30,8 +30,8 @@ You don't need them to edit a graph.
 | Technique | Section |
 | --- | --- |
 | Compute path tracing | [Compute ray-tracing template](render-graph-ray-passes.md#use-the-compute-ray-tracing-template) |
-| Many lights | [ReSTIR DI](render-graph-ray-passes.md#use-the-built-in-restir-di-template) and [projected solid angle sampling](render-graph-ray-passes.md#resample-many-area-lights-with-projected-solid-angle-sampling) |
-| Indirect light | [ReSTIR GI](render-graph-ray-passes.md#use-the-built-in-restir-gi-template) and [Guided ReSTIR FG+](render-graph-ray-passes.md#use-the-built-in-guided-restir-fg-template) |
+| Many lights | [ReSTIR DI](render-graph-restir-templates.md#use-the-built-in-restir-di-template) and [projected solid angle sampling](render-graph-ray-passes.md#resample-many-area-lights-with-projected-solid-angle-sampling) |
+| Indirect light | [ReSTIR GI](render-graph-restir-templates.md#use-the-built-in-restir-gi-template) and [Guided ReSTIR FG+](render-graph-restir-templates.md#use-the-built-in-guided-restir-fg-template) |
 | Light and material sampling | [Compare light and BSDF sampling with MIS](render-graph-ray-passes.md#compare-light-and-bsdf-sampling-with-mis) |
 | Forward lighting | [Forward-lit template](#use-the-forward-lit-template) |
 
@@ -1694,7 +1694,7 @@ SDK stops building with `unnamed-argument`, `legacy-argument-mark` or
 1. Commit or back up the project, then save and close the package's sources in the
    Editor.
 2. For a ReSTIR DI graph, first run
-   [`update-template`](render-graph-ray-passes.md#use-the-built-in-restir-di-template) if you want the
+   [`update-template`](render-graph-restir-templates.md#use-the-built-in-restir-di-template) if you want the
    current initial-sampling helpers. It recognizes only shipped files that you have
    not edited, and a migrated file counts as edited.
 3. Preview the changes. Nothing is written:
@@ -2360,7 +2360,7 @@ already includes `scene_shader.slang`, FoundationMath's
 [MIS weights](../modules/foundation/math.md#multiple-importance-sampling-weights),
 [prepared categorical sampling](../modules/foundation/math.md#prepared-categorical-choices),
 [stochastic pairwise MIS](../modules/foundation/math.md#stochastic-pairwise-mis),
-the [reusable cell sampler](render-graph-ray-passes.md#use-stochastic-pairwise-mis-for-large-spatial-kernels),
+the [reusable cell sampler](render-graph-restir-templates.md#use-stochastic-pairwise-mis-for-large-spatial-kernels),
 [primary hit records and shading points](#share-primary-hit-records-between-passes),
 [scene query interface v2](#query-scenes-through-interface-v2),
 FoundationMath's [ray-triangle intersection](../modules/foundation/math.md#ray-triangle-intersection),
@@ -12910,15 +12910,7 @@ Moved to [Execute a triangle ray pipeline](render-graph-ray-passes.md).
 - <a id="trace-rays-in-a-buffer-only-scene-dispatch"></a>[Trace rays in a buffer-only scene dispatch](render-graph-ray-passes.md#trace-rays-in-a-buffer-only-scene-dispatch)
 - <a id="select-emitters-per-screen-tile-tiled-vbuffer-nee"></a><a id="select-emitters-per-screen-tile"></a>[Select emitters per screen tile (tiled vbuffer NEE)](render-graph-ray-passes.md#select-emitters-per-screen-tile-tiled-vbuffer-nee)
 - <a id="profile-tile-preparation"></a>[Profile tile preparation](render-graph-ray-passes.md#profile-tile-preparation)
-- <a id="use-the-built-in-restir-di-template"></a><a id="run-the-three-pass-restir-di-example"></a>[Use the built-in ReSTIR DI template](render-graph-ray-passes.md#use-the-built-in-restir-di-template)
 - <a id="when-template-names-are-already-in-use"></a>[When template names are already in use](render-graph-ray-passes.md#when-template-names-are-already-in-use)
-- <a id="use-stochastic-pairwise-mis-for-large-spatial-kernels"></a>[Use stochastic pairwise MIS for large spatial kernels](render-graph-ray-passes.md#use-stochastic-pairwise-mis-for-large-spatial-kernels)
-- <a id="use-the-method-in-custom-shaders"></a>[Use the method in custom shaders](render-graph-ray-passes.md#use-the-method-in-custom-shaders)
-- <a id="run-the-production-restir-di-configuration"></a>[Run the production ReSTIR DI configuration](render-graph-ray-passes.md#run-the-production-restir-di-configuration)
-- <a id="use-the-built-in-guided-restir-fg-template"></a>[Use the built-in Guided ReSTIR FG+ template](render-graph-ray-passes.md#use-the-built-in-guided-restir-fg-template)
-- <a id="glossy-camera-parity-and-physical-receiver-edge"></a>[Glossy camera parity and physical receiver edge](render-graph-ray-passes.md#glossy-camera-parity-and-physical-receiver-edge)
-- <a id="use-the-built-in-restir-gi-template"></a>[Use the built-in ReSTIR GI template](render-graph-ray-passes.md#use-the-built-in-restir-gi-template)
-- <a id="use-the-conditional-restir-template"></a>[Use the conditional ReSTIR template](render-graph-ray-passes.md#use-the-conditional-restir-template)
 - <a id="use-the-simple-triangle-loop-template"></a>[Use the simple triangle-loop template](render-graph-ray-passes.md#use-the-simple-triangle-loop-template)
 - <a id="use-the-compute-ray-tracing-template"></a>[Use the compute ray-tracing template](render-graph-ray-passes.md#use-the-compute-ray-tracing-template)
 - <a id="compare-light-and-bsdf-sampling-with-mis"></a>[Compare light and BSDF sampling with MIS](render-graph-ray-passes.md#compare-light-and-bsdf-sampling-with-mis)
@@ -12951,3 +12943,16 @@ Moved to [Send World Data to render graphs](render-graph-world-data.md).
 - <a id="map-world-fields-in-the-editor"></a>[Map World fields in the Editor](render-graph-world-data.md#map-world-fields-in-the-editor)
 - <a id="repair-a-mapping"></a>[Repair a mapping](render-graph-world-data.md#repair-a-mapping)
 - <a id="know-the-limits"></a>[Know the limits](render-graph-world-data.md#know-the-limits)
+
+### Use the ReSTIR templates
+
+Moved to [Use the ReSTIR templates](render-graph-restir-templates.md).
+
+- <a id="use-the-built-in-restir-di-template"></a><a id="run-the-three-pass-restir-di-example"></a>[Use the built-in ReSTIR DI template](render-graph-restir-templates.md#use-the-built-in-restir-di-template)
+- <a id="use-stochastic-pairwise-mis-for-large-spatial-kernels"></a>[Use stochastic pairwise MIS for large spatial kernels](render-graph-restir-templates.md#use-stochastic-pairwise-mis-for-large-spatial-kernels)
+- <a id="use-the-method-in-custom-shaders"></a>[Use the method in custom shaders](render-graph-restir-templates.md#use-the-method-in-custom-shaders)
+- <a id="run-the-production-restir-di-configuration"></a>[Run the production ReSTIR DI configuration](render-graph-restir-templates.md#run-the-production-restir-di-configuration)
+- <a id="use-the-built-in-guided-restir-fg-template"></a>[Use the built-in Guided ReSTIR FG+ template](render-graph-restir-templates.md#use-the-built-in-guided-restir-fg-template)
+- <a id="glossy-camera-parity-and-physical-receiver-edge"></a>[Glossy camera parity and physical receiver edge](render-graph-restir-templates.md#glossy-camera-parity-and-physical-receiver-edge)
+- <a id="use-the-built-in-restir-gi-template"></a>[Use the built-in ReSTIR GI template](render-graph-restir-templates.md#use-the-built-in-restir-gi-template)
+- <a id="use-the-conditional-restir-template"></a>[Use the conditional ReSTIR template](render-graph-restir-templates.md#use-the-conditional-restir-template)

@@ -5898,7 +5898,7 @@ do not substitute “reuse the last ray” for an estimator. The May 2026 paper
 by Daqi Lin, Markus Kettunen and Chris Wyman identifies contemporary work on
 reconnection, correlation and reuse cost. Its abstract is discovery evidence,
 not a completed algorithm review or a Ludus speedup. Review the full estimator
-and validate it against the independent reference before adopting it. The [Guided ReSTIR FG+ graph template](../development/render-graph-ray-passes.md#use-the-built-in-guided-restir-fg-template)
+and validate it against the independent reference before adopting it. The [Guided ReSTIR FG+ graph template](../development/render-graph-restir-templates.md#use-the-built-in-guided-restir-fg-template)
 implements a bounded reflective/static-history photon pipeline with separate path
 and caustic reservoirs. Its owning guide states the material, sampling, memory and
 qualification limits; it is not a completed dynamic/transmissive reference pair.

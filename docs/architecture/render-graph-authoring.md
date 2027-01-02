@@ -3565,7 +3565,7 @@ while gaining the launch state required by ReSTIR. Collisions/nonempty destinati
 fail before publication. Source-tree and canvas menus call this same operation.
 The whole-package creator instantiates that same canonical library, avoiding a
 second maintained copy of the three-pass wiring. See the
-[editor workflow and ports](../development/render-graph-ray-passes.md#use-the-built-in-restir-di-template).
+[editor workflow and ports](../development/render-graph-restir-templates.md#use-the-built-in-restir-di-template).
 
 Numeric plan version 6 and runtime package version 9 append a callback-set index
 and two persistent buffer-resource indices to each pass. Buffer resources use the
@@ -3661,7 +3661,7 @@ algorithms. [Scene compute passes](../development/render-graph-ray-passes.md#aut
 are members of the same sequence: a Compute Pipeline with a Scene input lowers to an
 ordinary `RayTracing` pass record whose callback set is one authored kernel, so
 package formats and runtime execution are unchanged.
-The renderer-owned [ReSTIR DI template](../development/render-graph-ray-passes.md#use-the-built-in-restir-di-template)
+The renderer-owned [ReSTIR DI template](../development/render-graph-restir-templates.md#use-the-built-in-restir-di-template)
 uses that storage contract and manifest-owned typed shader constants. Template
 creation uses the shared transactional backend; Properties and canvas controls
 edit the same draft manifest and require Save/rebuild before activation.

@@ -20,7 +20,7 @@ estimation (NEE) for emissive triangles, delivered in two stages:
 1. A built-in render graph template, `ris-projected-solid-angle`: single-bounce
    direct lighting beside the existing
    [MIS](../development/render-graph-ray-passes.md#compare-light-and-bsdf-sampling-with-mis)
-   and [ReSTIR DI](../development/render-graph-ray-passes.md#use-the-built-in-restir-di-template)
+   and [ReSTIR DI](../development/render-graph-restir-templates.md#use-the-built-in-restir-di-template)
    templates.
 2. An explicit second light-sampling profile for the RT1 progressive reference,
    delivered in the CPU oracle and the GPU-compute reference in the same change.

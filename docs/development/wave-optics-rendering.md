@@ -653,7 +653,7 @@ the light's propagation direction (the negated direction towards the light).
 To switch modes, change **Light transport** in **Graph settings** (Properties, or
 right-click the canvas and choose **Edit Graph Settings...**), save, and rebuild, or
 let Live Preview rebuild the saved graph. Settings are
-[compile-time](render-graph-ray-passes.md#use-the-built-in-restir-di-template): each change rebuilds the
+[compile-time](render-graph-restir-templates.md#use-the-built-in-restir-di-template): each change rebuilds the
 shaders and starts a new runtime generation, so accumulated samples restart.
 
 Two other ways to select the mode trade the rebuild for a second configuration:
