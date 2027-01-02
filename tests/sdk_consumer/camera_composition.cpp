@@ -197,6 +197,49 @@ bool ExerciseLimitedFraming() noexcept
     return true;
 }
 
+/// The renderer keeps the highest priority on screen while a less important subject leaves it, and an eased subject
+/// joins without the jump of a sudden one.
+bool ExercisePrioritizedFraming() noexcept
+{
+    constexpr uint32 HIGHEST_PRIORITY = 2;
+    constexpr float64 WIDEST_SEPARATION = 20;
+    constexpr uint32 EASE_FRAMES = 30;
+    camera::CameraFramingParameters framing = MakeFraming();
+    framing.MaximumDolly = 1;
+    Targets targets = SUBJECTS;
+    targets[0].Priority = HIGHEST_PRIORITY;
+    targets[1].Priority = 1;
+    targets[1].CenterWorld.X = WIDEST_SEPARATION;
+    camera::CameraSample sample;
+    camera::CameraFramingTrace trace;
+    float64 largestStep = 0;
+    math::Vector3d firstEye;
+    math::Vector3d previousEye;
+    for (uint32 frame = 0; frame <= EASE_FRAMES; ++frame)
+    {
+        targets[1].Weight = static_cast<float32>(frame) / static_cast<float32>(EASE_FRAMES);
+        math::Vector2 pixel;
+        const float64 radius = static_cast<float64>(targets[0].Radius);
+        if (camera::TryFitCameraFraming(MakeView(),
+                                        framing,
+                                        {targets.GetData(), PAIR},
+                                        GetAspect(WIDE_WIDTH),
+                                        sample,
+                                        trace) != camera::CameraStatus::Success ||
+            TryProjectPoint(sample, targets[0].CenterWorld - math::Vector3d{radius, 0, 0}, WIDE_WIDTH, HEIGHT, pixel) ==
+                false ||
+            pixel.X < static_cast<float32>(WIDE_WIDTH) * SAFE_MARGIN - PIXEL_TOLERANCE)
+        {
+            return false;
+        }
+        firstEye = frame == 0 ? sample.Pose.Position : firstEye;
+        largestStep = frame == 0 ? 0 : math::Max(largestStep, math::Distance(sample.Pose.Position, previousEye));
+        previousEye = sample.Pose.Position;
+    }
+    return trace.Status == camera::CameraFramingStatus::FramingLimited && trace.HasLostPriority == true &&
+           trace.LostPriority == 1 && largestStep < math::Distance(previousEye, firstEye) / 4;
+}
+
 /// Each requested order selects the side that the renderer draws in that order.
 bool ExerciseScreenOrder() noexcept
 {
@@ -420,6 +463,7 @@ bool ExerciseComfortRoute() noexcept
 
 bool ExerciseInstalledCameraComposition() noexcept
 {
-    return ExerciseSinglePlacement() == true && ExerciseLimitedFraming() == true && ExerciseScreenOrder() == true &&
-           ExerciseOcclusion() == true && ExerciseComfortRoute() == true;
+    return ExerciseSinglePlacement() == true && ExerciseLimitedFraming() == true &&
+           ExercisePrioritizedFraming() == true && ExerciseScreenOrder() == true && ExerciseOcclusion() == true &&
+           ExerciseComfortRoute() == true;
 }

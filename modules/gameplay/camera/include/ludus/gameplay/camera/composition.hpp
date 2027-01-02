@@ -27,11 +27,12 @@ struct CameraFramingParameters final
 {
     /// Whether to solve composition from CameraFrameInput::FramingTargets.
     bool IsEnabled = false;
-    /// Normalized image coordinate for the mean of the target centers. Strictly inside SafeRectangle.
+    /// Normalized image coordinate for the weighted mean of the target centers. Strictly inside SafeRectangle. Targets
+    /// with a priority above zero may move the view off this point to stay inside the rectangle.
     foundation::math::Vector2 Composition{0.5F, 0.5F};
     /// Ordered rectangle with edges in [0, 1].
     CameraFramingRectangle SafeRectangle{};
-    /// Maximum retreat along the nominal camera's backward axis, in world units.
+    /// Maximum retreat along the nominal camera's backward axis, in world units. Used before the lens widens.
     foundation::float32 MaximumDolly = 0;
     /// Maximum vertical radians for perspective or vertical world span for orthographic. Zero locks the lens.
     foundation::float32 MaximumVerticalExtent = 0;
@@ -47,6 +48,17 @@ struct CameraFramingTarget final
     foundation::math::Vector3d CenterWorld{};
     /// Finite nonnegative radius in world units. Zero identifies a point target.
     foundation::float32 Radius = 0;
+    /// Importance; higher values win. When the whole group cannot fit, the view gives up lower priorities first and
+    /// keeps the highest one inside the safe rectangle whenever its targets fit within the dolly and lens limits.
+    /// Zero, the default, asks only for the composition point: the view never leaves that point to keep a zero.
+    /// A change takes effect at once, so change the priority of a visible target at a cut or at weight zero.
+    foundation::uint32 Priority = 0;
+    /// Activation in [0, 1], eased by the game on its presentation clock. Zero equals leaving the target out. Values
+    /// between move and resize the framed sphere from the highest-priority target's to this one, and relax how firmly
+    /// the priority holds it. Equal priorities rank by submission order.
+    /// @note Ease a target from zero after adding it and to zero before removing it. The framed view then changes
+    /// without a jump. The camera keeps no framing history of its own. At least one weight must be positive.
+    foundation::float32 Weight = 1;
     /// Exact memberwise comparison.
     [[nodiscard]] friend constexpr bool operator==(const CameraFramingTarget&, const CameraFramingTarget&) = default;
 };
@@ -75,7 +87,8 @@ enum class CameraFramingLimit : foundation::uint8
     Collision,
 };
 
-/// Image-space evidence measured after base collision and before presentation effects.
+/// Image-space evidence measured after base collision and before presentation effects. Targets with a partial weight
+/// are measured at the sphere the fit used, between the highest-priority target and their own.
 struct CameraFramingTrace final
 {
     /// Whether the accepted stable view fits the target group.
@@ -88,12 +101,20 @@ struct CameraFramingTrace final
     bool HasProjection = false;
     /// Conservative projected target bounds in normalized framebuffer coordinates; may extend outside [0, 1].
     CameraFramingRectangle ProjectedBounds{};
-    /// Projected group center minus the authored composition point, in normalized framebuffer coordinates.
+    /// Projected weighted group center minus the authored composition point, in normalized framebuffer coordinates.
     foundation::math::Vector2 CompositionResidual{};
     /// Number of leading TargetBounds entries that are valid: the submitted count, or zero without a projection.
     foundation::usize TargetCount = 0;
     /// Conservative projected bounds of each target, in submission order. Their union is ProjectedBounds.
     foundation::StaticArray<CameraFramingRectangle, MAX_CAMERA_FRAMING_TARGETS> TargetBounds{};
+    /// Whether the TargetBounds entry of each target holds its projection. Stays set for the targets in front of the
+    /// eye when another one is not and HasProjection is therefore false.
+    foundation::StaticArray<bool, MAX_CAMERA_FRAMING_TARGETS> HasTargetBounds{};
+    /// Whether a target is outside the safe rectangle or the clipping planes, or has no projection.
+    bool HasLostPriority = false;
+    /// Highest priority with such a target; meaningful only when HasLostPriority. Every higher priority is framed.
+    /// Targets of weight zero are never lost.
+    foundation::uint32 LostPriority = 0;
 };
 
 /// Number of simultaneously stored camera-only impulses per director.

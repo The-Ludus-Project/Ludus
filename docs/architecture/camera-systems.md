@@ -341,10 +341,32 @@ Re-evaluate bounds if the basis changes. Orthographic fit solves the required
 vertical span from both axes and aspect. Honor dolly/FOV limits and return
 `FramingLimited` if the group cannot fit. A zero-radius single target is valid.
 
-The current group fit centers the unweighted mean of the targets and keeps no
-history. A prioritized fit that keeps the highest-priority target in frame,
-eases target admission and removal, and clamps targets in front of the eye is
-tracked in [#3912](https://github.com/The-Ludus-Project/Ludus/issues/3912).
+The group fit keeps no history. Each `CameraFramingTarget` has a `Priority` and a
+`Weight` in [0, 1], and the view follows these rules:
+
+1. **Fit the group.** Place the weighted mean of the centers at the composition
+   point. Retreat by the least distance that fits every target, then widen the
+   lens by the least amount, each within its authored limit.
+2. **Frame by priority.** If the group still does not fit, move the eye across
+   the image by the least distance that brings each priority above zero inside
+   the safe rectangle, lowest first and highest last. A target of the highest
+   priority that fits alone within the limits therefore stays in frame until
+   collision moves the eye.
+   Priority zero, the default, only asks for the composition point.
+3. **Ease targets.** The game eases the weight. Between zero and one the framed
+   sphere moves from the highest-priority target to the target itself, its share
+   of the mean grows, and its priority takes hold gradually. Zero equals leaving
+   the target out.
+4. **Hold depths in front of the eye.** A target that passes the near plane counts
+   as if it touched it, so its direction on the screen does not invert.
+
+Every requirement is linear in the retreat and in the lens factor, so the fit
+solves each one directly and takes the largest. The result is a continuous
+function of the targets, weights and limits. This is why it needs no history: two
+equal inputs give equal views at any frame rate, and the view cannot alternate
+between two solutions. Changing a priority is not eased, so change it at a cut
+or at weight zero. One case is conservative: when a target is much nearer than
+the group center, the lens may stop slightly short of an angle that would fit.
 
 Look-ahead uses a supplied or explicitly filtered velocity with displacement
 and time limits. Reset it on teleports and target identity changes. Disable or
@@ -1767,17 +1789,39 @@ Resolve the group from the same interpolation pair and alpha used to draw the
 World. Pass up to `MAX_CAMERA_FRAMING_TARGETS` bounding spheres and the physical
 drawable aspect through `CameraFrameInput`. Set `CameraRigDefinition::Framing`
 on a request. The camera keeps its nominal orientation, moves the view sideways
-to place the mean center at `Composition`, and retreats within `MaximumDolly`.
-It tries the authored lens first and can try the authored wider limit. A zero
-lens limit locks magnification. The trace reports conservative projected bounds
+to place the weighted mean center at `Composition`, and retreats within
+`MaximumDolly`. Only when the farthest retreat is too close does it widen the
+lens, within the authored limit. A zero lens limit locks magnification. The trace reports conservative projected bounds
 and residual in normalized top-left coordinates from the stable view. Clip
 planes participate in fit. Collision still owns physical safety, so a valid
 sample can report `FramingLimited`. The trace then names the cause in `Limit`
 (authored dolly and lens limits, the far plane, or a collision correction) and
 holds the projected bounds of each target in `TargetBounds`, so a tool can say
-which target crosses which edge. The fit uses bounds only. It does not consider
+which target crosses which edge. `HasLostPriority` and `LostPriority` name the
+highest priority that is not fully framed, also when collision moved the eye.
+The fit uses bounds only. It does not consider
 screen order or occlusion; see
 [choosing between framed views](#choosing-between-framed-views).
+
+To frame a combat group, give the followed target the highest `Priority`, and ease
+each other target's `Weight` on the presentation clock:
+
+```cpp
+// enemy.Activation eases from 0 to 1 after the enemy joins, and back to 0 before it leaves.
+targets[count++] =
+{
+    .CenterWorld = enemy.CenterWorld,
+    .Radius = enemy.Radius,
+    .Priority = 1,
+    .Weight = enemy.Activation,
+};
+```
+
+Submit the enemy until its weight reaches zero. With a 0.5 s smoothstep, an enemy
+at the edge of the frame in the test fixture moves the eye by less than 15 units
+and the followed target by less than 0.85 image sizes per second, at 30, 60, 120
+and 240 Hz. The same enemy added at full weight moves them by 2.8 units and 0.2
+image sizes in one frame at every rate.
 
 Call `TryEditBaseRig` with a higher definition revision for a compatible live
 edit. The selected request, damping history and clip planes are preserved. Use
@@ -1938,6 +1982,7 @@ must be closed first, because both draw temporary transforms.
 | Fixture | Checks |
 |---|---|
 | `composition_tests.cpp`, `framing_candidates_tests.cpp`, `comfort_trial_tests.cpp` in `modules/gameplay/camera/tests` | Projection from pose and lens alone, ray-traced coverage of each target, one side change for a half turn of wavering targets, drift after repeated impulses, and equal aim and action at 30, 60, 90 and 144 Hz |
+| `framing_priority_tests.cpp` in `modules/gameplay/camera/tests` | The followed target inside the safe rectangle on an eight-target combat route with the lost priority named, every random group whose highest priority fits alone, admission and removal speed at 30, 60, 120 and 240 Hz, no jump along random weights and positions for three projections, a target crossing behind the eye, and collision precedence |
 | `apps/editor/tests/camera_composition_tests.cpp` | Window edits in wide and tall viewports, refused and limited edits, the route, and silhouettes in rendered images against the readout |
 | `tests/sdk_consumer/camera_composition.cpp` | The same shots and route through the installed SDK, projected by the installed renderer and cast against an installed collision world |
 
@@ -1954,6 +1999,11 @@ C3 credits these sources for the ideas adapted here:
   Control"](https://graphics.cs.wisc.edu/Papers/1992/GW92/camera.pdf), SIGGRAPH
   1992: state the shot as image-space goals. Ludus fits with bounded
   steps, without a constraint solver.
+- Phil Wilkins, *Iterating on a Dynamic Camera System*, GDC 2011, slides 97-141:
+  frame the lowest priority first and the highest last, ease each target in from
+  the most important one, and keep targets in front of the camera. Ludus moves
+  the eye instead of turning it, and also eases each target's share of the group
+  center.
 - Marc Christie and Jean-Marie Normand, "A Semantic Space Partitioning Approach
   to Virtual Camera Composition", *Computer Graphics Forum* 24(3), 2005,
   <https://doi.org/10.1111/j.1467-8659.2005.00849.x>: one representative view

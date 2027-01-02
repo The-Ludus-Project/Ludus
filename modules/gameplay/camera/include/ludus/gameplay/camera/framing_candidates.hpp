@@ -123,7 +123,7 @@ struct CameraFramingSelection final
                                                CameraSample& outSample,
                                                CameraFramingTrace& outTrace) noexcept;
 
-/// Turn a nominal view about the vertical through the mean target center, keeping its distance and height.
+/// Turn a nominal view about the vertical through the weighted mean target center, keeping its distance and height.
 ///
 /// The line joining two targets divides the level views around them into two sides that show opposite left-right
 /// orders. Half a turn gives the representative of the other side; a smaller turn gives a lateral view.
