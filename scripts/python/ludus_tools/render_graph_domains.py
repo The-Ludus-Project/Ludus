@@ -116,6 +116,11 @@ def _ray_service(operation, technique):
     service = {}
     if has_camera_rays:
         service['receiver'] = exact('surface')
+    elif has_raster_primary and 'query_collections' in interface:
+        # ResolveHybridPrimaryInteraction adds the collection's procedural classes to the raster first hit. Nothing
+        # declares whether a kernel calls it, so those receivers are unproved rather than missing.
+        if any(name in PROVIDER_CLASSES for name in exact('surface')['classes']):
+            service['receiver'] = dict(unproved)
     if interface['surface_queries'] > (PRIMARY_SURFACE_QUERIES if has_camera_rays else 0):
         service['surface'] = exact('surface')
     if interface['visibility_queries'] > 0:

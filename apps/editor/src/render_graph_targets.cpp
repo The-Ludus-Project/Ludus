@@ -4,6 +4,7 @@
 
 #include <ludus/content/render_graph_format/plan.h>
 
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -19,6 +20,8 @@ namespace
 {
 /// Sidecar schema written by render_graph_execution.encode_resource_names.
 constexpr int32 NAMES_VERSION = 1;
+/// Largest names sidecar read; the viewport admits packages of the same size.
+constexpr qsizetype MAXIMUM_NAMES_BYTES = qsizetype{16} * 1024 * 1024;
 constexpr int32 HEX_BASE = 16;
 constexpr int32 HEX_DIGITS_PER_BYTE = 2;
 
@@ -335,6 +338,41 @@ QJsonArray GetMergedGpuScopes(const renderer::RenderGraphExecutionReport& report
 QString GetTargetNamesPath(const QString& runtimePackagePath)
 {
     return runtimePackagePath + QStringLiteral(".resources.json");
+}
+
+QJsonObject ReadQueryProviders(const QString& runtimePackagePath, const QString& runtimeIdentity)
+{
+    QFile names(GetTargetNamesPath(runtimePackagePath));
+    if (runtimeIdentity.isEmpty() == true || names.open(QIODevice::ReadOnly) == false)
+    {
+        return {};
+    }
+    const QJsonObject root = QJsonDocument::fromJson(names.read(MAXIMUM_NAMES_BYTES)).object();
+    if (root.value(QStringLiteral("version")).toInt() != NAMES_VERSION ||
+        root.value(QStringLiteral("runtime_sha256")).toString() != runtimeIdentity)
+    {
+        return {};
+    }
+    return root.value(QStringLiteral("query_collections")).toObject();
+}
+
+QString DescribeQueryProviders(const QJsonObject& providers)
+{
+    const QJsonObject operations = providers.value(QStringLiteral("operations")).toObject();
+    QStringList roles;
+    for (const QString& role : operations.keys())
+    {
+        const QJsonObject operation = operations.value(role).toObject();
+        QStringList members;
+        for (const QJsonValueConstRef member : operation.value(QStringLiteral("providers")).toArray())
+        {
+            members.append(member.toString());
+        }
+        roles.append(
+            QStringLiteral("%1 %2 (%3)")
+                .arg(role, operation.value(QStringLiteral("id")).toString(), members.join(QStringLiteral(", "))));
+    }
+    return roles.join(QStringLiteral(" · "));
 }
 
 RenderGraphTargetCatalogue MakeTargetCatalogue(const renderer::RenderGraphPlan& plan,

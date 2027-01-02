@@ -106,6 +106,16 @@ struct RenderGraphTargetCatalogue final
 /// Path of the names sidecar the cooker writes beside a runtime package.
 [[nodiscard]] QString GetTargetNamesPath(const QString& runtimePackagePath);
 
+/// Query providers that the cook resolved for a runtime package: the sidecar's `query_collections` object, with each
+/// operation's providers and the kernels compiled for its callers.
+/// @param runtimeIdentity Hex SHA-256 of the package bytes in use. A sidecar of other bytes is not admitted.
+/// @return Empty when the package binds no query collection or has no matching sidecar.
+[[nodiscard]] QJsonObject ReadQueryProviders(const QString& runtimePackagePath, const QString& runtimeIdentity);
+
+/// One line for a ReadQueryProviders object, for example
+/// "blocker Visibility (TriangleBvh, Analytic) · surface Closest (TriangleBvh, Analytic)"; empty for an empty object.
+[[nodiscard]] QString DescribeQueryProviders(const QJsonObject& providers);
+
 /// Build the catalogue of a decoded plan. A names document is admitted only when it is version 1,
 /// names exactly the plan's resources with matching extents and kinds, and carries the same
 /// generation identity; otherwise NamesProblem says why and the numeric names are used.

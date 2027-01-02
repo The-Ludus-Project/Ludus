@@ -9823,7 +9823,10 @@ service with the declaration before it compiles shaders:
 | Ray pass with authored traversal, or without a scene interface | Not established for authored traversal; otherwise Opaque | Not established | Not established | Not established for authored traversal |
 
 A ray technique with the `Analytic`, `Voxel` or `Field` scene query provider also serves
-that class wherever the table says Opaque. A ray graph without the provider
+that class wherever the table says Opaque. In a graph whose camera hits come from a
+raster visibility buffer, such a ray pass serves the class as a surface and blocker.
+Whether it also merges the class into the camera hit depends on its shader, so its
+receiver service is *Not established* rather than missing. A ray graph without the provider
 accepts a World with such objects only when the Scene excludes the class from
 every role the graph traces.
 

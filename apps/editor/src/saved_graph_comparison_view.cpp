@@ -1,6 +1,7 @@
 #include "internal/saved_graph_comparison_view.h"
 
 #include "internal/graph_comparison_run.h"
+#include "internal/render_graph_targets.h"
 #include "internal/rendering_experiment.h"
 #include "internal/viewport_reference_capture.h"
 
@@ -256,6 +257,13 @@ void AddMetrics(QVBoxLayout& inoutLayout, const QJsonObject& row)
         if (bindingParts.isEmpty() == false)
         {
             AddText(inoutLayout, bindingParts.join(QStringLiteral(" · ")));
+        }
+        const QString providers = DescribeQueryProviders(bindings.value(QStringLiteral("queryProviders")).toObject());
+        if (providers.isEmpty() == false)
+        {
+            AddText(inoutLayout,
+                    QStringLiteral("Query providers: %1").arg(providers),
+                    QLatin1StringView("savedComparisonProviders"));
         }
     }
 

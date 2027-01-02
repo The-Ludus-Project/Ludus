@@ -11,6 +11,7 @@
 #include "internal/render_graph_capture_profile.h"
 #include "internal/render_graph_defaults.h"
 #include "internal/render_graph_document.h"
+#include "internal/render_graph_targets.h"
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
 
@@ -1078,12 +1079,17 @@ void RenderingExperimentRun::finishRow(const QString& state, const QString& mess
         {
             result.insert(QStringLiteral("cookedPackageSha256"), cookedPackageSha256);
         }
-        result.insert(QStringLiteral("bindings"),
-                      QJsonObject{
-                          {QStringLiteral("cookedPackageSha256"), cookedPackageSha256},
-                          {QStringLiteral("rayTraversal"), QStringLiteral("Raster")},
-                          {QStringLiteral("isCaptureProfile"), false},
-                      });
+        QJsonObject bindings{
+            {QStringLiteral("cookedPackageSha256"), cookedPackageSha256},
+            {QStringLiteral("rayTraversal"), QStringLiteral("Raster")},
+            {QStringLiteral("isCaptureProfile"), false},
+        };
+        const QJsonObject providers = ReadQueryProviders(mRaster.GetRenderedPackagePath(), cookedPackageSha256);
+        if (providers.isEmpty() == false)
+        {
+            bindings.insert(QStringLiteral("queryProviders"), providers);
+        }
+        result.insert(QStringLiteral("bindings"), bindings);
         result.insert(QStringLiteral("warmupSamples"), 0);
         if (mRaster.GetImage().isNull() == false)
         {
@@ -1113,6 +1119,7 @@ void RenderingExperimentRun::finishRow(const QString& state, const QString& mess
             {QStringLiteral("graphGeneration"), QString::fromLatin1(mGenerationIdentity.toHex())},
             {QStringLiteral("graphSourceSha256"), mGraphSourceSha256},
             {QStringLiteral("cookedPackageSha256"), cookedPackageSha256},
+            {QStringLiteral("bindings"), result.value(QStringLiteral("bindings"))},
             {QStringLiteral("environment"), mEnvironment},
         };
         mInputChanges = CompareExperimentProvenance(mParentManifest, currentWithPackage, mRepeatedRowId);

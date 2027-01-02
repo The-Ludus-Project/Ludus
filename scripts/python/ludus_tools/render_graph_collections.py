@@ -4,6 +4,7 @@ Membership is per role. Geometry, traversal ownership and the compiled kernel ar
 Only the known pure scene providers are admitted, so canonicalization can change visitation
 order without moving a side effect. Object counts never affect the specialization.
 """
+from . import render_graph_domains as domains
 from . import render_graph_ray as ray
 from . import render_graph_operation_plan as planning
 
@@ -98,10 +99,14 @@ def check_pass(plan, operation, interface, build):
         if role == 'boundary':
             continue
         members = service['classes']
+        collection = collections['surface' if role == 'receiver' else role]
         # Without an explicit exclusion a blocker must cover everything linked for surface queries and vice versa.
         required = intent.get(role, ray.query_provider_classes(interface['scene_query_providers']))
+        if service['quality'] == 'Unproved':
+            # Raster passes supply the mesh receivers of a shared primary hit; this collection adds the others.
+            members = ['Opaque', *ray.query_provider_classes(collection['providers'])]
+            required = [name for name in intent.get(role, ()) if name in domains.PROVIDER_CLASSES]
         missing = sorted(set(required) - set(members))
-        collection = collections['surface' if role == 'receiver' else role]
         build.require(not missing, 'SceneDomain', where + '/' + collection['id'],
                       f'missing {role} coverage for {", ".join(missing)}. Add the provider to '
                       f"{collection['id']} or declare the intended exclusions on the Scene")
@@ -174,8 +179,10 @@ def verify(package, build):
                 for role, service in item['scene_service'].items():
                     if role != 'boundary':
                         members = bindings['surface' if role == 'receiver' else role]['providers']
-                        build.require(service == {'classes': ray.query_provider_classes(members), 'quality': 'Exact'},
-                                      'Package', FIELD, repair)
+                        is_shared_primary = role == 'receiver' and 'visibility' in item
+                        expected = ({'classes': [], 'quality': 'Unproved'} if is_shared_primary else
+                                    {'classes': ray.query_provider_classes(members), 'quality': 'Exact'})
+                        build.require(service == expected, 'Package', FIELD, repair)
             else:
                 build.require(FIELD not in item, 'Package', FIELD, repair)
         check_budget(table['members'], len(package.get('operation_inventory', {}).get('specializations', {})),
