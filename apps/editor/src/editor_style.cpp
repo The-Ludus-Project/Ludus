@@ -1577,8 +1577,20 @@ void EditorStyle::drawControl(ControlElement element,
             const QRect textRect = subControlRect(CC_ComboBox, combo, SC_ComboBoxEditField, widgetOrNull);
             const QPalette::ColorGroup group = isEnabled == true ? QPalette::Active : QPalette::Disabled;
             const QColor nameColour = combo->palette.color(group, QPalette::ButtonText);
+            const QComboBox* comboWidgetOrNull = qobject_cast<const QComboBox*>(widgetOrNull);
+            const QString fieldName =
+                comboWidgetOrNull == nullptr ? QString() : comboWidgetOrNull->currentData(FIELD_NAME_ROLE).toString();
             painter->save();
-            DrawPathText(*painter, textRect, combo->currentText, nameColour, GetFolderColour(nameColour));
+            if (fieldName.isEmpty() == false)
+            {
+                // Choices that share a file name say which folder they are; the path rule would cut that first.
+                const QString qualifier = comboWidgetOrNull->currentData(FIELD_QUALIFIER_ROLE).toString();
+                DrawDocumentNameText(*painter, textRect, fieldName, qualifier, nameColour, GetFolderColour(nameColour));
+            }
+            else
+            {
+                DrawPathText(*painter, textRect, combo->currentText, nameColour, GetFolderColour(nameColour));
+            }
             painter->restore();
             return;
         }

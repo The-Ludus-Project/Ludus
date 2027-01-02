@@ -33,6 +33,8 @@ struct RenderGraphCaptureTarget final
     [[nodiscard]] bool operator==(const RenderGraphCaptureTarget& other) const = default;
     /// "Library#Configuration.output", as the capture window lists and reports it.
     [[nodiscard]] QString GetLabel() const;
+    /// "Configuration · output" of a root configuration, as GetLabel spells it after the graph path.
+    [[nodiscard]] QString GetRootOutputLabel() const;
 };
 
 /// Package-relative source paths and their bytes, ordered by path.

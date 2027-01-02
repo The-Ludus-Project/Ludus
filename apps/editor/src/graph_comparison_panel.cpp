@@ -2,6 +2,7 @@
 
 #include "design_tokens.h"
 #include "internal/captured_image_view.h"
+#include "internal/path_text.h"
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
@@ -144,6 +145,22 @@ void ConfigureCaption(QLabel& inoutLabel)
     inoutLabel.setTextInteractionFlags(Qt::TextSelectableByMouse);
 }
 
+/// The name a closed row shows for a saved project graph: its own folder, or the whole folder when another
+/// graph's folder ends in the same name. Every project graph has the same file name, so the folder tells them apart.
+QString GetGraphFolderName(const QVector<RenderGraphCaptureTarget>& targets, const QString& folder)
+{
+    const QString name = folder.section(QLatin1Char('/'), -1);
+    for (const RenderGraphCaptureTarget& target : targets)
+    {
+        if (target.ProjectFolder != folder &&
+            target.ProjectFolder.section(QLatin1Char('/'), -1).compare(name, Qt::CaseInsensitive) == 0)
+        {
+            return folder;
+        }
+    }
+    return name;
+}
+
 int32 FindMatchingTargetIndex(const QVector<RenderGraphCaptureTarget>& targets, const QString& configurationToken)
 {
     for (int32 index = 0; index < static_cast<int32>(targets.size()); ++index)
@@ -173,7 +190,7 @@ GraphComparisonPanel::GraphComparisonPanel(QWidget& inoutParent)
       mBaselineName(new QLabel(this)), mCount(new QLabel(this)), mGraphSamples(new QSpinBox(this)),
       mGraphBounces(new QSpinBox(this)), mAdvancedToggle(new QPushButton(QStringLiteral("Graph settings"), this)),
       mAdvanced(new QWidget(this)),
-      mExperimentToggle(new QPushButton(QStringLiteral("Experiment recipe & sweep"), this)),
+      mExperimentToggle(new QPushButton(QStringLiteral("Experiment recipe && sweep"), this)),
       mExperimentSection(new QWidget(this)),
       mPresetTraversal(new QPushButton(QStringLiteral("TriangleLoop vs ComputeBvh (3 poses)"), this)),
       mPoseList(new QListWidget(this)), mAddCurrentPose(new QPushButton(QStringLiteral("Add camera"), this)),
@@ -964,6 +981,12 @@ void GraphComparisonPanel::addCandidate(int32 targetIndex)
         target->addItem(output.IsRootConfiguration == false && mViewportFolder.isEmpty() == false
                             ? mViewportFolder + QLatin1Char('/') + output.GetLabel()
                             : output.GetLabel());
+        if (output.IsRootConfiguration == true && output.ProjectFolder.isEmpty() == false)
+        {
+            const int32 item = target->count() - 1;
+            target->setItemData(item, GetGraphFolderName(mTargets, output.ProjectFolder), FIELD_NAME_ROLE);
+            target->setItemData(item, output.GetRootOutputLabel(), FIELD_QUALIFIER_ROLE);
+        }
     }
     target->setCurrentIndex(targetIndex);
     actions->addWidget(target, 1);

@@ -25,6 +25,12 @@ namespace ludus::editor
 /// not set it are drawn as path text.
 inline constexpr int DOCUMENT_QUALIFIER_ROLE = Qt::UserRole + 64;
 
+/// Combo box item data roles for choices whose paths end in the same file name, such as the graphs of one
+/// project. A closed field without an icon draws this name and dimmed qualifier, elided as ElideDocumentName
+/// says, instead of the item's text. The item keeps its whole text for the open list, tooltip and accessibility.
+inline constexpr int FIELD_NAME_ROLE = Qt::UserRole + 65;
+inline constexpr int FIELD_QUALIFIER_ROLE = Qt::UserRole + 66;
+
 /// Split text at the last `/` (or `\`) into a folder part, including its separator, and a name.
 /// A text with no separator has an empty folder.
 void SplitPathText(const QString& text, QString& outFolder, QString& outName);

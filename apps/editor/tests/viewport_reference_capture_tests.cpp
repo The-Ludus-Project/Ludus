@@ -2,6 +2,7 @@
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "internal/captured_image_view.h"
 #    include "internal/celestial_time_lapse_window.h"
+#    include "internal/graph_comparison_panel.h"
 #    include "internal/preview_viewport.h"
 #    include "internal/viewport_object_interaction.h"
 #    include "internal/world_power_budget.h"
@@ -71,6 +72,10 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPaintDevice>
+#include <QPaintEngine>
+#include <QPainterPath>
+#include <QPixmap>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSaveFile>
@@ -3760,6 +3765,206 @@ TEST_CASE("Reference capture window keeps its settings in a column beside the im
     CHECK(modelOrNull->currentText() == QStringLiteral("Gaussian double slit"));
 #endif
 }
+
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+namespace
+{
+/// Keeps the text a widget paints, after any elision, and draws nothing.
+class PaintedTextEngine final : public QPaintEngine
+{
+public:
+    PaintedTextEngine() : QPaintEngine(QPaintEngine::AllFeatures) {}
+
+    bool begin(QPaintDevice*) override
+    {
+        return true;
+    }
+    bool end() override
+    {
+        return true;
+    }
+    void updateState(const QPaintEngineState&) override {}
+    void drawPath(const QPainterPath&) override {}
+    void drawPolygon(const QPointF*, int, PolygonDrawMode) override {}
+    void drawPixmap(const QRectF&, const QPixmap&, const QRectF&) override {}
+    void drawTextItem(const QPointF&, const QTextItem& item) override
+    {
+        mText += item.text();
+    }
+    [[nodiscard]] Type type() const override
+    {
+        return QPaintEngine::User;
+    }
+    [[nodiscard]] const QString& GetText() const noexcept
+    {
+        return mText;
+    }
+
+private:
+    QString mText;
+};
+
+/// A paint device of one widget's size that records its text.
+class PaintedTextDevice final : public QPaintDevice
+{
+public:
+    explicit PaintedTextDevice(const QWidget& widget) : mWidget(widget) {}
+
+    [[nodiscard]] QPaintEngine* paintEngine() const override
+    {
+        return &mEngine;
+    }
+    [[nodiscard]] const QString& GetText() const noexcept
+    {
+        return mEngine.GetText();
+    }
+
+protected:
+    [[nodiscard]] int metric(PaintDeviceMetric requested) const override
+    {
+        switch (requested)
+        {
+            case PdmWidth:
+                return mWidget.width();
+            case PdmHeight:
+                return mWidget.height();
+            case PdmDpiX:
+            case PdmPhysicalDpiX:
+                return mWidget.logicalDpiX();
+            case PdmDpiY:
+            case PdmPhysicalDpiY:
+                return mWidget.logicalDpiY();
+            case PdmDevicePixelRatio:
+                return 1;
+            case PdmDevicePixelRatioScaled:
+                return static_cast<int>(QPaintDevice::devicePixelRatioFScale());
+            default:
+                return QPaintDevice::metric(requested);
+        }
+    }
+
+private:
+    const QWidget& mWidget;
+    mutable PaintedTextEngine mEngine;
+};
+
+QString GetPaintedText(QWidget& inoutWidget)
+{
+    PaintedTextDevice device(inoutWidget);
+    inoutWidget.render(&device);
+    return device.GetText();
+}
+
+void WriteProjectFile(const QTemporaryDir& project, const QString& name, const QByteArray& bytes)
+{
+    const QString path = project.filePath(name);
+    REQUIRE(QDir().mkpath(QFileInfo(path).path()) == true);
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    REQUIRE(file.write(bytes) == bytes.size());
+}
+} // namespace
+
+TEST_CASE("Compared rows paint the folder of each project graph at the default window size",
+          "[editor][reference-capture][layout]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QByteArray graph = QByteArrayLiteral(R"({"id":"project.main","configurations":[{"id":"Default",
+        "nodes":[{"id":"color","kind":"Export","type":"ColorTexture"}]}]})");
+    // Every project graph has the same file name.
+    for (const char* folder : {"graphs/Main", "graphs/MyLighting"})
+    {
+        WriteProjectFile(project, QString::fromLatin1(folder) + QStringLiteral("/main.lurender.json"), graph);
+    }
+    RendererWorkspace workspace({});
+    workspace.SetProject(project.path(), 1);
+    ReferenceCaptureWindow window(nullptr);
+    ApplyWorkspaceStyle(&window);
+    GraphComparisonPanel* panelOrNull = window.findChild<GraphComparisonPanel*>(QStringLiteral("graphComparisonPanel"));
+    REQUIRE(panelOrNull != nullptr);
+    panelOrNull->Expand(workspace, nullptr);
+    QPushButton* addOrNull = panelOrNull->findChild<QPushButton*>(QStringLiteral("graphComparisonAddOutput"));
+    REQUIRE(addOrNull != nullptr);
+    addOrNull->click();
+    const QList<QComboBox*> rows = panelOrNull->findChildren<QComboBox*>(QStringLiteral("graphComparisonTarget"));
+    REQUIRE(rows.size() == 2);
+    window.show();
+    QCoreApplication::sendPostedEvents();
+    QApplication::processEvents();
+
+    const QStringList names{QStringLiteral("Main"), QStringLiteral("MyLighting")};
+    for (qsizetype index = 0; index < rows.size(); ++index)
+    {
+        QComboBox& row = *rows.at(index);
+        const QString label =
+            QStringLiteral("graphs/%1/main.lurender.json#Default · Final output").arg(names.at(index));
+        const int32 choice = row.findText(label);
+        REQUIRE(choice > 0);
+        row.setCurrentIndex(choice);
+        const QString painted = GetPaintedText(row);
+        CAPTURE(row.width(), painted.toStdString());
+        // The folder is whole and the configuration follows it; the tooltip has the rest.
+        CHECK(painted.startsWith(names.at(index) + QStringLiteral(" · Def")) == true);
+        CHECK(painted.contains(QStringLiteral("main.lurender")) == false);
+        CHECK(row.toolTip() == label);
+    }
+
+    // The ampersand is part of the label, not a mnemonic that disappears.
+    QPushButton* experimentOrNull =
+        panelOrNull->findChild<QPushButton*>(QStringLiteral("graphComparisonExperimentToggle"));
+    REQUIRE(experimentOrNull != nullptr);
+    CHECK(GetPaintedText(*experimentOrNull) == QStringLiteral("Experiment recipe & sweep"));
+    const QString capture = qEnvironmentVariable("LUDUS_EDITOR_GRAPH_ROWS_CAPTURE");
+    if (capture.isEmpty() == false)
+    {
+        REQUIRE(window.grab().save(capture) == true);
+    }
+}
+
+TEST_CASE("Compared rows paint the whole folder when two graphs share a folder name",
+          "[editor][reference-capture][layout]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const RenderGraphCaptureTarget main{QStringLiteral("main.lurender.json"),
+                                        QStringLiteral("Default"),
+                                        {},
+                                        true,
+                                        QStringLiteral("graphs/Main")};
+    RenderGraphCaptureTarget other = main;
+    other.ProjectFolder = QStringLiteral("trial/Main");
+    ExperimentRecipe recipe;
+    for (const RenderGraphCaptureTarget& target : {main, other})
+    {
+        ExperimentOutputSpec output;
+        output.HasSavedTarget = true;
+        output.Target = target;
+        recipe.Outputs.append(output);
+    }
+    WriteProjectFile(project,
+                     QStringLiteral("graphs/Main/main.lurender.json"),
+                     QByteArrayLiteral(R"({"id":"project.main","configurations":[{"id":"Default"}]})"));
+    RendererWorkspace workspace({});
+    workspace.SetProject(project.path(), 1);
+    ReferenceCaptureWindow window(nullptr);
+    ApplyWorkspaceStyle(&window);
+    GraphComparisonPanel* panelOrNull = window.findChild<GraphComparisonPanel*>(QStringLiteral("graphComparisonPanel"));
+    REQUIRE(panelOrNull != nullptr);
+    panelOrNull->Expand(workspace, nullptr);
+    panelOrNull->ApplyRecipe(recipe);
+    window.show();
+    QCoreApplication::sendPostedEvents();
+    QApplication::processEvents();
+    QComboBox* lastOrNull = nullptr;
+    for (QComboBox* row : panelOrNull->findChildren<QComboBox*>(QStringLiteral("graphComparisonTarget")))
+    {
+        lastOrNull = row->currentText().startsWith(other.ProjectFolder) == true ? row : lastOrNull;
+    }
+    REQUIRE(lastOrNull != nullptr);
+    CHECK(GetPaintedText(*lastOrNull).startsWith(other.ProjectFolder + QStringLiteral(" · ")) == true);
+}
+#endif
 
 TEST_CASE("Reference capture exposes one preview for a single image", "[editor][reference-capture]")
 {

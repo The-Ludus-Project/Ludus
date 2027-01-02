@@ -7053,7 +7053,11 @@ Save the original and edited graphs in separate folders, such as
    in the viewport toolbar and keep **RT1 reference** as the baseline.
 2. Select the saved output from `graphs/Main` in the first row. Choose
    **Add graph output** and select the matching output from `graphs/MyLighting`.
-   Check the folder, configuration and colour export on each row.
+   Each row starts with its graph's folder, such as **Main** or **MyLighting**.
+   Point at a row to check its whole path, configuration and colour export.
+
+   ![Compare with… listing Main and MyLighting, each followed by its configuration and output](../assets/editor/compare-graph-rows.png)
+
 3. Choose **Capture** once. Both rows use the same World, camera, image size
    and reference. For raster outputs, leave **Graph settings** on **Automatic**
    to measure the display frames.
@@ -8147,6 +8151,10 @@ Text that does not fit is cut where it costs the least, and never silently:
   have the whole path.
 - **Combo boxes** draw their current text with the same elision, never a cut
   mid-word, and ask for a width that holds their longest item.
+  Choices that differ only in their folder follow the document name rule
+  instead: a **Compare with…** row reads "MyLighting · Default · Final output".
+  If two graph folders share a name, a row shows the whole folder. The open
+  list and the tooltip keep the full path.
   The Code tab's Shader context field reads from the start of the name and ends
   in an ellipsis while it is not in use, whatever the name's length; focusing it
   shows the text itself, from its start, to select and copy. Its tooltip holds

@@ -13,8 +13,13 @@ QString RenderGraphCaptureTarget::GetLabel() const
     {
         return QStringLiteral("%1#%2.%3").arg(path, Configuration, Output);
     }
-    return QStringLiteral("%1#%2 · %3")
-        .arg(path, Configuration, Output.isEmpty() == true ? QStringLiteral("Final output") : Output);
+    return path + QLatin1Char('#') + GetRootOutputLabel();
+}
+
+QString RenderGraphCaptureTarget::GetRootOutputLabel() const
+{
+    return QStringLiteral("%1 · %2").arg(Configuration,
+                                         Output.isEmpty() == true ? QStringLiteral("Final output") : Output);
 }
 
 QVector<RenderGraphCaptureTarget> ListCaptureTargets(const RenderGraphSourceBytes& files, const QString& rootGraph)
