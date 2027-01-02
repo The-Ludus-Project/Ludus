@@ -269,6 +269,7 @@ bool IsSamePlacedScene(const RenderScene& derived, const RenderScene& cooked) no
     {
         if (left.Lights[i].SourceId != right.Lights[i].SourceId ||
             AreBitwiseEqual(left.Lights[i].PositionWorld, right.Lights[i].PositionWorld) == false ||
+            left.Lights[i].AngularRadiusRadians != right.Lights[i].AngularRadiusRadians ||
             AreBitwiseEqual(left.Lights[i].IntensityRgb, right.Lights[i].IntensityRgb) == false)
         {
             return false;

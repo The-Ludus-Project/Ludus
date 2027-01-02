@@ -2,6 +2,7 @@
 #include <ludus/content/scene_cook/scene_assets.h>
 
 #include "asset_store.h"
+#include "bundle_trailers.h"
 #include "file_digests.h"
 #include "importers/front_end_support.h"
 #include "native_files.h"
@@ -1337,12 +1338,16 @@ void AppendSourceId(ByteWriter& inoutWriter, uint64 id) noexcept
     return true;
 }
 
-[[nodiscard]] bool ValidateLightingPayload(std::span<const uint8> bytes, Failure& inoutFailure) noexcept
+/// Validate a lighting payload: the records a bundle of `version` stores after its objects.
+[[nodiscard]] bool ValidateLightingPayload(std::span<const uint8> bytes, uint32 version, Failure& inoutFailure) noexcept
 {
     BundleReader reader(bytes);
     constexpr usize HEADER_INTEGERS = 4;
     constexpr usize LIGHT_INTEGERS = 4;
     constexpr usize LIGHT_FLOATS = 12;
+    // LightRecord::Flags among the integers, and LightRecord::PositionWorld after the three intensity values.
+    constexpr usize LIGHT_FLAGS_INTEGER = 3;
+    constexpr usize LIGHT_POSITION_FLOAT = 3;
     foundation::StaticArray<uint32, HEADER_INTEGERS> header{};
     foundation::StaticArray<float64, RGB_COMPONENTS> environment{};
     if (reader.ReadIntegers({header.GetData(), header.GetSize()}, inoutFailure) == false ||
@@ -1378,15 +1383,23 @@ void AppendSourceId(ByteWriter& inoutWriter, uint64 id) noexcept
             return false;
         }
         const uint64 id = uint64{integers[0]} | (uint64{integers[1]} << 32);
-        if (id == 0 || integers[2] > format::LIGHT_SPOT || (integers[3] & ~format::LIGHT_ENABLED) != 0 ||
-            values[0] < 0 || values[1] < 0 || values[2] < 0 ||
-            values[0] > static_cast<float64>(format::MAX_LIGHT_INTENSITY) ||
+        if (id == 0 || integers[2] > format::LIGHT_SPOT ||
+            format::AreLightFlagsValid(version, integers[2], integers[LIGHT_FLAGS_INTEGER]) == false || values[0] < 0 ||
+            values[1] < 0 || values[2] < 0 || values[0] > static_cast<float64>(format::MAX_LIGHT_INTENSITY) ||
             values[1] > static_cast<float64>(format::MAX_LIGHT_INTENSITY) ||
             values[2] > static_cast<float64>(format::MAX_LIGHT_INTENSITY) ||
             (values[6] == 0 && values[7] == 0 && values[8] == 0) || values[9] < .01 || values[9] > 1000000 ||
             values[10] <= -1 || values[10] > 1 || values[11] <= -1 || values[11] >= values[10])
         {
             return inoutFailure.FailInvalid("Invalid authored analytic light");
+        }
+        // The position of a light with an angular size holds its radius (format::LIGHT_ANGULAR_RADIUS).
+        if ((integers[LIGHT_FLAGS_INTEGER] & format::LIGHT_ANGULAR_RADIUS) != 0 &&
+            (values[LIGHT_POSITION_FLOAT] <= 0 ||
+             values[LIGHT_POSITION_FLOAT] > static_cast<float64>(format::MAX_LIGHT_ANGULAR_RADIUS_RADIANS) ||
+             values[LIGHT_POSITION_FLOAT + 1] != 0 || values[LIGHT_POSITION_FLOAT + 2] != 0))
+        {
+            return inoutFailure.FailInvalid("Invalid angular radius of an authored directional light");
         }
         for (usize j = 0; j < i; ++j)
         {
@@ -2179,8 +2192,20 @@ struct BundleParts final
     }
     if (format::HasAnalyticSurfaces(version) == true)
     {
-        // Only a composed World carries them; the content closure has no artifact for a surface without a mesh.
-        return inoutFailure.FailInvalid("Cooked scene has analytic surfaces: author them in the World instead");
+        // Only a composed World fills these tables; the content closure has no artifact for a surface without a mesh.
+        const usize trailerBytes = GetEmptySceneTrailerBytes(version);
+        if (data.size() < trailerBytes)
+        {
+            return inoutFailure.FailInvalid("Cooked scene ends before its trailing tables");
+        }
+        for (const uint8 byte : data.last(trailerBytes))
+        {
+            if (byte != 0)
+            {
+                return inoutFailure.FailInvalid(
+                    "Cooked scene has analytic surfaces or foliage: author them in the World instead");
+            }
+        }
     }
     const format::BundleLimits& limits =
         version >= format::VERSION_5 ? importLimits : format::RESIDENT_REFERENCE_LIMITS;
@@ -2259,14 +2284,19 @@ struct BundleParts final
     if (format::HasLightingRecords(version) == true)
     {
         const usize start = reader.GetOffset();
-        const std::span<const uint8> lighting = data.subspan(start);
-        if (ValidateLightingPayload(lighting, inoutFailure) == false)
+        const usize trailerBytes = GetEmptySceneTrailerBytes(version);
+        if (data.size() - start < trailerBytes)
+        {
+            return inoutFailure.FailInvalid("Cooked scene ends before its trailing tables");
+        }
+        const std::span<const uint8> lighting = data.subspan(start, data.size() - start - trailerBytes);
+        if (ValidateLightingPayload(lighting, version, inoutFailure) == false)
         {
             return false;
         }
         outParts.Lighting = {lighting.data(), lighting.size()};
         std::span<const uint8> consumed;
-        if (reader.Take(lighting.size(), consumed, inoutFailure) == false)
+        if (reader.Take(lighting.size() + trailerBytes, consumed, inoutFailure) == false)
         {
             return false;
         }
@@ -2743,7 +2773,7 @@ AssembleLighting(std::string_view root, const Document& closure, Array<uint8>& o
         LightingPart part;
         part.Identity = closure.Tree.GetKey(closure.Root, i);
         if (ReadArtifact(root, closure, part.Identity, MAX_ASSET_BYTES, part.Bytes, inoutFailure) == false ||
-            ValidateLightingPayload(GetSpan(part.Bytes), inoutFailure) == false)
+            ValidateLightingPayload(GetSpan(part.Bytes), format::VERSION_27, inoutFailure) == false)
         {
             return false;
         }
@@ -2871,6 +2901,22 @@ AssembleLighting(std::string_view root, const Document& closure, Array<uint8>& o
         }
     }
     return writer.IsOk() == true ? true : inoutFailure.FailOutOfMemory();
+}
+
+/// True when an assembled lighting payload holds a light with an angular size, which LUSCN stores from version 27.
+[[nodiscard]] bool HasAngularLight(const Array<uint8>& lighting) noexcept
+{
+    const uint32 count = lighting.IsEmpty() == true ? 0 : DecodeUint32(lighting.GetData() + sizeof(uint32));
+    for (usize i = 0; i < count; ++i)
+    {
+        const usize record = sizeof(format::LightingRecord) + i * sizeof(format::LightRecord);
+        const uint32 flags = DecodeUint32(lighting.GetData() + record + offsetof(format::LightRecord, Flags));
+        if ((flags & format::LIGHT_ANGULAR_RADIUS) != 0)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// Replace a source record's scattering and reflectance with a created material. The reflectance scales the base
@@ -3180,10 +3226,15 @@ struct MaterialVariant final
             }
         }
     }
+    Array<uint8> lighting;
+    if (AssembleLighting(root, closure, lighting, inoutFailure) == false)
+    {
+        return false;
+    }
     // Version 6 assembles tangent-framed mesh parts or materials with surface/emission
     // maps; older mesh parts then gain absent (zero) tangents.
-    bool isVersion7 = false;
-    uint32 typedVersion = format::VERSION_7;
+    bool isVersion7 = HasAngularLight(lighting);
+    uint32 typedVersion = isVersion7 == true ? format::VERSION_27 : format::VERSION_7;
     for (const Document& description : descriptions)
     {
         const JsonIndex source = description.Tree.GetMember(description.Root, "source_material");
@@ -3278,11 +3329,6 @@ struct MaterialVariant final
         return inoutFailure.FailInvalid(
             "Scene exceeds 256 meshes/materials/textures or 1024 objects; no partial viewport publication");
     }
-    Array<uint8> lighting;
-    if (AssembleLighting(root, closure, lighting, inoutFailure) == false)
-    {
-        return false;
-    }
     bool isVersion3 = isVersion5 == true || lighting.IsEmpty() == false;
     // Any indexed (version 4) mesh selects version 4: version 3 meshes then drop
     // their stored bake coordinates, which version 4 consumers derive instead.
@@ -3320,6 +3366,7 @@ struct MaterialVariant final
         {
             bundleBytes += format::CLIFF_REPEAT_BYTES;
         }
+        bundleBytes += GetTerrainLayerBytes(typedVersion);
         // A version 19 bundle stores a ConductorSpectrumRecord after every rough conductor. Material definitions and
         // coating overrides can change a variant's model, so count each variant as an upper bound.
         if (isVersion7 == true && typedVersion >= format::VERSION_19)
@@ -3327,6 +3374,7 @@ struct MaterialVariant final
             bundleBytes += format::CONDUCTOR_SPECTRUM_RECORD_BYTES;
         }
     }
+    bundleBytes += GetEmptySceneTrailerBytes(typedVersion);
     if (isVersion3 == true && lighting.IsEmpty() == true)
     {
         bundleBytes += sizeof(format::LightingRecord);
@@ -3628,6 +3676,7 @@ struct MaterialVariant final
             {
                 writer.AppendFloat32(static_cast<float64>(variant.CliffRepeatMetres));
             }
+            AppendAbsentTerrainLayers(version, writer);
         }
     }
     for (const std::string_view identity : meshes)
@@ -3772,6 +3821,7 @@ struct MaterialVariant final
         {
             writer.AppendBytes(GetSpan(lighting));
         }
+        AppendEmptySceneTrailers(version, writer);
     }
     if (writer.HasOverflowed() == true)
     {
@@ -4252,17 +4302,24 @@ struct PreparedImport final
 constexpr std::string_view IMPORT_OPTIONS_KEY = "import_options";
 /// Import-options member holding AssetOptions::EnvironmentFile; absent for source lighting.
 constexpr std::string_view ENVIRONMENT_OPTION_KEY = "environment_file";
+/// Import-options member, always true, of an import with AssetOptions::ShouldSeparateSun; absent otherwise.
+constexpr std::string_view SEPARATE_SUN_OPTION_KEY = "separate_environment_sun";
 /// Response member describing what a glTF import does with each entity.
 constexpr std::string_view IMPORT_PLAN_KEY = "import_plan";
 
 /// The canonical import options of `options`: {"environment_file": name} with a chosen
-/// environment, {} for source lighting. Check inoutTree.IsOk() for allocation failure.
+/// environment, {} for source lighting, each with "separate_environment_sun" when selected. Check inoutTree.IsOk() for
+/// allocation failure.
 [[nodiscard]] JsonIndex AddImportOptions(JsonTree& inoutTree, const AssetOptions& options) noexcept
 {
     const JsonIndex importOptions = inoutTree.AddObject();
     if (options.EnvironmentFile.empty() == false)
     {
         inoutTree.SetMember(importOptions, ENVIRONMENT_OPTION_KEY, inoutTree.AddString(options.EnvironmentFile));
+    }
+    if (options.ShouldSeparateSun == true)
+    {
+        inoutTree.SetMember(importOptions, SEPARATE_SUN_OPTION_KEY, inoutTree.AddBoolean(true));
     }
     return importOptions;
 }
@@ -4291,7 +4348,9 @@ struct RecordedImportOptions
         return true;
     }
     const JsonIndex environment = catalog.GetMember(outRecorded.Options, ENVIRONMENT_OPTION_KEY);
+    const JsonIndex separateSun = catalog.GetMember(outRecorded.Options, SEPARATE_SUN_OPTION_KEY);
     if (catalog.GetKind(outRecorded.Options) != JsonKind::Object ||
+        (separateSun != NO_JSON_NODE && catalog.GetKind(separateSun) != JsonKind::Boolean) ||
         (environment != NO_JSON_NODE && catalog.GetKind(environment) != JsonKind::String))
     {
         return inoutFailure.FailInvalid("Invalid recorded import options");
@@ -5131,6 +5190,7 @@ using RoutedCook = CachedSceneCook;
     importOptions.IsDryRun = isDryRun;
     importOptions.JobsOrNull = options.JobsOrNull;
     importOptions.EnvironmentFile = options.EnvironmentFile;
+    importOptions.ShouldSeparateSun = options.ShouldSeparateSun;
     importOptions.ShouldDeferApertures = options.ShouldDeferApertures;
     importOptions.SeparateNodeKeys = {separateNodeKeys.GetData(), separateNodeKeys.GetSize()};
     BestEffortResult imported;
@@ -5167,6 +5227,10 @@ using RoutedCook = CachedSceneCook;
     if (options.EnvironmentFile.empty() == false)
     {
         tree.SetMember(root, "environment_file", tree.AddString(options.EnvironmentFile));
+    }
+    if (options.ShouldSeparateSun == true)
+    {
+        tree.SetMember(root, SEPARATE_SUN_OPTION_KEY, tree.AddBoolean(true));
     }
     HexDigest bundleDigest;
     ComputeHexDigest(GetSpan(imported.Bundle), bundleDigest);
@@ -5209,7 +5273,15 @@ using RoutedCook = CachedSceneCook;
         return inoutFailure.Fail(AssetErrorCode::UnsupportedScene,
                                  "Explicit environments require a best-effort scene entry");
     }
-    if (options.CookOrNull != nullptr || entry.empty() == true || entry == REFERENCE_ENTRY)
+    if (options.ShouldSeparateSun == true && (options.CookOrNull != nullptr || entry.empty() == true))
+    {
+        return inoutFailure.Fail(AssetErrorCode::UnsupportedScene,
+                                 "Separating the environment's sun requires a scene entry: choose the scene file "
+                                 "instead of its folder");
+    }
+    // The frozen profile stores no analytic light, so a separated Sun takes the best-effort route at once.
+    const bool isFrozenCandidate = entry.empty() == true || entry == REFERENCE_ENTRY;
+    if (options.CookOrNull != nullptr || (isFrozenCandidate == true && options.ShouldSeparateSun == false))
     {
         CookError cookError;
         const bool isCooked = options.CookOrNull != nullptr
@@ -5239,7 +5311,7 @@ using RoutedCook = CachedSceneCook;
 }
 
 /// Approval token: hash canonical inputs, followed by the canonical selected
-/// environment string when present. Source-only imports retain their legacy token.
+/// environment string and the separated-Sun option when present. Source-only imports retain their legacy token.
 [[nodiscard]] bool
 ComputeSourceDigest(const JsonTree& manifest, JsonIndex root, HexDigest& outHex, Failure& inoutFailure) noexcept
 {
@@ -5263,6 +5335,15 @@ ComputeSourceDigest(const JsonTree& manifest, JsonIndex root, HexDigest& outHex,
         }
         ByteWriter writer(bytes);
         writer.AppendBytes(GetSpan(environmentBytes));
+        if (writer.IsOk() == false)
+        {
+            return inoutFailure.FailOutOfMemory();
+        }
+    }
+    if (manifest.GetMember(root, SEPARATE_SUN_OPTION_KEY) != NO_JSON_NODE)
+    {
+        ByteWriter writer(bytes);
+        writer.Append(SEPARATE_SUN_OPTION_KEY);
         if (writer.IsOk() == false)
         {
             return inoutFailure.FailOutOfMemory();
@@ -6266,6 +6347,8 @@ bool ReadStoredImportOptions(std::string_view root,
     {
         return failure.FailOutOfMemory();
     }
+    const JsonIndex separateSun = catalog.Tree.GetMember(recorded.Options, SEPARATE_SUN_OPTION_KEY);
+    stored.ShouldSeparateSun = separateSun != NO_JSON_NODE && catalog.Tree.GetNode(separateSun).IsTrue == true;
     if (stored.EnvironmentFile.IsEmpty() == false)
     {
         // A missing, escaping or unresolvable image all mean the stored choice cannot be reused.

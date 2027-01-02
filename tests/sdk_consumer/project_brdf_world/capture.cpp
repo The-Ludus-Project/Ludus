@@ -280,6 +280,7 @@ renderer::DirectLight MakeDirectLight(const resources::SceneLight& source) noexc
     light.Range = source.Range;
     light.InnerCos = source.InnerCos;
     light.OuterCos = source.OuterCos;
+    light.AngularRadiusRadians = source.AngularRadiusRadians;
     return light;
 }
 

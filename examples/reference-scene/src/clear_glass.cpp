@@ -172,6 +172,7 @@ bool BuildWorldBinding(const resources::SceneDefinition& scene, WorldBinding& ou
         light.Range = source.Range;
         light.InnerCos = source.InnerCos;
         light.OuterCos = source.OuterCos;
+        light.AngularRadiusRadians = source.AngularRadiusRadians;
         if (outBinding.Lights.TryAdd(light) == false)
         {
             return false;

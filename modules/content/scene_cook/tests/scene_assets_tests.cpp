@@ -2402,6 +2402,135 @@ TEST_CASE("Reimport starts from the stored import options and reproduces the art
     std::filesystem::remove_all(work, ignored);
 }
 
+namespace
+{
+constexpr uint32 SUN_SKY_WIDTH = 512;
+constexpr uint32 SUN_SKY_HEIGHT = 256;
+/// The texel that holds the whole sun, counted from the top row.
+constexpr uint32 SUN_ROW = 64;
+constexpr uint32 SUN_COLUMN = 100;
+
+/// Write a constant sky as a PFM with a one-texel sun of the given radiance.
+void WriteSunSky(const std::filesystem::path& path, float32 sunRadiance)
+{
+    std::ofstream stream(path, std::ios::binary);
+    stream << "PF\n" << SUN_SKY_WIDTH << " " << SUN_SKY_HEIGHT << "\n-1\n";
+    // PFM rows run from the bottom up.
+    for (uint32 row = SUN_SKY_HEIGHT; row-- > 0;)
+    {
+        for (uint32 column = 0; column < SUN_SKY_WIDTH; ++column)
+        {
+            const float32 radiance = row == SUN_ROW && column == SUN_COLUMN ? sunRadiance : 1;
+            const StaticArray<float32, 3> rgb{{radiance, radiance, radiance}};
+            stream.write(reinterpret_cast<const char*>(rgb.GetData()), rgb.GetSize() * sizeof(rgb[0]));
+        }
+    }
+}
+} // namespace
+
+TEST_CASE("A separated environment sun survives import, save, assembly and reimport",
+          "[scene_assets][environment][reimport]")
+{
+    constexpr float32 SUN_RADIANCE = 100000;
+    const std::filesystem::path work = MakeWorkDirectory();
+    const std::filesystem::path project = work / "project";
+    const std::filesystem::path source = work / "source";
+    std::filesystem::create_directories(project);
+    std::filesystem::copy(std::filesystem::path(LUDUS_SCENE_IMPORT_FIXTURES_DIR) / "gltf/instanced",
+                          source,
+                          std::filesystem::copy_options::recursive);
+    WriteSunSky(source / "sky.pfm", SUN_RADIANCE);
+    const std::string root = project.string();
+    const std::string sourceText = source.string();
+    SequentialUuids counter;
+    UuidSource uuids{&SequentialUuids::Generate, &counter};
+    AssetOptions options;
+    options.UuidsOrNull = &uuids;
+    options.SourceEntry = "scene.gltf";
+    options.EnvironmentFile = "sky.pfm";
+    AssetError error;
+    Array<uint8> created;
+    REQUIRE(CreateLevel("Sun", options, created, error) == true);
+
+    // The preview names the light it would add, and its digest also covers the option.
+    EditorSceneRequest request;
+    request.Root = root;
+    request.Source = sourceText;
+    request.Level = ToSpan(created);
+    request.Operation = EditorSceneOperation::PreviewImport;
+    EditorSceneResult preview;
+    REQUIRE(OperateEditorScene(request, options, preview, error) == true);
+    const std::string plainDigest = GetResponseMember(preview.Response, "source_digest");
+    options.ShouldSeparateSun = true;
+    REQUIRE(OperateEditorScene(request, options, preview, error) == true);
+    CHECK(GetResponseMember(preview.Response, "source_digest") != plainDigest);
+    CHECK(GetResponseMember(preview.Response, "import_options") ==
+          "{\"environment_file\":\"sky.pfm\",\"separate_environment_sun\":true}\n");
+    CHECK(GetResponseMember(preview.Response, "report").find(R"("outcome":"separated")") != std::string::npos);
+
+    Array<uint8> first;
+    const bool isImported = ImportScene(root, sourceText, ToSpan(created), options, first, error);
+    INFO(Describe(error));
+    REQUIRE(isImported == true);
+    const std::map<std::string, std::string> firstKeys = ReadArtifactKeys(root);
+    const auto assemble = [&](const Array<uint8>& level, ludus::resources::SceneDefinition& outScene) {
+        Array<uint8> bundle;
+        const bool isAssembled = AssembleLevel(root, ToSpan(level), {}, bundle, error);
+        INFO(Describe(error));
+        REQUIRE(isAssembled == true);
+        REQUIRE(ludus::resources::SceneDefinition::Decode(bundle.GetData(), bundle.GetSize(), outScene) ==
+                ludus::resources::Status::Ok);
+    };
+    // The source file has two lights of its own; the separated sun follows them.
+    constexpr usize SOURCE_LIGHTS = 2;
+    ludus::resources::SceneDefinition scene;
+    assemble(first, scene);
+    REQUIRE(scene.Lights.GetSize() == SOURCE_LIGHTS + 1);
+    const ludus::resources::SceneLight sun = scene.Lights[SOURCE_LIGHTS];
+    CHECK(sun.Kind == ludus::resources::SceneLightKind::Directional);
+    CHECK(sun.IsEnabled == true);
+    CHECK(sun.AngularRadiusRadians > 0);
+    CHECK(sun.DirectionWorld.Y < 0);
+    REQUIRE(scene.Environment.Pixels.GetSize() == usize{SUN_SKY_WIDTH} * SUN_SKY_HEIGHT);
+    CHECK(scene.Environment.Pixels[usize{SUN_ROW} * SUN_SKY_WIDTH + SUN_COLUMN] == scene.Environment.Pixels[0]);
+
+    // Reimporting with the stored options rebuilds the same artifacts and the same light.
+    StoredImportOptions stored;
+    REQUIRE(ReadStoredImportOptions(root, sourceText, options, stored, error) == true);
+    CHECK(stored.State == StoredImportOptionsState::Recorded);
+    CHECK(stored.ShouldSeparateSun == true);
+    AssetOptions reimport;
+    reimport.UuidsOrNull = &uuids;
+    reimport.SourceEntry = "scene.gltf";
+    reimport.EnvironmentFile = stored.EnvironmentFile.GetView();
+    reimport.ShouldSeparateSun = stored.ShouldSeparateSun;
+    Array<uint8> second;
+    REQUIRE(ImportScene(root, sourceText, ToSpan(first), reimport, second, error) == true);
+    CHECK(ReadArtifactKeys(root) == firstKeys);
+    assemble(second, scene);
+    REQUIRE(scene.Lights.GetSize() == SOURCE_LIGHTS + 1);
+    CHECK(scene.Lights[SOURCE_LIGHTS].SourceId == sun.SourceId);
+
+    // Turning the option off restores the whole sky and removes the light.
+    reimport.ShouldSeparateSun = false;
+    Array<uint8> third;
+    REQUIRE(ImportScene(root, sourceText, ToSpan(second), reimport, third, error) == true);
+    assemble(third, scene);
+    CHECK(scene.Lights.GetSize() == SOURCE_LIGHTS);
+    CHECK(scene.Environment.Pixels[usize{SUN_ROW} * SUN_SKY_WIDTH + SUN_COLUMN].X * scene.Environment.Rgb.X ==
+          SUN_RADIANCE);
+    REQUIRE(ReadStoredImportOptions(root, sourceText, options, stored, error) == true);
+    CHECK(stored.ShouldSeparateSun == false);
+
+    // A whole-folder import has no scene entry whose lighting could change.
+    options.SourceEntry = {};
+    options.EnvironmentFile = {};
+    CHECK(ImportScene(root, sourceText, ToSpan(third), options, second, error) == false);
+    CHECK(error.Code == AssetErrorCode::UnsupportedScene);
+    std::error_code ignored;
+    std::filesystem::remove_all(work, ignored);
+}
+
 TEST_CASE("A confirmed import must match the approved preview", "[scene_assets]")
 {
     const std::filesystem::path work = MakeWorkDirectory();

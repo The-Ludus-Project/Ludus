@@ -462,13 +462,14 @@ bool LevelWorkspace::ImportPreviewedInto(const QJsonObject& level, const QString
     Level_ = level;
     return ImportPreviewed(source);
 }
-bool LevelWorkspace::SetImportEnvironmentFile(const QString& file)
+bool LevelWorkspace::SetImportEnvironment(const QString& file, bool shouldSeparateSun)
 {
     if (Busy_ == true || isOperationActive() == true)
     {
         return false;
     }
     mImportEnvironmentFile = file;
+    mShouldSeparateSun = shouldSeparateSun;
     ExpectedSourceDigest_.clear();
     ImportPreview_ = {};
     return true;
@@ -477,6 +478,7 @@ void LevelWorkspace::ClearImportState()
 {
     PreviewSource_.clear();
     mImportEnvironmentFile.clear();
+    mShouldSeparateSun = false;
     ImportPreview_ = {};
     ImportReports_ = {};
     PendingImportReports_ = {};
@@ -635,8 +637,9 @@ bool LevelWorkspace::Run(const SceneOperationRequest& request)
     {
         QByteArray Entry;
         QByteArray Environment;
+        bool ShouldSeparateSun = false;
     };
-    const SceneImportInputs files{SourceEntry_.toUtf8(), mImportEnvironmentFile.toUtf8()};
+    const SceneImportInputs files{SourceEntry_.toUtf8(), mImportEnvironmentFile.toUtf8(), mShouldSeparateSun};
     QByteArray expectedSource = kind == EditorSceneOperation::Import ? ExpectedSourceDigest_.toUtf8() : QByteArray();
     QByteArray digest = expected.isString() ? expected.toString().toUtf8() : QByteArray();
     QByteArray catalog = kind == EditorSceneOperation::CommitImport ? CandidateCatalog_ : QByteArray();
@@ -705,6 +708,7 @@ bool LevelWorkspace::Run(const SceneOperationRequest& request)
         options.EntropyOrNull = &entropy;
         options.SourceEntry = ToView(files.Entry);
         options.EnvironmentFile = ToView(files.Environment);
+        options.ShouldSeparateSun = files.ShouldSeparateSun;
         options.ShouldDeferApertures = shouldDeferApertures;
         options.ExpectedSourceDigest = ToView(expectedSource);
         options.JobsOrNull = mHasImportJobs == true ? &mImportJobs : nullptr;

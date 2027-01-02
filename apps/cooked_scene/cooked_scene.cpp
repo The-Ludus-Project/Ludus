@@ -244,6 +244,7 @@ bool CookedSceneInputs::Build(const resources::SceneDefinition& scene,
         light.Range = source.Range;
         light.InnerCos = source.InnerCos;
         light.OuterCos = source.OuterCos;
+        light.AngularRadiusRadians = source.AngularRadiusRadians;
         for (const uint64 unshadowedId : rasterUnshadowedLightIds)
         {
             if (unshadowedId == light.SourceId)

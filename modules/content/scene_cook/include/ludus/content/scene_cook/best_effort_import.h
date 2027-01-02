@@ -102,8 +102,8 @@ inline constexpr uint32 IMPORT_REPORT_SCHEMA = 1;
 /// @brief Options for the best-effort importers.
 struct BestEffortOptions final
 {
-    /// Parse and plan only: no image decoding and no bundle. The report is complete
-    /// except for texture sizes, and BestEffortResult::Bundle stays empty.
+    /// Parse and plan only: no image decoding, except for ShouldSeparateSun, and no bundle. The report is
+    /// complete except for texture sizes, and BestEffortResult::Bundle stays empty.
     bool IsDryRun = false;
     /// Optional caller-owned job system on which texture images are decoded in parallel;
     /// nullptr decodes them one at a time on the calling thread.
@@ -124,6 +124,13 @@ struct BestEffortOptions final
     /// Linear HDR energy is retained with a bounded texture and radiance multiplier;
     /// +Y is north, longitude zero is +X, increasing longitude turns toward +Z.
     std::string_view EnvironmentFile;
+    /// Separate a dominant compact peak of the HDR environment, chosen or authored, into an enabled directional
+    /// light: its direction is the radiance-weighted centroid of the removed texels, its RGB illuminance their
+    /// radiance integral and its angular radius that of their solid angle. The texels take the surrounding sky, so
+    /// the light plus the residual environment keep the original energy. An environment without such a peak, or
+    /// whose capture clipped the sun, stays unchanged and the report gives the reason. A dry run then decodes the
+    /// environment so that its report shows the result.
+    bool ShouldSeparateSun = false;
     /// Leave Ludus scene source `aperture` objects out of the bundle, each with an
     /// APERTURE_DEFERRED note in the report, for a caller that generates them itself:
     /// the editor turns them into World aperture entities whose opening stays editable.

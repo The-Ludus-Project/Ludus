@@ -551,6 +551,8 @@ struct SurfaceFixture final
     float32 CliffRepeatMetres = 0;
     const TerrainFixture* TerrainOrNull = nullptr;
     bool HasEmptyAnalyticTrailer = true; ///< Version 22 on: end with zero analytic surfaces.
+    bool HasEmptyFoliageTable = false;   ///< Version 24 on: then end with zero foliage sets and parts.
+    const sceneFormat::LightRecord* LightOrNull = nullptr; ///< The only analytic light.
 };
 /// Two 1x1 textures, one material using them and one tangent-framed triangle (version 6).
 Array<uint8> MakeSurfaceFixture(const SurfaceFixture& fixture = {})
@@ -690,7 +692,7 @@ Array<uint8> MakeSurfaceFixture(const SurfaceFixture& fixture = {})
     writeInteger(1);
     writeInteger(0);
     writeInteger(sceneFormat::LIGHTING_PROFILE_REC709_PHOTOMETRIC);
-    for (uint32 value : {0U, 0U, 0U})
+    for (uint32 value : {fixture.LightOrNull == nullptr ? 0U : 1U, 0U, 0U})
     {
         writeInteger(value);
     }
@@ -698,8 +700,37 @@ Array<uint8> MakeSurfaceFixture(const SurfaceFixture& fixture = {})
     {
         writeNumber(value);
     }
+    if (fixture.LightOrNull != nullptr)
+    {
+        constexpr uint32 WORD_BITS = 32;
+        const sceneFormat::LightRecord& light = *fixture.LightOrNull;
+        writeInteger(static_cast<uint32>(light.SourceId));
+        writeInteger(static_cast<uint32>(light.SourceId >> WORD_BITS));
+        writeInteger(light.Kind);
+        writeInteger(light.Flags);
+        for (float32 value : light.IntensityRgb)
+        {
+            writeNumber(value);
+        }
+        for (float32 value : light.PositionWorld)
+        {
+            writeNumber(value);
+        }
+        for (float32 value : light.DirectionWorld)
+        {
+            writeNumber(value);
+        }
+        writeNumber(light.Range);
+        writeNumber(light.InnerCos);
+        writeNumber(light.OuterCos);
+    }
     if (fixture.Version >= sceneFormat::VERSION_22 && fixture.HasEmptyAnalyticTrailer == true)
     {
+        writeInteger(0);
+    }
+    if (fixture.HasEmptyFoliageTable == true)
+    {
+        writeInteger(0);
         writeInteger(0);
     }
     return bytes;
@@ -1268,4 +1299,68 @@ TEST_CASE("Cooked v25 carries a planar mask beside foliage", "[resources][scene]
     REQUIRE(scene.FoliageSets.GetSize() == 1);
     CHECK(foliageGolden::ComputeDigest(scene.FoliageSets[0].Pages.AsView()) == foliageGolden::ENCODED_DIGEST);
     CHECK(scene.FoliageParts.GetSize() == 1);
+}
+TEST_CASE("Cooked v27 carries the angular size of a directional light and rejects invalid ones atomically",
+          "[resources][scene][lighting]")
+{
+    constexpr float32 SUN_RADIUS_RADIANS = 0.005F;
+    const auto decode = [](uint32 version, const sceneFormat::LightRecord& light, r::SceneDefinition& outScene) {
+        SurfaceFixture fixture;
+        fixture.Version = version;
+        fixture.HasEmptyFoliageTable = true;
+        fixture.LightOrNull = &light;
+        const Array<uint8> bytes = MakeSurfaceFixture(fixture);
+        return r::SceneDefinition::Decode(bytes.GetData(), bytes.GetSize(), outScene);
+    };
+    const sceneFormat::LightRecord sun
+    {
+        .SourceId = sceneFormat::ENVIRONMENT_SUN_SOURCE_ID,
+        .Kind = sceneFormat::LIGHT_DIRECTIONAL,
+        .Flags = sceneFormat::LIGHT_ENABLED | sceneFormat::LIGHT_ANGULAR_RADIUS,
+        .IntensityRgb = {3, 2, 1},
+        .PositionWorld = {SUN_RADIUS_RADIANS, 0, 0},
+        .DirectionWorld = {0, -1, 0},
+        .Range = 1,
+        .InnerCos = 0.9F,
+        .OuterCos = 0.8F,
+    };
+    r::SceneDefinition scene;
+    REQUIRE(decode(sceneFormat::VERSION_27, sun, scene) == r::Status::Ok);
+    REQUIRE(scene.Lights.GetSize() == 1);
+    CHECK(scene.Lights[0].AngularRadiusRadians == SUN_RADIUS_RADIANS);
+    CHECK(scene.Lights[0].PositionWorld == ludus::foundation::math::Vector3{});
+    CHECK(scene.Lights[0].IsEnabled == true);
+    CHECK(scene.Lights[0].SourceId == sceneFormat::ENVIRONMENT_SUN_SOURCE_ID);
+
+    const auto reject = [&](uint32 version, const sceneFormat::LightRecord& light) {
+        CHECK(decode(version, light, scene) == r::Status::Failed);
+        CHECK(scene.Lights[0].AngularRadiusRadians == SUN_RADIUS_RADIANS);
+    };
+    // An older reader rejects the bundle by its version, so an older bundle cannot hold the flag.
+    reject(sceneFormat::VERSION_26, sun);
+    for (const float32 radius : {0.0F,
+                                 -SUN_RADIUS_RADIANS,
+                                 2 * sceneFormat::MAX_LIGHT_ANGULAR_RADIUS_RADIANS,
+                                 std::numeric_limits<float32>::quiet_NaN()})
+    {
+        sceneFormat::LightRecord invalid = sun;
+        invalid.PositionWorld[0] = radius;
+        reject(sceneFormat::VERSION_27, invalid);
+    }
+    sceneFormat::LightRecord invalid = sun;
+    invalid.PositionWorld[1] = 1;
+    reject(sceneFormat::VERSION_27, invalid);
+    invalid = sun;
+    invalid.Kind = sceneFormat::LIGHT_SPOT;
+    reject(sceneFormat::VERSION_27, invalid);
+    invalid = sun;
+    invalid.Flags = sceneFormat::LIGHT_FLAGS + 1;
+    reject(sceneFormat::VERSION_27, invalid);
+
+    // Without the flag, a directional light keeps its unused authored position and stays a parallel light.
+    sceneFormat::LightRecord parallel = sun;
+    parallel.Flags = sceneFormat::LIGHT_ENABLED;
+    REQUIRE(decode(sceneFormat::VERSION_27, parallel, scene) == r::Status::Ok);
+    CHECK(scene.Lights[0].AngularRadiusRadians == 0);
+    CHECK(scene.Lights[0].PositionWorld.X == SUN_RADIUS_RADIANS);
 }

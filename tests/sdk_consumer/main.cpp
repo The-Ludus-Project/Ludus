@@ -51,6 +51,7 @@ bool ExerciseInstalledBiome() noexcept;
 bool ExerciseInstalledBiomeDressing() noexcept;
 bool ExerciseInstalledAmbience() noexcept;
 bool ExerciseInstalledEnvironmentPack() noexcept;
+bool ExerciseInstalledEnvironmentSun() noexcept;
 bool ExerciseInstalledParsing() noexcept;
 bool ExerciseInstalledConfiguration() noexcept;
 bool ExerciseInstalledReflection() noexcept;
@@ -249,6 +250,8 @@ constexpr int ENVIRONMENT_PACK_FAILURE = 120;
 constexpr int WORLD_CELLS_FAILURE = 121;
 /// Exit code when the installed ambience targets do not generate, encode or mix a zone.
 constexpr int AMBIENCE_FAILURE = 122;
+/// Exit code when a World imported with a separated environment sun does not decode its Sun light and residual sky.
+constexpr int ENVIRONMENT_SUN_FAILURE = 126;
 /// Exit code of the installed sprite check.
 constexpr int SPRITES_FAILURE = 123;
 
@@ -426,6 +429,10 @@ int main()
     if (ExerciseInstalledEnvironmentPack() == false)
     {
         return ENVIRONMENT_PACK_FAILURE;
+    }
+    if (ExerciseInstalledEnvironmentSun() == false)
+    {
+        return ENVIRONMENT_SUN_FAILURE;
     }
     if (ExerciseInstalledVoxel() == false || ExerciseInstalledVoxelPhysics() == false)
     {

@@ -1,6 +1,7 @@
 #include "authored_lighting.h"
 
 #include "../native_files.h"
+#include "environment_sun.h"
 #include "source_resolver.h"
 #include "transform_utilities.h"
 
@@ -263,6 +264,58 @@ struct TexelCoordinate final
     inoutLighting.EnvironmentRgb = {1, 1, 1};
     return Status::Ok;
 }
+// Separate the sun of the decoded environment and append it after the source lights.
+[[nodiscard]] Status AddEnvironmentSun(float64 rangeMetres,
+                                       std::string_view file,
+                                       CookedLighting& inoutLighting,
+                                       DiagnosticLog& inoutLog) noexcept
+{
+    SunSeparation separation;
+    DecodedLightingImage& image = inoutLighting.Environment;
+    const bool hasLightSlot = inoutLighting.Lights.GetSize() < format::MAX_LIGHTS;
+    if (hasLightSlot == true)
+    {
+        const foundation::StaticArray<float32, LIGHTING_RGB_COMPONENTS>& scale = inoutLighting.EnvironmentRgb;
+        const Status separated = SeparateEnvironmentSun(
+            {static_cast<float64>(scale[0]), static_cast<float64>(scale[1]), static_cast<float64>(scale[2])},
+            image,
+            separation);
+        if (separated != Status::Ok)
+        {
+            return separated;
+        }
+    }
+    else
+    {
+        separation.Outcome = SunSeparationOutcome::OutsideLightProfile;
+    }
+    inoutLighting.Sun = separation;
+    if (separation.Outcome != SunSeparationOutcome::Separated)
+    {
+        (void)inoutLog.Add(DiagnosticSeverity::Warning,
+                           codes::SUN_NOT_SEPARATED,
+                           file,
+                           0,
+                           DescribeSunRejection(separation.Outcome));
+        return Status::Ok;
+    }
+    format::LightRecord light{};
+    light.SourceId = format::ENVIRONMENT_SUN_SOURCE_ID;
+    light.Kind = format::LIGHT_DIRECTIONAL;
+    light.Flags = format::LIGHT_ENABLED | format::LIGHT_ANGULAR_RADIUS;
+    light.IntensityRgb[0] = static_cast<float32>(separation.IrradianceRgb.X);
+    light.IntensityRgb[1] = static_cast<float32>(separation.IrradianceRgb.Y);
+    light.IntensityRgb[2] = static_cast<float32>(separation.IrradianceRgb.Z);
+    light.PositionWorld[0] = static_cast<float32>(separation.AngularRadiusRadians);
+    light.DirectionWorld[0] = static_cast<float32>(-separation.DirectionToSunWorld.X);
+    light.DirectionWorld[1] = static_cast<float32>(-separation.DirectionToSunWorld.Y);
+    light.DirectionWorld[2] = static_cast<float32>(-separation.DirectionToSunWorld.Z);
+    light.Range = static_cast<float32>(rangeMetres);
+    // A directional light has no cone; the record still stores a valid one.
+    light.InnerCos = static_cast<float32>(math::Cos(math::DegreesToRadians(IR_DEFAULT_SPOT_INNER_DEGREES)));
+    light.OuterCos = static_cast<float32>(math::Cos(math::DegreesToRadians(IR_DEFAULT_SPOT_OUTER_DEGREES)));
+    return inoutLighting.Lights.TryAdd(light) == true ? Status::Ok : Status::OutOfMemory;
+}
 } // namespace
 // The companion file is resolved relative to the source root; these paths have distinct roles.
 // NOLINTBEGIN(bugprone-easily-swappable-parameters)
@@ -326,6 +379,15 @@ Status CookAuthoredLighting(const SceneIr& scene,
     if (environment != Status::Ok)
     {
         return environment;
+    }
+    if (description.ShouldSeparateSun == true)
+    {
+        const Status separated =
+            AddEnvironmentSun(description.RangeMetres, scene.Environment.File.GetView(), candidate, inoutLog);
+        if (separated != Status::Ok)
+        {
+            return separated;
+        }
     }
     outLighting = static_cast<CookedLighting&&>(candidate);
     return Status::Ok;

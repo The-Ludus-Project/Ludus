@@ -10,7 +10,7 @@
 //   ludus-cook scene new      PROJECT LEVEL [--name NAME] [--json]
 //   ludus-cook scene open     PROJECT LEVEL [--json]
 //   ludus-cook scene import   PROJECT LEVEL SOURCE [--entry FILE] [--environment FILE | --source-lighting]
-//                             [--workers N] [--json]
+//                             [--separate-sun] [--workers N] [--json]
 //   ludus-cook scene dump     PROJECT LEVEL [--json]
 //   ludus-cook scene assemble PROJECT LEVEL OUTPUT [--json]
 //   ludus-cook scene publish  PROJECT LEVEL OUTPUT [--json]
@@ -40,7 +40,8 @@
 // the output bytes do not depend on N. `scene import` reads SOURCE's directory, with --entry naming a scene file in it
 // (pbrt-v4, glTF/GLB, OBJ, Ludus scene source or voxel asset (.vox, .luvox.json); omit it for the reference
 // scene-v4.pbrt profile). --environment FILE selects a lighting image relative to SOURCE and --source-lighting keeps
-// the source's own lighting. Without either, a reimport starts from the options the earlier import of SOURCE recorded;
+// the source's own lighting. --separate-sun moves a compact sun of the HDR environment into a directional light.
+// Without --environment or --source-lighting, a reimport starts from the options the earlier import of SOURCE recorded;
 // a stored image that no longer exists fails and names both flags, and an import made before options were recorded
 // reimports with the defaults and a note (docs/development/best-effort-scene-import.md#reimport-with-stored-options).
 // Every `scene` command prints the level's dump (the level, its exact resident closure and byte total); --json prints
@@ -186,7 +187,7 @@ int PrintUsage() noexcept
              "       ludus-cook scene new PROJECT LEVEL [--name NAME] [--json]\n"
              "       ludus-cook scene {open|dump} PROJECT LEVEL [--json]\n"
              "       ludus-cook scene import PROJECT LEVEL SOURCE [--entry FILE]\n"
-             "                 [--environment FILE | --source-lighting] [--workers N] [--json]\n"
+             "                 [--environment FILE | --source-lighting] [--separate-sun] [--workers N] [--json]\n"
              "       ludus-cook scene {assemble|publish} PROJECT LEVEL OUTPUT [--json]\n"
              "       ludus-cook identity migrate ROOT MANIFEST WORLD...\n"
              "       ludus-cook identity apply ROOT MANIFEST SCHEMA WORLD OUTPUT\n"
@@ -375,6 +376,8 @@ struct SceneCommand
     bool IsJson = false;
     /// `--source-lighting`: keep the source's lighting instead of the stored options.
     bool IsSourceLighting = false;
+    /// `--separate-sun`: AssetOptions::ShouldSeparateSun, added to the stored options of a reimport.
+    bool ShouldSeparateSun = false;
 };
 
 [[nodiscard]] bool ParseScene(int argc, char** argv, SceneCommand& outCommand) noexcept
@@ -404,6 +407,10 @@ struct SceneCommand
         {
             outCommand.IsSourceLighting = true;
         }
+        else if (argument == "--separate-sun")
+        {
+            outCommand.ShouldSeparateSun = true;
+        }
         else if (argument == "--workers" && i + 1 < argc)
         {
             if (ParseWorkers(argv[++i], outCommand.Workers) == false)
@@ -432,7 +439,7 @@ struct SceneCommand
     const bool hasOperand = action == "import" || action == "assemble" || action == "publish";
     const bool isKnown = hasOperand == true || action == "new" || action == "open" || action == "dump";
     const bool hasImportOptions = outCommand.Entry.empty() == false || outCommand.Environment.empty() == false ||
-                                  outCommand.IsSourceLighting == true;
+                                  outCommand.IsSourceLighting == true || outCommand.ShouldSeparateSun == true;
     if (action != "import" && (outCommand.Workers != 0 || hasImportOptions == true))
     {
         return false;
@@ -472,6 +479,7 @@ void JoinMessage(std::initializer_list<std::string_view> parts, ludus::content::
 {
     inoutOptions.SourceEntry = command.Entry;
     inoutOptions.EnvironmentFile = command.Environment;
+    inoutOptions.ShouldSeparateSun = command.ShouldSeparateSun;
     if (command.Environment.empty() == false || command.IsSourceLighting == true)
     {
         return true;
@@ -498,6 +506,7 @@ void JoinMessage(std::initializer_list<std::string_view> parts, ludus::content::
         return false;
     }
     inoutOptions.EnvironmentFile = outStored.EnvironmentFile.GetView();
+    inoutOptions.ShouldSeparateSun = command.ShouldSeparateSun == true || outStored.ShouldSeparateSun == true;
     return true;
 }
 

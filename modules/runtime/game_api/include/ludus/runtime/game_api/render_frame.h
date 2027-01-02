@@ -22,7 +22,8 @@ namespace ludus::runtime::game_api
 using ludus::foundation::float32;
 
 /// Version of the RenderFrame records and of RenderFrameWriter. A host and module must agree exactly.
-inline constexpr uint32 RENDER_FRAME_VERSION = 1;
+/// Version 2 adds RenderFrameLight::AngularRadiusRadians.
+inline constexpr uint32 RENDER_FRAME_VERSION = 2;
 /// Cameras one snapshot carries in the first hosted World profile.
 inline constexpr uint32 MAX_RENDER_FRAME_CAMERAS = 1;
 /// Largest number of mesh draws one snapshot carries.
@@ -132,6 +133,10 @@ struct RenderFrameLight final
     float32 OuterCos = 0;
     /// Presentation multiplier in [0, 1] applied to Intensity, for example a flicker sample.
     float32 IntensityScale = 1;
+    /// Angular radius of a directional light's disk in radians, in [0, 0.5]; zero for a parallel light and for
+    /// every other kind.
+    float32 AngularRadiusRadians = 0;
+    uint32 Reserved = 0; ///< Zero.
 };
 
 /// @brief What a logical resource reference names.

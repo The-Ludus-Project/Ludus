@@ -194,7 +194,7 @@ bool IsValidTangent(Reader& inoutReader, const math::Vector3& normal, math::Vect
     outTangent = {direction.X, direction.Y, direction.Z, handedness};
     return true;
 }
-Status ReadLighting(Reader& inoutReader, bool hasTrailer, SceneDefinition& inoutScene) noexcept
+Status ReadLighting(Reader& inoutReader, uint32 version, SceneDefinition& inoutScene) noexcept
 {
     uint32 profile = 0;
     uint32 lightCount = 0;
@@ -212,7 +212,8 @@ Status ReadLighting(Reader& inoutReader, bool hasTrailer, SceneDefinition& inout
     const usize pixelCount = usize(environment.Width) * environment.Height;
     const usize payloadBytes =
         usize(lightCount) * sizeof(format::LightRecord) + pixelCount * format::ENVIRONMENT_TEXEL_BYTES;
-    if (payloadBytes > inoutReader.Remaining() || (hasTrailer == false && payloadBytes != inoutReader.Remaining()))
+    if (payloadBytes > inoutReader.Remaining() ||
+        (format::HasAnalyticSurfaces(version) == false && payloadBytes != inoutReader.Remaining()))
     {
         return Status::Failed;
     }
@@ -226,7 +227,8 @@ Status ReadLighting(Reader& inoutReader, bool hasTrailer, SceneDefinition& inout
         uint32 kind = 0;
         uint32 flags = 0;
         if (inoutReader.Read(light.SourceId) == false || light.SourceId == 0 || inoutReader.Read(kind) == false ||
-            kind > format::LIGHT_SPOT || inoutReader.Read(flags) == false || (flags & ~format::LIGHT_ENABLED) != 0 ||
+            kind > format::LIGHT_SPOT || inoutReader.Read(flags) == false ||
+            format::AreLightFlagsValid(version, kind, flags) == false ||
             inoutReader.Read(light.IntensityRgb) == false ||
             IsNonnegative(light.IntensityRgb, format::MAX_LIGHT_INTENSITY) == false ||
             inoutReader.Read(light.PositionWorld) == false || math::Abs(light.PositionWorld.X) > 1000000 ||
@@ -247,6 +249,17 @@ Status ReadLighting(Reader& inoutReader, bool hasTrailer, SceneDefinition& inout
         }
         light.Kind = static_cast<SceneLightKind>(kind);
         light.IsEnabled = (flags & format::LIGHT_ENABLED) != 0;
+        if ((flags & format::LIGHT_ANGULAR_RADIUS) != 0)
+        {
+            light.AngularRadiusRadians = light.PositionWorld.X;
+            if (light.AngularRadiusRadians <= 0 ||
+                light.AngularRadiusRadians > format::MAX_LIGHT_ANGULAR_RADIUS_RADIANS || light.PositionWorld.Y != 0 ||
+                light.PositionWorld.Z != 0)
+            {
+                return Status::Failed;
+            }
+            light.PositionWorld = {};
+        }
     }
     for (math::Vector3& pixel : environment.Pixels)
     {
@@ -801,7 +814,7 @@ Status SceneDefinition::Decode(const uint8* bytesOrNull, usize count, SceneDefin
     }
     if (format::HasLightingRecords(version) == true)
     {
-        const Status lightingStatus = ReadLighting(reader, format::HasAnalyticSurfaces(version), scene);
+        const Status lightingStatus = ReadLighting(reader, version, scene);
         if (lightingStatus != Status::Ok)
         {
             return lightingStatus;

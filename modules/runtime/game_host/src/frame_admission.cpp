@@ -122,14 +122,21 @@ bool IsValidLight(const RenderFrameLight& light) noexcept
                            AreFinite(light.DirectionWorld, RENDER_FRAME_VECTOR_ELEMENTS) == true &&
                            math::IsFinite(light.Intensity) == true && math::IsFinite(light.Range) == true &&
                            math::IsFinite(light.InnerCos) == true && math::IsFinite(light.OuterCos) == true &&
-                           math::IsFinite(light.IntensityScale) == true;
+                           math::IsFinite(light.IntensityScale) == true &&
+                           math::IsFinite(light.AngularRadiusRadians) == true;
     if (isKnownKind == false || areFinite == false || (light.Flags & ~RENDER_FRAME_LIGHT_CASTS_SHADOWS) != 0 ||
         light.Intensity < 0 || light.IntensityScale < 0 || light.IntensityScale > 1 || light.Color[0] < 0 ||
-        light.Color[1] < 0 || light.Color[2] < 0)
+        light.Color[1] < 0 || light.Color[2] < 0 || light.Reserved != 0)
     {
         return false;
     }
     const RenderFrameLightKind kind = static_cast<RenderFrameLightKind>(light.Kind);
+    const float32 maximumRadius =
+        kind == RenderFrameLightKind::Directional ? rr::MAX_DIRECTIONAL_ANGULAR_RADIUS_RADIANS : 0.0F;
+    if (light.AngularRadiusRadians < 0 || light.AngularRadiusRadians > maximumRadius)
+    {
+        return false;
+    }
     const math::Vector3 direction = ToVector(light.DirectionWorld);
     if (kind != RenderFrameLightKind::Point && math::Dot(direction, direction) <= 0)
     {
@@ -166,6 +173,7 @@ rr::DirectLight MakeLight(const RenderFrameLight& source) noexcept
     }
     light.ShouldCastRasterShadows = (source.Flags & RENDER_FRAME_LIGHT_CASTS_SHADOWS) != 0;
     light.RasterIntensityMultiplier = source.IntensityScale;
+    light.AngularRadiusRadians = source.AngularRadiusRadians;
     return light;
 }
 

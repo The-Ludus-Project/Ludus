@@ -139,6 +139,7 @@ bool ReadLighting(const ludus::resources::SceneDefinition& scene, SceneLighting&
         light.Range = source.Range;
         light.InnerCos = source.InnerCos;
         light.OuterCos = source.OuterCos;
+        light.AngularRadiusRadians = source.AngularRadiusRadians;
         if (outLighting.Lights.TryAdd(light) == false)
         {
             return false;

@@ -424,7 +424,13 @@ TEST_CASE("Coated conductors store a coat and a conductor alpha in LUSCN v15 and
     CHECK(format::IsSupportedVersion(format::VERSION_24) == true);
     CHECK(format::IsSupportedVersion(format::VERSION_25) == true);
     CHECK(format::IsSupportedVersion(format::VERSION_26) == true);
-    CHECK(format::IsSupportedVersion(format::VERSION_26 + 1) == false);
+    CHECK(format::IsSupportedVersion(format::VERSION_27) == true);
+    CHECK(format::IsSupportedVersion(format::VERSION_27 + 1) == false);
+    CHECK(format::AreLightFlagsValid(format::VERSION_26, format::LIGHT_DIRECTIONAL, format::LIGHT_ENABLED) == true);
+    CHECK(format::AreLightFlagsValid(format::VERSION_26, format::LIGHT_DIRECTIONAL, format::LIGHT_FLAGS) == false);
+    CHECK(format::AreLightFlagsValid(format::VERSION_27, format::LIGHT_DIRECTIONAL, format::LIGHT_FLAGS) == true);
+    CHECK(format::AreLightFlagsValid(format::VERSION_27, format::LIGHT_POINT, format::LIGHT_ANGULAR_RADIUS) == false);
+    CHECK(format::AreLightFlagsValid(format::VERSION_27, format::LIGHT_DIRECTIONAL, format::LIGHT_FLAGS + 1) == false);
     CHECK(format::HasFoliage(format::VERSION_23) == false);
     CHECK(format::HasFoliage(format::VERSION_24) == true);
     CHECK(format::HasTerrainLayerMaps(format::VERSION_21) == false);

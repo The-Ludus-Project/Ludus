@@ -91,6 +91,10 @@ namespace math = foundation::math;
 namespace format = ludus::content::scene_format;
 namespace camera = gameplay::camera;
 namespace rr = graphics::renderer;
+
+static_assert(format::MAX_LIGHT_ANGULAR_RADIUS_RADIANS <= rr::MAX_DIRECTIONAL_ANGULAR_RADIUS_RADIANS,
+              "the renderer admits every angular size a cooked light can store");
+
 bool Fail(QString& error, const QString& text)
 {
     error = text;
@@ -3916,6 +3920,13 @@ bool ComposeWorldScene(const RenderScene& authored,
             version = math::Max(version, format::VERSION_22);
         }
     }
+    for (const resources::SceneLight& light : imported.Lights)
+    {
+        if (light.AngularRadiusRadians > 0)
+        {
+            version = math::Max(version, format::VERSION_27);
+        }
+    }
     if (authored.AnalyticSurfaces.isEmpty() == false)
     {
         version = math::Max(version, format::VERSION_21);
@@ -4180,11 +4191,16 @@ bool ComposeWorldScene(const RenderScene& authored,
            << imported.Environment.Rgb.Y << imported.Environment.Rgb.Z;
     for (const resources::SceneLight& light : imported.Lights)
     {
+        const bool hasAngularRadius = light.AngularRadiusRadians > 0;
+        const uint32 flags = (light.IsEnabled == true ? format::LIGHT_ENABLED : 0U) |
+                             (hasAngularRadius == true ? format::LIGHT_ANGULAR_RADIUS : 0U);
+        // A light with an angular size stores it in place of its position (format::LIGHT_ANGULAR_RADIUS).
+        const math::Vector3 position =
+            hasAngularRadius == true ? math::Vector3{light.AngularRadiusRadians, 0, 0} : light.PositionWorld;
         WriteLittleEndianUint64(stream, light.SourceId);
-        stream << static_cast<uint32>(light.Kind) << uint32{light.IsEnabled == true ? format::LIGHT_ENABLED : 0}
-               << light.IntensityRgb.X << light.IntensityRgb.Y << light.IntensityRgb.Z << light.PositionWorld.X
-               << light.PositionWorld.Y << light.PositionWorld.Z << light.DirectionWorld.X << light.DirectionWorld.Y
-               << light.DirectionWorld.Z << light.Range << light.InnerCos << light.OuterCos;
+        stream << static_cast<uint32>(light.Kind) << flags << light.IntensityRgb.X << light.IntensityRgb.Y
+               << light.IntensityRgb.Z << position.X << position.Y << position.Z << light.DirectionWorld.X
+               << light.DirectionWorld.Y << light.DirectionWorld.Z << light.Range << light.InnerCos << light.OuterCos;
     }
     for (usize i = 0; i < authored.AuthoredLights.Count; ++i)
     {
@@ -4367,6 +4383,7 @@ bool RenderScene::LoadCookedLights(const resources::SceneDefinition& scene,
         light.Range = source.Range;
         light.InnerCos = source.InnerCos;
         light.OuterCos = source.OuterCos;
+        light.AngularRadiusRadians = source.AngularRadiusRadians;
     }
     outLights = lights;
     return true;

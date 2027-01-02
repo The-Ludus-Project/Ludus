@@ -2,6 +2,7 @@ set(ludus_scene_cook_importer_files
     "${CMAKE_CURRENT_SOURCE_DIR}/include/ludus/content/scene_cook/best_effort_import.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/ludus/content/scene_cook/limits.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/ludus/content/scene_cook/scene_cook.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/bundle_trailers.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/scene_cook.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/python_compat.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/python_compat.h"
@@ -15,6 +16,8 @@ set(ludus_scene_cook_importer_files
     "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/byte_source.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/decimal_number.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/decimal_number.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/environment_sun.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/environment_sun.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/front_end_support.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/front_end_support.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/importers/import_diagnostics.cpp"
@@ -85,6 +88,7 @@ add_library(ludus_scene_cook STATIC
     src/importers/pbrt/pbrt_tokenizer.cpp src/importers/pbrt/ply_reader.cpp
     src/importers/pbrt/pbrt_parser.cpp src/importers/pbrt/shape_tessellation.cpp src/importers/pbrt/spectrum_tables.cpp
     src/importers/budget_planner.cpp src/importers/best_effort_import.cpp src/importers/authored_lighting.cpp
+    src/importers/environment_sun.cpp
     src/importers/image/image_reader.cpp src/importers/image/image_filter.cpp src/importers/image/exr_reader.cpp src/importers/source_resolver.cpp
     src/importers/front_end_support.cpp src/importers/obj/obj_reader.cpp src/importers/ludus/ludus_scene_reader.cpp src/importers/voxel/voxel_reader.cpp src/importers/tangent_generation.cpp
     src/importers/name_index.cpp src/importers/mesh_compaction.cpp src/importers/gltf/gltf_reader.cpp src/importers/gltf/node_metadata.cpp src/importers/imported_objects.cpp
@@ -236,7 +240,7 @@ if(LUDUS_BUILD_TESTS)
     add_executable(ludus_scene_import_tests
         tests/image_decoder_tests.cpp tests/obj_import_tests.cpp tests/gltf_import_tests.cpp tests/tangent_tests.cpp
         tests/texture_decode_tests.cpp tests/file_digest_tests.cpp tests/ludus_scene_import_tests.cpp
-        tests/voxel_import_tests.cpp)
+        tests/voxel_import_tests.cpp tests/environment_sun_tests.cpp)
     target_include_directories(ludus_scene_import_tests PRIVATE src)
     target_compile_definitions(ludus_scene_import_tests PRIVATE
         LUDUS_SCENE_IMPORT_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"

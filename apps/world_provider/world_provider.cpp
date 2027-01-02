@@ -305,6 +305,7 @@ RenderFrameLight MakeLight(const first_person::PlayableSnapshot& snapshot, const
     light.InnerCos = source.InnerCos;
     light.OuterCos = source.OuterCos;
     light.IntensityScale = 1;
+    light.AngularRadiusRadians = source.AngularRadiusRadians;
     return light;
 }
 

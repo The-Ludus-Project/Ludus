@@ -9710,6 +9710,8 @@ TEST_CASE("Prepare the complete supplied Intel Sponza World", "[.prepare-full-sp
     options.SourceEntry = {entryBytes.constData(), static_cast<usize>(entryBytes.size())};
     const QByteArray environment = qEnvironmentVariable("LUDUS_FULL_SPONZA_ENVIRONMENT").toUtf8();
     options.EnvironmentFile = {environment.constData(), static_cast<usize>(environment.size())};
+    // LUDUS_FULL_SPONZA_SEPARATE_SUN=1 prepares the same World with the environment's sun as a directional light.
+    options.ShouldSeparateSun = qEnvironmentVariableIntValue("LUDUS_FULL_SPONZA_SEPARATE_SUN") == 1;
     cook::AssetError assetError;
     Array<uint8> created;
     REQUIRE(cook::CreateLevel("Intel Sponza", options, created, assetError) == true);

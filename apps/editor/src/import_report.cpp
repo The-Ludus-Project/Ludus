@@ -4,6 +4,7 @@
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/content/scene_format/luscn.h>
+#include <ludus/foundation/math/scalar.hpp>
 
 #include <QJsonArray>
 #include <QJsonValue>
@@ -14,6 +15,8 @@ namespace ludus::editor
 namespace
 {
 namespace format = content::scene_format;
+namespace math = foundation::math;
+using foundation::core::int32;
 /// Reports written before the cooked format version was recorded describe version 4 bundles.
 constexpr foundation::int64 UNRECORDED_SCENE_FORMAT_VERSION = format::VERSION_4;
 /// Unit of the report's voxel cell size.
@@ -27,6 +30,47 @@ constexpr foundation::float64 MICROMETRES_PER_METRE = 1000000.0;
 [[nodiscard]] QString FormatMebibytes(foundation::int64 bytes)
 {
     return QStringLiteral("%1 MiB").arg(static_cast<foundation::float64>(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
+}
+
+/// Report angles are in radians; percentages come from shares in [0, 1].
+constexpr foundation::float64 PERCENT = 100.0;
+
+[[nodiscard]] QString FormatComponents(const QJsonArray& values)
+{
+    constexpr int32 SIGNIFICANT_DIGITS = 4;
+    QStringList components;
+    for (const QJsonValue value : values)
+    {
+        components.append(QString::number(value.toDouble(), 'g', SIGNIFICANT_DIGITS));
+    }
+    return components.join(QStringLiteral(", "));
+}
+
+/// The light that the import separated from the environment, or why it left the environment unchanged.
+[[nodiscard]] QString DescribeSeparatedSun(const QJsonObject& sun)
+{
+    if (sun.value(QStringLiteral("outcome")).toString() != QStringLiteral("separated"))
+    {
+        const QString reason = sun.value(QStringLiteral("reason")).toString();
+        return QStringLiteral("Sun: %1%2 (peak %3× the mean radiance, %4 texels at the peak value)")
+            .arg(reason.left(1).toUpper(),
+                 reason.mid(1),
+                 QString::number(sun.value(QStringLiteral("peak_to_mean_ratio")).toDouble(), 'f', 0),
+                 FormatCount(sun, QStringLiteral("plateau_texels")));
+    }
+    const QJsonArray direction = sun.value(QStringLiteral("direction_to_sun")).toArray();
+    const foundation::float64 height = direction.at(1).toDouble();
+    const foundation::float64 elevation =
+        math::RadiansToDegrees(math::Atan2(height, math::Sqrt(math::Max(1 - height * height, foundation::float64{0}))));
+    return QStringLiteral("Sun: separated into a directional light, elevation %1°, direction to sun (%2), illuminance "
+                          "(%3) lux, angular radius %4°, %5% of the horizontal irradiance")
+        .arg(QString::number(elevation, 'f', 1),
+             FormatComponents(direction),
+             FormatComponents(sun.value(QStringLiteral("irradiance_lux")).toArray()),
+             QString::number(math::RadiansToDegrees(sun.value(QStringLiteral("angular_radius_radians")).toDouble()),
+                             'f',
+                             2),
+             QString::number(sun.value(QStringLiteral("horizontal_irradiance_share")).toDouble() * PERCENT, 'f', 1));
 }
 
 [[nodiscard]] QString DescribeBestEffortReport(const QJsonObject& report)
@@ -83,6 +127,11 @@ constexpr foundation::float64 MICROMETRES_PER_METRE = 1000000.0;
     {
         lines.append(QStringLiteral("Environment: %1 (%2)")
                          .arg(environmentFile, environment.value(QStringLiteral("fallback")).toString()));
+    }
+    const QJsonObject sun = environment.value(QStringLiteral("sun")).toObject();
+    if (sun.isEmpty() == false)
+    {
+        lines.append(DescribeSeparatedSun(sun));
     }
     const foundation::int64 vertices = cooked.value(QStringLiteral("vertices")).toInteger();
     const foundation::int64 bytes = cooked.value(QStringLiteral("bundle_bytes")).toInteger();
@@ -194,8 +243,13 @@ QString DescribeImportOptions(const QJsonValue& options)
                               "Reimport starts from the default options (source lighting).");
     }
     const QString environment = options.toObject().value(QStringLiteral("environment_file")).toString();
-    return environment.isEmpty() == true ? QStringLiteral("Import options: source lighting")
-                                         : QStringLiteral("Import options: lighting environment %1").arg(environment);
+    const QString sun = options.toObject().value(QStringLiteral("separate_environment_sun")).toBool() == true
+                            ? QStringLiteral("; separate the environment's sun")
+                            : QString();
+    return (environment.isEmpty() == true
+                ? QStringLiteral("Import options: source lighting")
+                : QStringLiteral("Import options: lighting environment %1").arg(environment)) +
+           sun;
 }
 
 QString DescribeImportPreview(const QJsonObject& response)

@@ -139,6 +139,10 @@ struct AssetOptions final
     /// Linear HDR energy is retained with a bounded texture and radiance multiplier;
     /// +Y is north, longitude zero is +X, increasing longitude turns toward +Z.
     std::string_view EnvironmentFile;
+    /// Passed to BestEffortOptions::ShouldSeparateSun: move a dominant sun of the HDR environment into a directional
+    /// light. The frozen profile stores no such light, so scene-v4.pbrt then always takes the best-effort route and
+    /// a source without a SourceEntry is rejected. Recorded with the import options and read back for a reimport.
+    bool ShouldSeparateSun = false;
     /// Passed to BestEffortOptions::ShouldDeferApertures: leave Ludus scene source
     /// apertures out of the cooked bundle for the caller to create as World entities.
     /// Only best-effort routes read it.
@@ -228,6 +232,8 @@ struct StoredImportOptions final
     /// False when EnvironmentFile is set but no longer names a file inside the source directory. A reimport
     /// must then choose another environment or source lighting; the cook would reject the missing image.
     bool IsEnvironmentFound = true;
+    /// Recorded AssetOptions::ShouldSeparateSun.
+    bool ShouldSeparateSun = false;
 };
 
 /// @brief Result of PrepareImport: a complete candidate that is not yet published.

@@ -18,6 +18,7 @@
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/foundation/time/timers.hpp>
 #include <ludus/gameplay/playable_world/playable_resource_keys.h>
+#include <ludus/graphics/renderer/light_selection.hpp>
 #include <ludus/platform/base/window.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -55,6 +56,8 @@ constexpr uint32 TARGET_HEIGHT = 48;
 constexpr uint64 PREPARATION_SECONDS = 60;
 /// Seconds per simulated frame of the provider-driven loops.
 constexpr float64 FRAME_SECONDS = 1.0 / 60.0;
+/// Angular size of a Sun that a cooked World supplies.
+constexpr float32 SUN_RADIUS_RADIANS = 0.005F;
 
 Array<uint8> ReadFixture(std::string_view name)
 {
@@ -352,7 +355,8 @@ TEST_CASE("admission builds the drawable and leases its content generation", "[w
     const Array<uint8> bytes = ReadFixture("world.luplay");
     REQUIRE(catalog.Load(View(bytes)) == PreparedWorldLoad::Ok);
     const uint64 generation = catalog.GetCurrentGeneration();
-    const Snapshot snapshot;
+    Snapshot snapshot;
+    snapshot.Lights[0].AngularRadiusRadians = SUN_RADIUS_RADIANS;
     FrameAdmission admission;
     const FrameAdmissionResult result = admission.Admit(snapshot.MakeView(generation), catalog);
     REQUIRE(result.Status == FrameAdmissionStatus::Ready);
@@ -361,7 +365,8 @@ TEST_CASE("admission builds the drawable and leases its content generation", "[w
     REQUIRE(drawable.Items.GetSize() == 2);
     CHECK(drawable.Items[1].MeshIndex == 1);
     CHECK(drawable.Items[1].MaterialOverrides[0] == 0);
-    CHECK(drawable.Lights.GetSize() == 1);
+    REQUIRE(drawable.Lights.GetSize() == 1);
+    CHECK(drawable.Lights[0].AngularRadiusRadians == SUN_RADIUS_RADIANS);
     CHECK(drawable.Inputs.Lights.GetSize() == 1);
     CHECK(drawable.View.Depth == ludus::graphics::renderer::DepthConvention::ReverseZ);
     CHECK(catalog.FindOrNull(generation)->Leases == 1);
@@ -413,6 +418,19 @@ TEST_CASE("admission rejects an invalid or unresolved snapshot with its reason a
         CHECK(admission.Admit(snapshot.MakeView(generation), catalog).Reason == FrameRejectionReason::InvalidLight);
         snapshot.Lights[0].Flags = 0;
         snapshot.Lights[0].IntensityScale = 2;
+        CHECK(admission.Admit(snapshot.MakeView(generation), catalog).Reason == FrameRejectionReason::InvalidLight);
+    }
+    SECTION("an angular size on a point light, above the renderer's limit, or with reserved bits")
+    {
+        Snapshot snapshot;
+        snapshot.Lights[0].AngularRadiusRadians = 2 * ludus::graphics::renderer::MAX_DIRECTIONAL_ANGULAR_RADIUS_RADIANS;
+        CHECK(admission.Admit(snapshot.MakeView(generation), catalog).Reason == FrameRejectionReason::InvalidLight);
+        snapshot.Lights[0].AngularRadiusRadians = SUN_RADIUS_RADIANS;
+        snapshot.Lights[0].Reserved = 1;
+        CHECK(admission.Admit(snapshot.MakeView(generation), catalog).Reason == FrameRejectionReason::InvalidLight);
+        snapshot.Lights[0].Reserved = 0;
+        snapshot.Lights[0].Kind = static_cast<uint32>(game_api::RenderFrameLightKind::Point);
+        snapshot.Lights[0].Range = 1;
         CHECK(admission.Admit(snapshot.MakeView(generation), catalog).Reason == FrameRejectionReason::InvalidLight);
     }
     CHECK(catalog.FindOrNull(generation)->Leases == 0);

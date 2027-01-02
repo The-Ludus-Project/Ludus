@@ -179,6 +179,7 @@ template <typename ElementType>
     }
     inoutTree.SetMember(node, "separate_node_keys", keysNode);
     inoutTree.SetMember(node, "should_defer_apertures", inoutTree.AddBoolean(options.ShouldDeferApertures));
+    inoutTree.SetMember(node, "should_separate_sun", inoutTree.AddBoolean(options.ShouldSeparateSun));
     inoutTree.SetMember(node,
                         "should_preserve_reference_materials",
                         inoutTree.AddBoolean(options.ShouldPreserveReferenceMaterials));

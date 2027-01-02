@@ -8,10 +8,12 @@
 #include <ludus/content/scene_cook/limits.h>
 #include <ludus/content/scene_format/luscn.h>
 
+#include "../bundle_trailers.h"
 #include "../native_files.h"
 #include "../python_compat.h"
 #include "authored_lighting.h"
 #include "budget_planner.h"
+#include "environment_sun.h"
 #include "front_end_support.h"
 #include "gltf/gltf_reader.h"
 #include "image/image_filter.h"
@@ -1446,9 +1448,9 @@ void ResolveCamera(const SceneIr& scene,
     outCamera.VerticalFov = math::DegreesToRadians(45.0);
 }
 
-[[nodiscard]] uint32 GetCookedSceneVersion(const CookPlan& plan) noexcept
+[[nodiscard]] uint32 GetCookedSceneVersion(const CookPlan& plan, bool hasSeparatedSun) noexcept
 {
-    uint32 version = format::VERSION_7;
+    uint32 version = hasSeparatedSun == true ? format::VERSION_27 : format::VERSION_7;
     for (const PlannedMaterial& material : plan.Materials)
     {
         version = math::Max(version, format::GetMaterialScatteringBundleVersion(material.Scattering));
@@ -1476,7 +1478,7 @@ void PackBundle(const SceneIr& scene,
                 const CookedLighting& lighting,
                 detail::ByteWriter& inoutBlob) noexcept
 {
-    const uint32 version = GetCookedSceneVersion(plan);
+    const uint32 version = GetCookedSceneVersion(plan, lighting.Sun.Outcome == SunSeparationOutcome::Separated);
     inoutBlob.Append(format::MAGIC);
     inoutBlob.AppendUint32(version);
     const uint32 count = static_cast<uint32>(plan.Materials.GetSize());
@@ -1559,6 +1561,11 @@ void PackBundle(const SceneIr& scene,
         {
             inoutBlob.AppendUint32(static_cast<uint32>(scattering.IndexSpectrum));
         }
+        if (version >= format::VERSION_20)
+        {
+            inoutBlob.AppendFloat32(0.0); // No cliff repeat.
+        }
+        detail::AppendAbsentTerrainLayers(version, inoutBlob);
     }
     for (const CookedMesh& mesh : meshes)
     {
@@ -1617,6 +1624,7 @@ void PackBundle(const SceneIr& scene,
     {
         inoutBlob.AppendFloat32(static_cast<float64>(value));
     }
+    detail::AppendEmptySceneTrailers(version, inoutBlob);
 }
 
 [[nodiscard]] std::string_view GetSeverityName(DiagnosticSeverity severity) noexcept
@@ -1638,6 +1646,7 @@ struct ReportFacts final
     std::string_view Profile;
     std::string_view EntryName;
     bool IsDryRun = false;
+    bool IsEnvironmentDecoded = false;
     bool IsCameraFramed = false;
     usize MaterialTexturePayloadBytes = 0;
     const IrCamera* CameraOrNull = nullptr;
@@ -1646,6 +1655,53 @@ struct ReportFacts final
     const CookedLighting* LightingOrNull = nullptr;
     const Array<ImportedObject>* ObjectsOrNull = nullptr;
 };
+
+/// Write what the import did with the environment's sun. An import without the option keeps its earlier report.
+void WriteSunSeparation(const SunSeparation& sun, detail::PythonJsonWriter& inoutJson) noexcept
+{
+    if (sun.Outcome == SunSeparationOutcome::NotRequested)
+    {
+        return;
+    }
+    const auto writeVector = [&inoutJson](std::string_view key, const math::Vector3d& value) noexcept {
+        inoutJson.WriteKey(key);
+        inoutJson.BeginArray();
+        for (const float64 component : {value.X, value.Y, value.Z})
+        {
+            inoutJson.WriteFloat(component);
+        }
+        inoutJson.EndArray();
+    };
+    const auto writeNumber = [&inoutJson](std::string_view key, float64 value) noexcept {
+        inoutJson.WriteKey(key);
+        inoutJson.WriteFloat(value);
+    };
+    inoutJson.WriteKey("sun");
+    inoutJson.BeginObject();
+    inoutJson.WriteKey("outcome");
+    inoutJson.WriteString(GetSunSeparationName(sun.Outcome));
+    if (sun.Outcome == SunSeparationOutcome::Separated)
+    {
+        writeVector("direction_to_sun", sun.DirectionToSunWorld);
+        writeVector("irradiance_lux", sun.IrradianceRgb);
+        writeNumber("angular_radius_radians", sun.AngularRadiusRadians);
+        writeNumber("horizontal_irradiance_share", sun.HorizontalIrradianceShare);
+        writeNumber("facing_irradiance_share", sun.FacingIrradianceShare);
+        inoutJson.WriteKey("removed_texels");
+        inoutJson.WriteInteger(static_cast<int64>(sun.RegionTexels));
+    }
+    else
+    {
+        inoutJson.WriteKey("reason");
+        inoutJson.WriteString(DescribeSunRejection(sun.Outcome));
+        writeNumber("peak_radiance_nits", sun.PeakLuminance);
+        writeNumber("peak_to_mean_ratio", sun.PeakContrast);
+        writeNumber("facing_irradiance_share", sun.FacingIrradianceShare);
+        inoutJson.WriteKey("plateau_texels");
+        inoutJson.WriteInteger(static_cast<int64>(sun.PlateauTexels));
+    }
+    inoutJson.EndObject();
+}
 
 /// Write a parsed physical camera block, whose values are objects, numbers and strings, in the report's style.
 void WriteCameraValue(foundation::parsing::JsonValue value, detail::PythonJsonWriter& inoutJson) noexcept
@@ -1826,7 +1882,9 @@ void WriteReport(const SceneIr& scene,
     {
         writeCount("material_texture_payload_bytes", facts.MaterialTexturePayloadBytes);
     }
-    writeCount("scene_format_version", GetCookedSceneVersion(plan));
+    const bool hasSeparatedSun =
+        facts.LightingOrNull != nullptr && facts.LightingOrNull->Sun.Outcome == SunSeparationOutcome::Separated;
+    writeCount("scene_format_version", GetCookedSceneVersion(plan, hasSeparatedSun));
     writeCount("analytic_lights", facts.LightingOrNull != nullptr ? facts.LightingOrNull->Lights.GetSize() : 0);
     writeCount("dropped_placements", plan.DroppedPlacements);
     writeCount("dropped_vertices", plan.DroppedVertices);
@@ -1862,7 +1920,8 @@ void WriteReport(const SceneIr& scene,
         json.WriteKey("file");
         json.WriteString(scene.Environment.File.GetView());
         json.WriteKey("pixels_deferred");
-        json.WriteBoolean(facts.IsDryRun == true && scene.Environment.File.IsEmpty() == false);
+        json.WriteBoolean(facts.IsDryRun == true && facts.IsEnvironmentDecoded == false &&
+                          scene.Environment.File.IsEmpty() == false);
         if (facts.LightingOrNull != nullptr)
         {
             writeCount("width", facts.LightingOrNull->Environment.Width);
@@ -1874,6 +1933,7 @@ void WriteReport(const SceneIr& scene,
                 json.WriteFloat(static_cast<float64>(channel));
             }
             json.EndArray();
+            WriteSunSeparation(facts.LightingOrNull->Sun, json);
         }
         json.EndObject();
     }
@@ -2335,7 +2395,17 @@ void ReportDisabledLights(const SceneIr& scene, const CookedLighting& lighting, 
     const float64 extent = math::Max(math::Length(camera.Eye - camera.Target), 1.0);
     const float64 lightRange = math::Min(extent * 100.0, 1000000.0);
     const usize lightingRecords =
-        sizeof(format::LightingRecord) + scene.AnalyticLights.GetSize() * sizeof(format::LightRecord);
+        sizeof(format::LightingRecord) +
+        (scene.AnalyticLights.GetSize() + usize{options.ShouldSeparateSun}) * sizeof(format::LightRecord);
+    // The preview of a separated Sun needs the texels; any other dry run leaves them unread.
+    const bool shouldDecodeEnvironment = options.IsDryRun == false || options.ShouldSeparateSun == true;
+    // A separated Sun selects a bundle version with these otherwise empty records.
+    const usize separatedSunBytes =
+        options.ShouldSeparateSun == true
+            ? plan.Materials.GetSize() *
+                      (format::CLIFF_REPEAT_BYTES + detail::GetTerrainLayerBytes(format::VERSION_27)) +
+                  detail::GetEmptySceneTrailerBytes(format::VERSION_27)
+            : 0;
     // Header plus a material record and up to three texture records (base, surface and
     // emission maps) per slot and an object record per object; mesh records are in geometryBytes.
     constexpr usize MAX_TEXTURES_PER_SLOT = 3;
@@ -2343,7 +2413,8 @@ void ReportDisabledLights(const SceneIr& scene, const CookedLighting& lighting, 
         sizeof(format::Header) +
         plan.Materials.GetSize() * (MAX_TEXTURES_PER_SLOT * sizeof(format::TextureRecord) +
                                     sizeof(format::MaterialRecordV6) + format::MATERIAL_EXTENSION_V7_BYTES) +
-        plan.Objects.GetSize() * sizeof(format::ObjectRecordV3) + CountMaterialTrailingRecordBytes(plan);
+        plan.Objects.GetSize() * sizeof(format::ObjectRecordV3) + CountMaterialTrailingRecordBytes(plan) +
+        separatedSunBytes;
     const usize bundleLimit = format::IMPORT_LIMITS.BundleBytes;
     const usize fixedBytes = geometryBytes + recordBytes + lightingRecords;
     const usize lightingBudget = bundleLimit > fixedBytes ? bundleLimit - fixedBytes : 0;
@@ -2354,7 +2425,8 @@ void ReportDisabledLights(const SceneIr& scene, const CookedLighting& lighting, 
                                       {
                                           .RangeMetres = lightRange,
                                           .EnvironmentByteBudget = lightingBudget,
-                                          .ShouldDecodeEnvironment = options.IsDryRun == false,
+                                          .ShouldDecodeEnvironment = shouldDecodeEnvironment,
+                                          .ShouldSeparateSun = options.ShouldSeparateSun,
                                       },
                                       lighting,
                                       log);
@@ -2440,6 +2512,7 @@ void ReportDisabledLights(const SceneIr& scene, const CookedLighting& lighting, 
     facts.Profile = profile;
     facts.EntryName = slash == std::string_view::npos ? path : path.substr(slash + 1);
     facts.IsDryRun = options.IsDryRun;
+    facts.IsEnvironmentDecoded = shouldDecodeEnvironment;
     facts.IsCameraFramed = isFramed;
     facts.MaterialTexturePayloadBytes = materialTexturePayloadBytes;
     facts.CameraOrNull = &camera;

@@ -143,6 +143,11 @@ inline QByteArray MakeKey(const RenderScene& scene)
             stream << light.PositionWorld.X << light.PositionWorld.Y << light.PositionWorld.Z;
             stream << light.DirectionWorld.X << light.DirectionWorld.Y << light.DirectionWorld.Z;
             stream << light.Range << light.InnerCos << light.OuterCos;
+            // Lights without an angular size keep the signature of earlier bakes.
+            if (light.AngularRadiusRadians > 0)
+            {
+                stream << light.AngularRadiusRadians;
+            }
         }
         const resources::SceneEnvironment& environment = scene.Definition->Environment;
         stream << environment.Width << environment.Height << environment.Rgb.X << environment.Rgb.Y

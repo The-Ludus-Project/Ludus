@@ -4,6 +4,7 @@
 #include "internal/render_scene.h"
 
 #include <ludus/foundation/base/core.h>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/runtime/resources/scene.h>
 
 #include <QHBoxLayout>
@@ -83,6 +84,12 @@ QVector<WorldLightProperty> DescribeSceneLight(const resources::SceneLight& ligh
     if (isDirectional == true || isSpot == true)
     {
         properties.append({QStringLiteral("Direction"), FormatRgb(light.DirectionWorld)});
+    }
+    if (light.AngularRadiusRadians > 0)
+    {
+        properties.append(
+            {QStringLiteral("Angular radius"),
+             FormatNumber(foundation::math::RadiansToDegrees(light.AngularRadiusRadians)) + QStringLiteral("°")});
     }
     if (isSpot == true)
     {

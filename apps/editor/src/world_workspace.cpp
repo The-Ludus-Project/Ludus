@@ -1307,7 +1307,22 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
             QStringLiteral("Lighting images (*.hdr *.exr *.pfm *.png *.jpg *.jpeg *.tga)"));
         if (environment.isEmpty() == false)
         {
-            (void)PreviewImportScene(source, environment);
+            (void)PreviewImportScene(source, environment, mSeparateImportSunOrNull->isChecked());
+        }
+    });
+    mSeparateImportSunOrNull = new QCheckBox(QStringLiteral("Separate sun into a light"), this);
+    mSeparateImportSunOrNull->setObjectName(QStringLiteral("worldImportSeparateSun"));
+    mSeparateImportSunOrNull->setToolTip(
+        QStringLiteral("Move a compact sun out of the HDR environment into a directional light that casts sharp "
+                       "shadows. The light and the remaining sky keep the image's energy."));
+    mSeparateImportSunOrNull->hide();
+    connect(mSeparateImportSunOrNull, &QCheckBox::clicked, this, [this](bool isChecked) {
+        const QString source = PreviewedSource_;
+        const QString environment = mPreviewedEnvironment;
+        if (PreviewImportScene(source, environment, isChecked) == false)
+        {
+            // The refused preview keeps its options, so the box keeps showing them.
+            mSeparateImportSunOrNull->setChecked(isChecked == false);
         }
     });
     connect(mClearImportEnvironmentOrNull, &QPushButton::clicked, this, [this]() {
@@ -1316,6 +1331,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     });
     previewActions->addWidget(mChooseImportEnvironmentOrNull);
     previewActions->addWidget(mClearImportEnvironmentOrNull);
+    previewActions->addWidget(mSeparateImportSunOrNull);
     previewActions->addWidget(ConfirmImport_);
     previewActions->addWidget(DiscardImport_);
     previewActions->addStretch();
@@ -2559,7 +2575,7 @@ bool WorldWorkspace::isSceneWorkerActive() const noexcept
 }
 bool WorldWorkspace::ImportScene(const QString& source)
 {
-    if (Scene_->SetImportEnvironmentFile({}) == false)
+    if (Scene_->SetImportEnvironment({}, false) == false)
     {
         return false;
     }
@@ -2625,7 +2641,7 @@ bool WorldWorkspace::StartSceneImport(const QString& source, bool isPreviewed)
 }
 // Ordered scene and optional environment paths match the import request.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-bool WorldWorkspace::PreviewImportScene(const QString& source, const QString& environmentFile)
+bool WorldWorkspace::PreviewImportScene(const QString& source, const QString& environmentFile, bool shouldSeparateSun)
 {
     if (Document_.Loaded() == false)
     {
@@ -2648,7 +2664,7 @@ bool WorldWorkspace::PreviewImportScene(const QString& source, const QString& en
     const QDir directory(sourceInfo.isDir() == true ? source : sourceInfo.absolutePath());
     const QString relativeEnvironment =
         environmentFile.isEmpty() == true ? QString{} : directory.relativeFilePath(environmentFile);
-    if (Scene_->SetImportEnvironmentFile(relativeEnvironment) == false)
+    if (Scene_->SetImportEnvironment(relativeEnvironment, shouldSeparateSun) == false)
     {
         Changed(QStringLiteral("Wait for the current scene operation before choosing its environment."));
         return false;
@@ -2661,6 +2677,8 @@ bool WorldWorkspace::PreviewImportScene(const QString& source, const QString& en
         return false;
     }
     PreviewedSource_ = source;
+    mPreviewedEnvironment = environmentFile;
+    mSeparateImportSunOrNull->setChecked(shouldSeparateSun);
     Changed(QStringLiteral("Planning the import (dry run)…"));
     return true;
 }
@@ -2711,6 +2729,16 @@ void WorldWorkspace::ShowImportPreview(bool isAccepted)
     ConfirmImport_->setVisible(isShown);
     mChooseImportEnvironmentOrNull->setVisible(isShown);
     mClearImportEnvironmentOrNull->setVisible(isShown);
+    // A scene without an environment image has no sun to separate; a selected option stays visible so it can be
+    // cleared.
+    const QJsonObject environment = Scene_->ImportPreview()
+                                        .value(QStringLiteral("report"))
+                                        .toObject()
+                                        .value(QStringLiteral("environment"))
+                                        .toObject();
+    const bool hasEnvironmentImage = environment.value(QStringLiteral("file")).toString().isEmpty() == false;
+    mSeparateImportSunOrNull->setVisible(
+        isShown == true && (hasEnvironmentImage == true || mSeparateImportSunOrNull->isChecked() == true));
     DiscardImport_->setVisible(isShown);
     if (isShown == true)
     {
@@ -2747,16 +2775,18 @@ bool WorldWorkspace::ReimportScene(const QString& importId)
     QString environment;
     const QJsonValue options = source.value(QStringLiteral("import_options"));
     const QString storedEnvironment = options.toObject().value(QStringLiteral("environment_file")).toString();
+    const bool shouldSeparateSun = options.toObject().value(QStringLiteral("separate_environment_sun")).toBool();
     if (storedEnvironment.isEmpty() == false)
     {
         environment = QDir(SplitImportSource(origin).Directory).filePath(storedEnvironment);
         if (QFileInfo::exists(environment) == false)
         {
             showMissingImportOption(importId, origin, storedEnvironment);
+            mSeparateImportSunOrNull->setChecked(shouldSeparateSun);
             return false;
         }
     }
-    if (PreviewImportScene(origin, environment) == false)
+    if (PreviewImportScene(origin, environment, shouldSeparateSun) == false)
     {
         return false;
     }
@@ -2766,7 +2796,7 @@ bool WorldWorkspace::ReimportScene(const QString& importId)
 void WorldWorkspace::showMissingImportOption(const QString& importId, const QString& source, const QString& environment)
 {
     if (Document_.Loaded() == false || Pending_ == true || isSceneWorkerActive() == true ||
-        Scene_->SetImportEnvironmentFile({}) == false)
+        Scene_->SetImportEnvironment({}, false) == false)
     {
         Changed(QStringLiteral("Finish the current edit or scene operation, then choose Reimport scene again."));
         return;
@@ -2783,6 +2813,8 @@ void WorldWorkspace::showMissingImportOption(const QString& importId, const QStr
     ConfirmImport_->setVisible(false);
     mChooseImportEnvironmentOrNull->setVisible(true);
     mClearImportEnvironmentOrNull->setVisible(true);
+    // The box keeps the stored choice for the next environment; without an image there is nothing to preview.
+    mSeparateImportSunOrNull->setVisible(false);
     DiscardImport_->setVisible(true);
     Changed(message);
 }

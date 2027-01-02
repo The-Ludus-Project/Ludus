@@ -305,6 +305,7 @@ Status StaticLightingBake::State::Prepare(const resources::SceneDefinition& scen
         light.Range = source.Range;
         light.InnerCos = source.InnerCos;
         light.OuterCos = source.OuterCos;
+        light.AngularRadiusRadians = source.AngularRadiusRadians;
     }
     if (ShouldBakeSelectedLights == true && job.Description.LightCount != description.AnalyticLightIds.GetSize())
     {

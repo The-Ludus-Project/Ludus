@@ -104,6 +104,8 @@ inline constexpr std::string_view NODE_IDENTITY_UNSTABLE = "NODE_IDENTITY_UNSTAB
 inline constexpr std::string_view LIGHT_APPROXIMATED = "LIGHT_APPROXIMATED";
 /// An authored light has zero intensity or colour and is cooked disabled; it keeps its position and direction.
 inline constexpr std::string_view LIGHT_DISABLED = "LIGHT_DISABLED";
+/// The import was asked to separate the environment's sun and left the environment unchanged.
+inline constexpr std::string_view SUN_NOT_SEPARATED = "SUN_NOT_SEPARATED";
 /// A dependency path was rewritten (for example '\\' separators) before resolution.
 inline constexpr std::string_view PATH_NORMALIZED = "PATH_NORMALIZED";
 /// A referenced dependency (buffer, material library) could not be read.

@@ -135,8 +135,11 @@ public:
     [[nodiscard]] bool ImportScene(const QString& source);
     /// Dry-run source (a .pbrt, .gltf, .glb, .obj, .luscene.json, .vox or .luvox.json file, or a reference directory)
     /// and show the preview panel; ConfirmImportPreview then imports the previewed source. environmentFile optionally
-    /// selects a latitude/longitude image inside that source folder.
-    [[nodiscard]] bool PreviewImportScene(const QString& source, const QString& environmentFile = {});
+    /// selects a latitude/longitude image inside that source folder. shouldSeparateSun moves a dominant sun of that
+    /// image, or of the authored environment, into a directional light; the preview shows the light or the reason
+    /// for leaving the environment unchanged.
+    [[nodiscard]] bool
+    PreviewImportScene(const QString& source, const QString& environmentFile = {}, bool shouldSeparateSun = false);
     /// Import the source shown in the preview panel.
     [[nodiscard]] bool ConfirmImportPreview();
     /// Preview import `importId` (a `scene/<uuid>` from the World's import report) again from its recorded source,
@@ -923,6 +926,10 @@ private:
     /// Dry-run preview of a pending import, with confirm and discard actions.
     QPlainTextEdit* ImportPreview_ = nullptr;
     QPushButton* mChooseImportEnvironmentOrNull = nullptr;
+    /// Import option AssetOptions::ShouldSeparateSun of the shown preview; a click previews the import again.
+    QCheckBox* mSeparateImportSunOrNull = nullptr;
+    /// Environment image chosen for the shown preview; empty for source lighting.
+    QString mPreviewedEnvironment;
     QPushButton* mClearImportEnvironmentOrNull = nullptr;
     QPushButton* ConfirmImport_ = nullptr;
     QPushButton* DiscardImport_ = nullptr;

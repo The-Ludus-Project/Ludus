@@ -217,9 +217,10 @@ public:
     [[nodiscard]] bool ImportInto(const QJsonObject& level, const QString& source);
     /// ImportInto with the approved-preview check of ImportPreviewed.
     [[nodiscard]] bool ImportPreviewedInto(const QJsonObject& level, const QString& source);
-    /// Select a source-root-relative latitude/longitude environment for subsequent imports.
-    /// Refuses changes while a worker runs; selecting a new map invalidates the preview token.
-    [[nodiscard]] bool SetImportEnvironmentFile(const QString& file);
+    /// Select a source-root-relative latitude/longitude environment for subsequent imports, and whether they move a
+    /// dominant sun of the HDR environment, chosen or authored, into a directional light.
+    /// Refuses changes while a worker runs; a new choice invalidates the preview token.
+    [[nodiscard]] bool SetImportEnvironment(const QString& file, bool shouldSeparateSun);
     /// Forget the previewed import and the shown import reports (document replaced).
     void ClearImportState();
     [[nodiscard]] QString StatusText() const;
@@ -319,6 +320,7 @@ private:
     /// reference profile.
     QString SourceEntry_;
     QString mImportEnvironmentFile;
+    bool mShouldSeparateSun = false;
     /// source_digest of the approved preview for the next import; empty skips the check.
     QString ExpectedSourceDigest_;
     /// File picked by the Import button while its preview runs.

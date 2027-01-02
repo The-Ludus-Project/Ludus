@@ -10,6 +10,7 @@
 #include <ludus/foundation/base/types.h>
 
 #include <QAction>
+#include <QCheckBox>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
@@ -28,10 +29,12 @@
 #include <QToolButton>
 
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/runtime/resources/scene.h>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <functional>
+#include <optional>
 
 using namespace ludus::editor;
 
@@ -587,6 +590,162 @@ TEST_CASE("World Reimport starts from stored import options, repairs a missing f
               QStringLiteral("It was imported before Ludus stored import options, so this preview uses the default "
                              "options")) == true);
     CHECK(legacyPreview->toPlainText().contains(QStringLiteral("Import options: source lighting")) == true);
+}
+
+namespace
+{
+/// Write a constant sky as a PFM with a one-texel sun of the given radiance, above the horizon.
+void WriteSunSky(const QString& path, ludus::foundation::float32 sunRadiance)
+{
+    constexpr qsizetype SKY_WIDTH = 256;
+    constexpr qsizetype SKY_HEIGHT = 128;
+    constexpr qsizetype SKY_CHANNELS = 3;
+    // PFM rows run from the bottom up, so this row lies 45 degrees above the horizon.
+    constexpr qsizetype SUN_ROW = 96;
+    constexpr qsizetype SUN_COLUMN = 50;
+    QList<ludus::foundation::float32> samples(SKY_WIDTH * SKY_HEIGHT * SKY_CHANNELS, 1);
+    for (qsizetype channel = 0; channel < SKY_CHANNELS; ++channel)
+    {
+        samples[(SUN_ROW * SKY_WIDTH + SUN_COLUMN) * SKY_CHANNELS + channel] = sunRadiance;
+    }
+    QFile map(path);
+    REQUIRE(map.open(QIODevice::WriteOnly) == true);
+    map.write("PF\n256 128\n-1\n");
+    map.write(reinterpret_cast<const char*>(samples.constData()),
+              samples.size() * static_cast<qsizetype>(sizeof(samples[0])));
+}
+/// The World's only light with an angular size, which is its separated Sun; absent when there is none.
+[[nodiscard]] std::optional<ludus::resources::SceneLight> FindSeparatedSun(WorldWorkspace& inoutWorkspace)
+{
+    REQUIRE(WaitUntil([&inoutWorkspace]() {
+                return inoutWorkspace.GetRenderPreview().Scene().Definition.Get() != nullptr;
+            }) == true);
+    std::optional<ludus::resources::SceneLight> sun;
+    for (const ludus::resources::SceneLight& light : inoutWorkspace.GetRenderPreview().Scene().Definition->Lights)
+    {
+        if (light.AngularRadiusRadians > 0)
+        {
+            REQUIRE(sun.has_value() == false);
+            sun = light;
+        }
+    }
+    return sun;
+}
+} // namespace
+
+TEST_CASE("World import preview separates an environment's sun and keeps it through save, reopen and reimport",
+          "[editor][import][environment][reimport]")
+{
+    constexpr ludus::foundation::float32 SUN_RADIANCE = 50000;
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString source = QDir(root).filePath(QStringLiteral("external"));
+    WriteGeneralScene(source, QStringLiteral("room.pbrt"));
+    const QString entry = QDir(source).filePath(QStringLiteral("room.pbrt"));
+    QByteArray bytes = ReadBytes(entry);
+    bytes.replace("LightSource \"infinite\" \"rgb L\" [ .2 .2 .2 ]\n", "");
+    QFile scene(entry);
+    REQUIRE(scene.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
+    REQUIRE(scene.write(bytes) == bytes.size());
+    scene.close();
+    const QString sunny = QDir(source).filePath(QStringLiteral("sunny.pfm"));
+    const QString overcast = QDir(source).filePath(QStringLiteral("overcast.pfm"));
+    WriteSunSky(sunny, SUN_RADIANCE);
+    WriteSunSky(overcast, 2);
+    const QString worldPath = QDir(root).filePath(QStringLiteral("main.world.json"));
+    const QString separated = QStringLiteral("Sun: separated into a directional light, elevation 45");
+    const QString sunOption =
+        QStringLiteral("Import options: lighting environment sunny.pfm; separate the environment's sun");
+
+    ludus::foundation::uint64 sunId = 0;
+    {
+        WorldWorkspace workspace(MakeSceneTools(), nullptr);
+        workspace.SetProject(root, 1);
+        REQUIRE(workspace.Create(worldPath) == true);
+        QPlainTextEdit* preview = workspace.findChild<QPlainTextEdit*>(QStringLiteral("worldImportPreview"));
+        QPlainTextEdit* report = workspace.findChild<QPlainTextEdit*>(QStringLiteral("worldImportReport"));
+        QCheckBox* separateSun = workspace.findChild<QCheckBox*>(QStringLiteral("worldImportSeparateSun"));
+        QPushButton* cancel = workspace.findChild<QPushButton*>(QStringLiteral("worldCancelScene"));
+        REQUIRE(preview != nullptr);
+        REQUIRE(report != nullptr);
+        REQUIRE(separateSun != nullptr);
+        REQUIRE(cancel != nullptr);
+        const auto waitForPreview = [preview](const QString& text) {
+            return WaitUntil([preview, &text]() {
+                return preview->isHidden() == false && preview->toPlainText().contains(text) == true;
+            });
+        };
+        // A scene without an environment image offers no option.
+        REQUIRE(workspace.PreviewImportScene(entry) == true);
+        REQUIRE(waitForPreview(QStringLiteral("Import options: source lighting")) == true);
+        CHECK(separateSun->isHidden() == true);
+
+        // An overcast map shows why it gets no Sun, and the user can still import it.
+        REQUIRE(workspace.PreviewImportScene(entry, overcast) == true);
+        REQUIRE(waitForPreview(QStringLiteral("overcast.pfm")) == true);
+        CHECK(separateSun->isHidden() == false);
+        CHECK(separateSun->isChecked() == false);
+        CHECK(preview->toPlainText().contains(QStringLiteral("Sun:")) == false);
+        separateSun->click();
+        REQUIRE(waitForPreview(QStringLiteral("no compact peak dominates the environment")) == true);
+        CHECK(separateSun->isChecked() == true);
+        CHECK(preview->toPlainText().contains(separated) == false);
+
+        // Another image keeps the choice, and the preview reports the light before anything is written.
+        REQUIRE(workspace.PreviewImportScene(entry, sunny, separateSun->isChecked()) == true);
+        REQUIRE(waitForPreview(separated) == true);
+        CHECK(preview->toPlainText().contains(sunOption) == true);
+        // Clearing the box previews the whole image again.
+        separateSun->click();
+        REQUIRE(WaitUntil([preview, &separated]() {
+                    return preview->isHidden() == false && preview->toPlainText().contains(separated) == false;
+                }) == true);
+        separateSun->click();
+        REQUIRE(waitForPreview(separated) == true);
+
+        REQUIRE(workspace.ConfirmImportPreview() == true);
+        REQUIRE(WaitUntil([&workspace, cancel]() {
+                    return cancel->isHidden() == true && workspace.CanSave() == true;
+                }) == true);
+        CHECK(report->toPlainText().contains(separated) == true);
+        CHECK(report->toPlainText().contains(sunOption) == true);
+        const std::optional<ludus::resources::SceneLight> sun = FindSeparatedSun(workspace);
+        REQUIRE(sun.has_value() == true);
+        CHECK(sun->IsEnabled == true);
+        CHECK(sun->Kind == ludus::resources::SceneLightKind::Directional);
+        CHECK(sun->DirectionWorld.Y < 0);
+        sunId = sun->SourceId;
+        REQUIRE(workspace.Save() == true);
+        REQUIRE(WaitUntil([&workspace]() { return workspace.Dirty() == false && workspace.CanSave() == true; }) ==
+                true);
+    }
+
+    WorldWorkspace reopened(MakeSceneTools(), nullptr);
+    reopened.SetProject(root, 2);
+    REQUIRE(reopened.Open(worldPath) == true);
+    const std::optional<ludus::resources::SceneLight> loaded = FindSeparatedSun(reopened);
+    REQUIRE(loaded.has_value() == true);
+    CHECK(loaded->SourceId == sunId);
+    QPlainTextEdit* preview = reopened.findChild<QPlainTextEdit*>(QStringLiteral("worldImportPreview"));
+    QCheckBox* separateSun = reopened.findChild<QCheckBox*>(QStringLiteral("worldImportSeparateSun"));
+    QPushButton* cancel = reopened.findChild<QPushButton*>(QStringLiteral("worldCancelScene"));
+    REQUIRE(preview != nullptr);
+    REQUIRE(separateSun != nullptr);
+    REQUIRE(cancel != nullptr);
+    REQUIRE(WaitUntil([&reopened]() { return reopened.CanSave() == true; }) == true);
+    REQUIRE(TriggerOnlyReimport(reopened) == true);
+    REQUIRE(WaitUntil([preview, &separated]() {
+                return preview->isHidden() == false && preview->toPlainText().contains(separated) == true;
+            }) == true);
+    CHECK(separateSun->isChecked() == true);
+    CHECK(preview->toPlainText().contains(sunOption) == true);
+    REQUIRE(reopened.ConfirmImportPreview() == true);
+    REQUIRE(WaitUntil([&reopened, cancel]() { return cancel->isHidden() == true && reopened.CanSave() == true; }) ==
+            true);
+    const std::optional<ludus::resources::SceneLight> reimported = FindSeparatedSun(reopened);
+    REQUIRE(reimported.has_value() == true);
+    CHECK(reimported->SourceId == sunId);
 }
 
 TEST_CASE("World shows the import preview, imports on confirmation and shows the stored report",

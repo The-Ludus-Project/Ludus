@@ -1131,6 +1131,7 @@ int main(int argc, char** argv)
         light.Range = source.Range;
         light.InnerCos = source.InnerCos;
         light.OuterCos = source.OuterCos;
+        light.AngularRadiusRadians = source.AngularRadiusRadians;
         if (authoredLights.TryAdd(light) == false)
         {
             return 3;

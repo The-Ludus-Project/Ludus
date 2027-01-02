@@ -42,7 +42,7 @@
 /// Version 19 appends a ConductorSpectrumRecord after the extension of every material whose model has a
 /// rough conductor lobe (HasConductorSpectrumRecord), and only there.
 /// Version 21 ends with an AnalyticSurfaceTableRecord and its AnalyticSurfaceRecords, after the environment payload.
-/// Version 23 admits half-planes there.
+/// Version 23 admits half-planes there. Version 27 admits an angular size on directional lights.
 /// Versions 8 to 10 and 12 to 17 admit further material models in the same layout. Version 11 appends a
 /// MaterialProgram record (material_program.h) after the extension of every material whose
 /// model is MaterialModel::Program, and only there.
@@ -122,6 +122,8 @@ inline constexpr uint32 VERSION_25 = 25;
 /// A mask with zero openings stores an occupancy bit, segment count and four float32 coordinates per segment
 /// (BeginU, BeginV, EndU, EndV) instead of interval flags and ends. Other mask records retain their v25 layout.
 inline constexpr uint32 VERSION_26 = 26;
+/// Version 27 admits directional lights with a finite angular size (LIGHT_ANGULAR_RADIUS) in the same layout.
+inline constexpr uint32 VERSION_27 = 27;
 /// Earliest typed bundle version that can store a validated material model.
 [[nodiscard]] constexpr uint32 GetMaterialModelBundleVersion(MaterialModel model) noexcept
 {
@@ -220,6 +222,16 @@ inline constexpr uint32 LIGHT_POINT = 1;
 inline constexpr uint32 LIGHT_SPOT = 2;
 /// Enabled authored light. Disabled sources retain identity and authoring values.
 inline constexpr uint32 LIGHT_ENABLED = 1;
+/// Directional light whose PositionWorld[0] is the angular radius of its disk in radians, in
+/// (0, MAX_LIGHT_ANGULAR_RADIUS_RADIANS], with zero in the other two components. Version 27.
+inline constexpr uint32 LIGHT_ANGULAR_RADIUS = 2;
+/// Every known LightRecord::Flags bit.
+inline constexpr uint32 LIGHT_FLAGS = LIGHT_ENABLED | LIGHT_ANGULAR_RADIUS;
+/// Largest admitted angular radius of a directional light's disk.
+inline constexpr float32 MAX_LIGHT_ANGULAR_RADIUS_RADIANS = 0.5F;
+/// LightRecord::SourceId of a Sun that an import separated from its environment ("LUDUSSUN" in ASCII). Source lights
+/// count from one, so the identity stays the same when a reimport adds or removes them.
+inline constexpr uint64 ENVIRONMENT_SUN_SOURCE_ID = 0x4C5544555353554E;
 /// Largest admitted analytic RGB intensity or unresolved luminous flux.
 inline constexpr float32 MAX_LIGHT_INTENSITY = 1000000.0F;
 
@@ -425,11 +437,12 @@ struct LightingRecord final
 /// Version 3 to 6 analytic light. Scene world distances are metres.
 /// RGB values are a fixed Rec.709 luminance-normalized proxy, rather than PBRT
 /// spectral power. Spot inner cosine is strictly greater than outer cosine.
+/// From version 27, a directional light with LIGHT_ANGULAR_RADIUS keeps its radius in PositionWorld[0].
 struct LightRecord final
 {
     uint64 SourceId;           ///< Stable nonzero identity unique among analytic lights.
     uint32 Kind;               ///< LIGHT_DIRECTIONAL, LIGHT_POINT or LIGHT_SPOT.
-    uint32 Flags;              ///< Zero or LIGHT_ENABLED; unknown bits are invalid.
+    uint32 Flags;              ///< LIGHT_ENABLED and, from version 27, LIGHT_ANGULAR_RADIUS; other bits are invalid.
     float32 IntensityRgb[3];   ///< Nonnegative lux (directional) or candela (point/spot).
     float32 PositionWorld[3];  ///< Position in metres, components [-1e6,1e6]; irrelevant for directional.
     float32 DirectionWorld[3]; ///< Nonzero outgoing direction; normalized by adapter.
@@ -645,7 +658,7 @@ static_assert(MAGIC.size() == sizeof(Header::Magic));
 /// True for a version this header describes.
 [[nodiscard]] constexpr bool IsSupportedVersion(uint32 version) noexcept
 {
-    return version >= VERSION_1 && version <= VERSION_26;
+    return version >= VERSION_1 && version <= VERSION_27;
 }
 /// True when the version carries version 3 material emission terms, object source
 /// IDs and the lighting trailer (versions 3 through 15).
@@ -690,6 +703,12 @@ static_assert(MAGIC.size() == sizeof(Header::Magic));
 [[nodiscard]] constexpr bool HasFoliage(uint32 version) noexcept
 {
     return version >= VERSION_24;
+}
+/// True when LightRecord::Flags of a light kind holds only bits that a bundle version admits.
+[[nodiscard]] constexpr bool AreLightFlagsValid(uint32 version, uint32 kind, uint32 flags) noexcept
+{
+    return (flags & ~LIGHT_FLAGS) == 0 &&
+           ((flags & LIGHT_ANGULAR_RADIUS) == 0 || (version >= VERSION_27 && kind == LIGHT_DIRECTIONAL));
 }
 /// True for an AnalyticSurfaceRecord::Kind that a bundle version admits.
 [[nodiscard]] constexpr bool IsAnalyticSurfaceKind(uint32 version, uint32 kind) noexcept

@@ -782,6 +782,29 @@ if(LUDUS_BUILD_TESTS AND LUDUS_SLANG_COMPILER AND
     set_tests_properties(ludus_native_float64 PROPERTIES
         SKIP_RETURN_CODE 4 LABELS "renderer;gpu;reference-compute" TIMEOUT "${renderer_test_case_timeout_seconds}")
 endif()
+# A cooked World whose environment sun became a directional light, against the original image in both reference path
+# tracers (#3879). It is the one reference case that links the cooker.
+if(LUDUS_BUILD_TESTS AND TARGET ludus_scene_cook AND LUDUS_SLANG_COMPILER AND
+   ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_SPIRV_VALIDATOR) OR (APPLE AND LUDUS_SPIRV_CROSS)))
+    add_executable(ludus_environment_sun_reference_tests tests/environment_sun_reference_tests.cpp)
+    target_include_directories(ludus_environment_sun_reference_tests PRIVATE
+        "${PROJECT_SOURCE_DIR}/modules/content/scene_cook/tests")
+    target_link_libraries(ludus_environment_sun_reference_tests PRIVATE
+        Ludus::SceneCook Ludus::Resources Ludus::GraphicsRenderer Ludus::FoundationTime Ludus::FoundationThreading
+        ludus_test_files Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_environment_sun_reference_tests)
+    ludus_enable_test_exceptions(ludus_environment_sun_reference_tests)
+    ludus_add_software_vulkan_thread_stack(ludus_environment_sun_reference_tests)
+    ludus_compile_renderer_shaders(TARGET ludus_environment_sun_reference_tests SHADERS
+        renderer_flat renderer_composite renderer_lit renderer_lit_shadow renderer_shadow renderer_output
+        renderer_reference renderer_reference_reduce)
+    target_compile_definitions(ludus_environment_sun_reference_tests PRIVATE
+        LUDUS_SCENE_IMPORT_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/modules/content/scene_cook/tests/fixtures"
+        "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
+    add_test(NAME ludus_environment_sun_reference COMMAND ludus_environment_sun_reference_tests "[reference-compute]")
+    set_tests_properties(ludus_environment_sun_reference PROPERTIES
+        SKIP_RETURN_CODE 4 LABELS "renderer;gpu;reference-compute" TIMEOUT "${renderer_test_case_timeout_seconds}")
+endif()
 if(TARGET ludus_graph_transfer_device_tests AND LUDUS_SLANG_COMPILER AND TARGET luslc AND
    ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_SPIRV_VALIDATOR) OR (APPLE AND LUDUS_SPIRV_CROSS) OR
     (WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY)))

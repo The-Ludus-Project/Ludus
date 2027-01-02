@@ -1,5 +1,6 @@
 #pragma once
 
+#include "environment_sun.h"
 #include "image/image_reader.h"
 #include "import_diagnostics.h"
 #include "scene_ir.h"
@@ -16,6 +17,7 @@ struct CookedLighting final
     Array<scene_format::LightRecord> Lights;
     foundation::StaticArray<float32, LIGHTING_RGB_COMPONENTS> EnvironmentRgb{};
     DecodedLightingImage Environment;
+    SunSeparation Sun;
     Digest EnvironmentSourceDigest;
     bool HasEnvironmentSourceDigest = false;
 };
@@ -24,6 +26,8 @@ struct LightingCookDescription final
     float64 RangeMetres = 100;
     usize EnvironmentByteBudget = scene_format::MAX_BUNDLE_BYTES;
     bool ShouldDecodeEnvironment = true;
+    // Move a dominant sun from the environment's texels into a directional light (SeparateEnvironmentSun).
+    bool ShouldSeparateSun = false;
 };
 // Validate an explicit source-root-relative latitude/longitude environment selection.
 // An authored environment or escaping/missing path rejects without changing the scene.

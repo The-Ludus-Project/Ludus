@@ -127,7 +127,7 @@ TEST_CASE("capability bit helpers", "[abi]")
 
 TEST_CASE("RenderFrame records have the measured ABI 1.2 layout", "[abi][render-frame]")
 {
-    STATIC_REQUIRE(RENDER_FRAME_VERSION == 1);
+    STATIC_REQUIRE(RENDER_FRAME_VERSION == 2);
     STATIC_REQUIRE(sizeof(RenderFrameDepth) == 4);
     STATIC_REQUIRE(sizeof(RenderFrameLightKind) == 4);
     STATIC_REQUIRE(sizeof(RenderFrameResourceKind) == 4);
@@ -143,9 +143,10 @@ TEST_CASE("RenderFrame records have the measured ABI 1.2 layout", "[abi][render-
     STATIC_REQUIRE(offsetof(RenderFrameDraw, MeshToWorld) == 8);
     STATIC_REQUIRE(offsetof(RenderFrameDraw, Mesh) == 56);
 
-    STATIC_REQUIRE(sizeof(RenderFrameLight) == 72);
+    STATIC_REQUIRE(sizeof(RenderFrameLight) == 80);
     STATIC_REQUIRE(offsetof(RenderFrameLight, Color) == 16);
     STATIC_REQUIRE(offsetof(RenderFrameLight, IntensityScale) == 68);
+    STATIC_REQUIRE(offsetof(RenderFrameLight, AngularRadiusRadians) == 72);
 
     STATIC_REQUIRE(sizeof(RenderFrameResource) == 16);
 
