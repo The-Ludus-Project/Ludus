@@ -132,9 +132,9 @@ private:
 };
 } // namespace
 
-HumanHairProposal RerollHumanHair(const HumanHairLibrary& library, const HumanRecipe& current, const QString& person)
+HumanProposal RerollHumanHair(const HumanHairLibrary& library, const HumanRecipe& current, const QString& person)
 {
-    HumanHairProposal proposal;
+    HumanProposal proposal;
     proposal.Recipe = current;
     HumanRecipe draft = current;
     draft.HairReroll = current.HairReroll == INT32_MAX ? 0 : current.HairReroll + 1;

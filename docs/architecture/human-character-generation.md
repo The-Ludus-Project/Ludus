@@ -1197,6 +1197,9 @@ assets, the style distribution or the stage definitions.
    digests. Retain the original assets to replay an older revision.
    On failure the previous population and its snapshot remain available.
    The cache and trace can contain work from a rejected candidate.
+   To stop a long cook, pass a `GenerationCancellation`. It is polled before
+   each person's body and face, before the styles are assigned and before each
+   person's appearance. The cook then returns `Cancelled`.
 
 For an adult stage, add a `HumanAdultStage` mapping the baseline body ID
 and stage name to an absolute H1 build. Set the person's `Stage` and cook
@@ -1240,16 +1243,17 @@ visible. Discard late completions. Publish only a complete ready replacement.
 Cancel restores the accepted draft. Safe repairs may run automatically.
 Changes to authored choices require confirmation and an undoable transaction.
 
-The Editor implements the first two parts: [choosing hair in World](#choose-hair-in-world),
-then [its pictures](#choose-hair-from-pictures) and [rerolls](#reroll-hair-in-world).
+The Editor implements the first three parts: [choosing hair in World](#choose-hair-in-world),
+then [its pictures](#choose-hair-from-pictures) and [rerolls](#reroll-hair-in-world),
+then [body and face](#shape-a-human-in-world) with [roster members](#choose-a-roster-member-in-world).
 [Issue 3517](https://github.com/The-Ludus-Project/Ludus/issues/3517) lists what
-follows: body and face controls, outfits, skinned motion in Play, and packaging.
+follows: outfits, skinned motion in Play, and packaging.
 
 #### Choose hair in World
 
-A **Generated Human** is an entity whose component stores a folder, a face, an
-appearance, a hairline and, per region, a style, its fit revision, a dye and a
-lock. The World holds these choices and no cooked geometry. The Editor cooks
+A **Generated Human** is an entity whose component stores a folder, a body, a
+face, an appearance, a hairline and, per region, a style, its fit revision, a
+dye and a lock. The World holds these choices and no cooked geometry. The Editor cooks
 the skin, eyes, mouth and hair when it prepares the view.
 [Place a generated human](../development/editor-workspace.md#place-a-generated-human)
 gives the steps.
@@ -1336,6 +1340,108 @@ that passes the check and differs from the current hair. If there is none, or
 nothing is unlocked, the World does not change and the Editor says why.
 The check covers names, revisions, hairlines and conflicts. As with a direct
 choice, the fit against the face is measured when the human is cooked.
+
+#### Shape a human in World
+
+The component stores a body recipe and a face recipe by file, and the controls
+that the person changed by name. The cook puts the changes in the recipe before
+it reads it, so the files in the folder stay as their author wrote them.
+
+`TryReadHumanShapeControls` in
+`<ludus/content/procedural/character/human_shape_choice.h>` lists every body and
+face control with its range and the value that the recipes resolve to. It
+applies the rules of [H1](#shape-a-body) and [H2](#shape-a-face) for names,
+ranges, measurements and exclusions without cooking a surface, so Properties
+can check a change before it applies.
+
+| Change | What happens |
+| --- | --- |
+| A control within its range | It applies as one undo step. A slider applies when it is released. A typed value that ends with a click on another choice applies together with that choice. |
+| A control back at the recipe's value | The change is removed. |
+| A control that a measurement of the recipe decides, such as `height` for `stature` | The change replaces the measurement. |
+| A value outside the range, or a pair that the body excludes | A dialog gives the limit and offers a value that passes, for either control of a pair. **Cancel** is the default. |
+| A shape that only the cook can reject, such as crossed eyelids | The view keeps the last human that cooked. Properties names the cause and then offers [repairs that cook](#repair-a-shape-that-does-not-cook). |
+| Another recipe file | The changes to the previous one are removed. Undo restores both. |
+
+A shape that is already rejected, for example after its recipe file changed, still
+shows its stored values, and a body problem does not hide the values of the face.
+A change that leaves such a problem as it is, or lessens it, applies. A change
+that adds a problem of its own opens the dialog, even though the older problem is
+still there.
+
+The face lock works as a hair lock does. Choosing a roster member does not
+replace a locked face, and a repair that would change it says that it unlocks
+it. The person can still change a locked face directly.
+
+A World saved before these choices existed has no body recipe. It keeps the
+family's own body, which equals the neutral recipe exactly.
+
+#### Repair a shape that does not cook
+
+A valid body and face can still fold the skin or move the scalp out of a
+hairstyle. Only the cook can tell, so Properties shows the cause first and looks
+for repairs in the background. It cooks every repair before it offers it, and
+shows at most three:
+
+1. The value that the body or face report names.
+2. For hair that does not fit, the first other style of that region that does,
+   or **None**. The dye stays.
+3. For each changed body or face control, the value nearest to the chosen one
+   that cooks, in steps of 0.01. The search halves the way back to the recipe's
+   value.
+
+A repair replaces values that a person chose. Its button therefore opens a dialog
+that lists each replaced value, lock and style with its old and new value.
+**Cancel** is the default. A repair of a locked part says that it unlocks it. Each
+is one undo step. If there is none, the message says what to choose instead.
+
+The `neutral-human` folder has these limits, measured over its controls with
+both cooks:
+
+| Choice | Limit | Measured |
+| --- | --- | --- |
+| `bob` at `height` 1, as in `builds/tall.json` | Scalp penetration of 2 mm | 3.0 mm |
+| `bob` at `height` −1, as in `builds/short.json` | Silhouette distance of 30 mm | 30.8 mm |
+| `short-beard` at `jaw-width` 1 | Penetration of 2 mm | 7.4 mm |
+| `short-lashes` at `eye-opening` 1 | Penetration of 1 mm | 1.4 mm |
+| `nose-length` 1 | No folded skin | Folds at the nose |
+
+`bob` fits at `height` −0.5, 0 and 0.5, and `cropped` fits every shipped body. The
+roster's Bram has the tall body, so choosing Bram for a human with the bob
+offers **Change Hair to Cropped**.
+
+#### Choose a roster member in World
+
+A roster is a JSON file in the folder's `rosters`. It gives the inputs of
+[H7](#h7-populations-and-aging) by file:
+`tests/scenes/characters/neutral-human/rosters/market.json` is an example.
+
+| Field | Contents |
+| --- | --- |
+| `schema` | 1. |
+| `seed`, `revision` | 64-bit numbers in quotes, because JSON readers round large numbers. Increase `revision` when a file of the roster changes. |
+| `bodies`, `faces` | `id` and `file` of each recipe. |
+| `stages` | Optional adult stages: `name`, the baseline `body` and the `variant` body. |
+| `styles` | `id`, `name`, `weight`, an optional `quota`, optional `minimumStature` and `maximumStature` in metres, and the `appearances` with an `id` and `file` each. |
+| `people` | `id` in quotes, `name` and `body`. Optional are `face` and `style`, which lock a choice, `stage` and `reroll`. |
+
+The quotas hold for the whole roster, so choosing one person resolves all of
+them with `TryCookHumanPopulation`. This runs on a background worker and can be
+cancelled. The result applies only if the human is still selected and has not
+changed since. A number that is still being typed, a slider that is being
+dragged and an open question count as changes. Cancelling, or choosing another
+person, stops the cook before the next person. Otherwise it is discarded and the Editor says so.
+
+The person's body, face and appearance files replace those of the human in one
+undo step. The hair stays, because a roster does not describe it. The component
+also stores the roster and the person's ID, which a game joins its own records
+by. A later change to the roster does not redraw a human that is already placed.
+Choose the person again to take it over. **None** forgets the person and keeps
+the shape.
+
+An unknown field, a value of the wrong type, a repeated ID or a missing reference is reported with the name
+of the entry. If the quotas cannot be met, the message names the style and the
+numbers to change.
 
 #### Finish H8
 

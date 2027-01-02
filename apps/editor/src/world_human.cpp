@@ -1,14 +1,16 @@
 #include "internal/world_human.h"
+#include "internal/biome_files.h"
 #include "internal/render_scene.h"
+#include "internal/world_human_files.h"
+#include "internal/world_properties.h"
 
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
-
-#include <string_view>
 
 namespace ludus::editor
 {
@@ -24,10 +26,16 @@ using content::procedural::HumanHairStyle;
 namespace
 {
 const QString FOLDER = QStringLiteral("folder");
+const QString BUILD = QStringLiteral("build");
+const QString BUILD_CHANGES = QStringLiteral("buildControls");
 const QString FACE = QStringLiteral("face");
+const QString FACE_CHANGES = QStringLiteral("faceControls");
+const QString FACE_LOCKED = QStringLiteral("faceLocked");
 const QString APPEARANCE = QStringLiteral("appearance");
 const QString HAIRLINE = QStringLiteral("hairline");
 const QString HAIR_REROLL = QStringLiteral("hairReroll");
+const QString ROSTER = QStringLiteral("roster");
+const QString ROSTER_PERSON = QStringLiteral("rosterPerson");
 const QString HAIR_LIBRARY_FILE = QStringLiteral("hair.json");
 
 /// Component property prefixes in HumanHairRegion order.
@@ -43,14 +51,26 @@ QString GetRegionKey(usize region, QLatin1StringView property)
     return QString(REGION_KEYS[region]) + property;
 }
 
-QString ToText(std::string_view text)
+HumanControlValues ReadChanges(const QJsonValue& list)
 {
-    return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
+    HumanControlValues changes;
+    for (const QJsonValue entry : list.toArray())
+    {
+        const QJsonObject change = entry.toObject();
+        changes.insert(change.value(WORLD_NUMBER_LIST_KEY).toString(),
+                       change.value(WORLD_NUMBER_LIST_VALUE).toDouble());
+    }
+    return changes;
 }
 
-BorrowedView<const uint8> Borrow(const QByteArray& bytes)
+QJsonArray MakeChangeList(const HumanControlValues& changes)
 {
-    return {reinterpret_cast<const uint8*>(bytes.constData()), static_cast<usize>(bytes.size())};
+    QJsonArray list;
+    for (HumanControlValues::const_iterator change = changes.cbegin(); change != changes.cend(); ++change)
+    {
+        list.append(QJsonObject{{WORLD_NUMBER_LIST_KEY, change.key()}, {WORLD_NUMBER_LIST_VALUE, change.value()}});
+    }
+    return list;
 }
 
 /// The region a choice belongs to, by its index in HumanRecipe::Hair.
@@ -86,16 +106,16 @@ HumanRecipe MakeProbe(const HumanHairLibrary& library, const HumanRecipe& recipe
         const bool isKnown = library.GetStyles(region).contains(probe.Hair[i].Style);
         probe = library.WithStyle(probe, region, isKnown == true ? probe.Hair[i].Style : QString());
         probe.Hair[i].IsLocked = isKnown == true && isLocked == true;
-        probe.Hair[i].Dye = ToText(library.GetCatalogue().Dyes[0].Id.View());
+        probe.Hair[i].Dye = ToQString(library.GetCatalogue().Dyes[0].Id.View());
     }
     bool hasHairline = false;
     for (const content::ResourceId& hairline : library.GetCatalogue().Hairlines)
     {
-        hasHairline = hasHairline == true || ToText(hairline.View()) == probe.Hairline;
+        hasHairline = hasHairline == true || ToQString(hairline.View()) == probe.Hairline;
     }
     if (hasHairline == false)
     {
-        probe.Hairline = ToText(library.GetCatalogue().Hairlines[0].View());
+        probe.Hairline = ToQString(library.GetCatalogue().Hairlines[0].View());
     }
     return probe;
 }
@@ -116,7 +136,7 @@ void AddRepair(const HumanHairLibrary& library,
                const HumanRecipe& current,
                const QString& action,
                const HumanRecipe& repaired,
-               HumanHairProposal& inoutProposal)
+               HumanProposal& inoutProposal)
 {
     HumanHairReport report;
     if (library.Check(MakeProbe(library, repaired), report) == true &&
@@ -131,10 +151,16 @@ HumanRecipe ReadHumanRecipe(const QJsonObject& component)
 {
     HumanRecipe recipe;
     recipe.Folder = component.value(FOLDER).toString();
+    recipe.Build = component.value(BUILD).toString();
+    recipe.BuildChanges = ReadChanges(component.value(BUILD_CHANGES));
     recipe.Face = component.value(FACE).toString();
+    recipe.FaceChanges = ReadChanges(component.value(FACE_CHANGES));
+    recipe.IsFaceLocked = component.value(FACE_LOCKED).toBool();
     recipe.Appearance = component.value(APPEARANCE).toString();
     recipe.Hairline = component.value(HAIRLINE).toString();
     recipe.HairReroll = component.value(HAIR_REROLL).toInt(0);
+    recipe.Roster = component.value(ROSTER).toString();
+    recipe.RosterPerson = component.value(ROSTER_PERSON).toString();
     for (usize i = 0; i < HUMAN_HAIR_REGION_COUNT; ++i)
     {
         HumanHairPick& pick = recipe.Hair[i];
@@ -146,13 +172,25 @@ HumanRecipe ReadHumanRecipe(const QJsonObject& component)
     return recipe;
 }
 
+bool IsNewHumanProperty(const QString& property)
+{
+    return property == BUILD || property == BUILD_CHANGES || property == FACE_CHANGES || property == FACE_LOCKED ||
+           property == ROSTER || property == ROSTER_PERSON;
+}
+
 QJsonObject MakeHumanComponent(const HumanRecipe& recipe)
 {
     QJsonObject component{{FOLDER, recipe.Folder},
+                          {BUILD, recipe.Build},
+                          {BUILD_CHANGES, MakeChangeList(recipe.BuildChanges)},
                           {FACE, recipe.Face},
+                          {FACE_CHANGES, MakeChangeList(recipe.FaceChanges)},
+                          {FACE_LOCKED, recipe.IsFaceLocked},
                           {APPEARANCE, recipe.Appearance},
                           {HAIRLINE, recipe.Hairline},
-                          {HAIR_REROLL, recipe.HairReroll}};
+                          {HAIR_REROLL, recipe.HairReroll},
+                          {ROSTER, recipe.Roster},
+                          {ROSTER_PERSON, recipe.RosterPerson}};
     for (usize i = 0; i < HUMAN_HAIR_REGION_COUNT; ++i)
     {
         const HumanHairPick& pick = recipe.Hair[i];
@@ -170,7 +208,7 @@ QByteArray MakeHumanHairDocument(const HumanRecipe& recipe)
     for (usize i = 0; i < HUMAN_HAIR_REGION_COUNT; ++i)
     {
         const HumanHairPick& pick = recipe.Hair[i];
-        const QString region = ToText(content::procedural::GetHumanHairRegionId(static_cast<HumanHairRegion>(i)));
+        const QString region = ToQString(content::procedural::GetHumanHairRegionId(static_cast<HumanHairRegion>(i)));
         document.insert(region,
                         pick.Style.isEmpty() == true ? QJsonObject{{QStringLiteral("excluded"), true}}
                                                      : QJsonObject{{QStringLiteral("style"), pick.Style},
@@ -196,24 +234,25 @@ QString GetHumanChoiceName(const QString& id)
 
 QString GetHumanRegionName(HumanHairRegion region)
 {
-    return ToText(content::procedural::GetHumanHairSlotName(region));
+    return ToQString(content::procedural::GetHumanHairSlotName(region));
 }
 
 QString DescribeHumanHairReport(const HumanHairReport& report)
 {
     const QString region = GetHumanRegionName(report.Region);
-    const QString style = GetHumanChoiceName(ToText(report.Style.View()));
-    const QString file = ToText(report.File.View());
+    const QString style = GetHumanChoiceName(ToQString(report.Style.View()));
+    const QString file = ToQString(report.File.View());
     switch (report.Issue)
     {
         case HumanHairIssue::UnknownStyle:
             return QStringLiteral("The hair library has no %1 style named “%2”.")
-                .arg(region, ToText(report.Style.View()));
+                .arg(region, ToQString(report.Style.View()));
         case HumanHairIssue::UnknownDye:
             return QStringLiteral("The hair library has no dye named “%1”, which %2 uses.")
-                .arg(ToText(report.Dye.View()), region);
+                .arg(ToQString(report.Dye.View()), region);
         case HumanHairIssue::UnknownHairline:
-            return QStringLiteral("The hair library has no hairline named “%1”.").arg(ToText(report.Hairline.View()));
+            return QStringLiteral("The hair library has no hairline named “%1”.")
+                .arg(ToQString(report.Hairline.View()));
         case HumanHairIssue::StaleFit:
             return QStringLiteral("%1 (%2) changed after it was chosen: revision %3 is now %4.")
                 .arg(style, region)
@@ -224,13 +263,13 @@ QString DescribeHumanHairReport(const HumanHairReport& report)
                 .arg(style,
                      region,
                      report.IsLocked == true ? QStringLiteral(", locked") : QString(),
-                     GetHumanChoiceName(ToText(report.Coverage.View())).toLower(),
-                     GetHumanChoiceName(ToText(report.Hairline.View())).toLower());
+                     GetHumanChoiceName(ToQString(report.Coverage.View())).toLower(),
+                     GetHumanChoiceName(ToQString(report.Hairline.View())).toLower());
         case HumanHairIssue::ConflictingStyles:
             return QStringLiteral("%1 (%2) and %3 (%4) grow on the same skin.")
                 .arg(style,
                      region,
-                     GetHumanChoiceName(ToText(report.OtherStyle.View())),
+                     GetHumanChoiceName(ToQString(report.OtherStyle.View())),
                      GetHumanRegionName(report.OtherRegion));
         case HumanHairIssue::StaleLibrary:
             return QStringLiteral("The hair library was made for another face or surface. Restore the folder's files "
@@ -250,12 +289,13 @@ QString DescribeHumanHairReport(const HumanHairReport& report)
         case HumanHairIssue::EyePenetration:
         case HumanHairIssue::Silhouette:
         case HumanHairIssue::DegenerateFrame:
-            return QStringLiteral("%1 (%2) does not fit this face%3. Choose another style or face.")
+            return QStringLiteral(
+                       "%1 (%2) does not fit this body and face%3. Choose another style, or change the shape.")
                 .arg(style,
                      region,
                      report.Pose.View().empty() == true
                          ? QString()
-                         : QStringLiteral(" in the “%1” expression").arg(ToText(report.Pose.View())));
+                         : QStringLiteral(" in the “%1” expression").arg(ToQString(report.Pose.View())));
         case HumanHairIssue::InvalidAppearance:
             return QStringLiteral("The hair does not match the face and surface in the folder.");
         case HumanHairIssue::InvalidDocument:
@@ -283,7 +323,7 @@ bool HumanHairLibrary::Load(const QString& projectRoot,
         return false;
     }
     const GenerationStatus status =
-        content::procedural::TryReadHumanHairCatalogue(Borrow(library.mBytes), library.mCatalogue, report);
+        content::procedural::TryReadHumanHairCatalogue(BorrowBytes(library.mBytes), library.mCatalogue, report);
     if (status != GenerationStatus::Success)
     {
         outError =
@@ -297,7 +337,7 @@ bool HumanHairLibrary::Load(const QString& projectRoot,
         if (TryIntegerCast(style.Revision, storedRevision) == false)
         {
             outError = QStringLiteral("%1 gives %2 revision %3, but World stores revisions up to %4. Lower it.")
-                           .arg(path, GetHumanChoiceName(ToText(style.Id.View())))
+                           .arg(path, GetHumanChoiceName(ToQString(style.Id.View())))
                            .arg(style.Revision)
                            .arg(INT32_MAX);
             return false;
@@ -315,7 +355,7 @@ QStringList HumanHairLibrary::GetStyles(HumanHairRegion region) const
     {
         if (style.Region == region)
         {
-            styles.append(ToText(style.Id.View()));
+            styles.append(ToQString(style.Id.View()));
         }
     }
     return styles;
@@ -324,7 +364,7 @@ QStringList HumanHairLibrary::GetStyles(HumanHairRegion region) const
 bool HumanHairLibrary::Check(const HumanRecipe& recipe, HumanHairReport& outReport) const
 {
     const QByteArray document = MakeHumanHairDocument(recipe);
-    return content::procedural::TryCheckHumanHairRecipe(Borrow(mBytes), Borrow(document), outReport) ==
+    return content::procedural::TryCheckHumanHairRecipe(BorrowBytes(mBytes), BorrowBytes(document), outReport) ==
            GenerationStatus::Success;
 }
 
@@ -341,24 +381,24 @@ HumanRecipe HumanHairLibrary::WithStyle(const HumanRecipe& recipe, HumanHairRegi
     }
     for (const HumanHairStyle& entry : mCatalogue.Styles)
     {
-        if (ToText(entry.Id.View()) == style)
+        if (ToQString(entry.Id.View()) == style)
         {
             pick.FitRevision = static_cast<int32>(entry.Revision);
         }
     }
     if (pick.Dye.isEmpty() == true)
     {
-        pick.Dye = ToText(mCatalogue.Dyes[0].Id.View());
+        pick.Dye = ToQString(mCatalogue.Dyes[0].Id.View());
     }
     return changed;
 }
 
-HumanHairProposal ProposeHumanStyle(const HumanHairLibrary& library,
-                                    const HumanRecipe& current,
-                                    HumanHairRegion region,
-                                    const QString& style)
+HumanProposal ProposeHumanStyle(const HumanHairLibrary& library,
+                                const HumanRecipe& current,
+                                HumanHairRegion region,
+                                const QString& style)
 {
-    HumanHairProposal proposal;
+    HumanProposal proposal;
     proposal.Recipe = library.WithStyle(current, region, style);
     const HumanRecipe probe = MakeProbe(library, proposal.Recipe);
     HumanHairReport report;
@@ -368,7 +408,7 @@ HumanHairProposal ProposeHumanStyle(const HumanHairLibrary& library,
     }
     const HumanRecipe keepOthers = LockOthers(probe, region);
     static_cast<void>(library.Check(keepOthers, report));
-    const QString alternative = ToText(report.RepairStyle.View());
+    const QString alternative = ToQString(report.RepairStyle.View());
     if (report.Issue == HumanHairIssue::ConflictingStyles)
     {
         const HumanHairRegion blocker = report.Region == region ? report.OtherRegion : report.Region;
@@ -390,7 +430,7 @@ HumanHairProposal ProposeHumanStyle(const HumanHairLibrary& library,
                   library.WithStyle(current, region, alternative),
                   proposal);
     }
-    const QString hairline = ToText(report.RepairHairline.View());
+    const QString hairline = ToQString(report.RepairHairline.View());
     if (hairline.isEmpty() == false)
     {
         HumanRecipe repaired = proposal.Recipe;
@@ -407,7 +447,7 @@ HumanHairProposal ProposeHumanStyle(const HumanHairLibrary& library,
     if (library.Check(keepRequest, report) == false && report.Region != region &&
         report.RepairStyle.View().empty() == false)
     {
-        const QString replacement = ToText(report.RepairStyle.View());
+        const QString replacement = ToQString(report.RepairStyle.View());
         AddRepair(
             library,
             current,
@@ -418,10 +458,9 @@ HumanHairProposal ProposeHumanStyle(const HumanHairLibrary& library,
     return proposal;
 }
 
-HumanHairProposal
-ProposeHumanHairline(const HumanHairLibrary& library, const HumanRecipe& current, const QString& hairline)
+HumanProposal ProposeHumanHairline(const HumanHairLibrary& library, const HumanRecipe& current, const QString& hairline)
 {
-    HumanHairProposal proposal;
+    HumanProposal proposal;
     proposal.Recipe = current;
     proposal.Recipe.Hairline = hairline;
     HumanHairReport report;
@@ -436,7 +475,7 @@ ProposeHumanHairline(const HumanHairLibrary& library, const HumanRecipe& current
     QStringList changes;
     for (usize i = 0; i < HUMAN_HAIR_REGION_COUNT && report.RepairStyle.View().empty() == false; ++i)
     {
-        const QString style = ToText(report.RepairStyle.View());
+        const QString style = ToQString(report.RepairStyle.View());
         repaired = library.WithStyle(repaired, report.Region, style);
         changes.append(QStringLiteral("%1 to %2").arg(GetHumanRegionName(report.Region), GetHumanChoiceName(style)));
         if (library.Check(MakeProbe(library, repaired), report) == true)
@@ -455,9 +494,9 @@ ProposeHumanHairline(const HumanHairLibrary& library, const HumanRecipe& current
     return proposal;
 }
 
-HumanHairProposal InspectHumanHair(const HumanHairLibrary& library, const HumanRecipe& recipe)
+HumanProposal InspectHumanHair(const HumanHairLibrary& library, const HumanRecipe& recipe)
 {
-    HumanHairProposal proposal;
+    HumanProposal proposal;
     proposal.Recipe = recipe;
     HumanHairReport report;
     if (library.Check(recipe, report) == true)
@@ -468,21 +507,21 @@ HumanHairProposal InspectHumanHair(const HumanHairLibrary& library, const HumanR
     const QString region = GetHumanRegionName(report.Region);
     if (report.RepairStyle.View().empty() == false)
     {
-        const QString style = ToText(report.RepairStyle.View());
+        const QString style = ToQString(report.RepairStyle.View());
         proposal.Repairs.append({QStringLiteral("Change %1 to %2").arg(region, GetHumanChoiceName(style)),
                                  library.WithStyle(recipe, report.Region, style)});
     }
     if (report.RepairHairline.View().empty() == false)
     {
         HumanRecipe repaired = recipe;
-        repaired.Hairline = ToText(report.RepairHairline.View());
+        repaired.Hairline = ToQString(report.RepairHairline.View());
         proposal.Repairs.append(
             {QStringLiteral("Use the %1 hairline").arg(GetHumanChoiceName(repaired.Hairline).toLower()), repaired});
     }
     if (report.RepairDye.View().empty() == false)
     {
         HumanRecipe repaired = recipe;
-        GetPick(repaired, report.Region).Dye = ToText(report.RepairDye.View());
+        GetPick(repaired, report.Region).Dye = ToQString(report.RepairDye.View());
         proposal.Repairs.append(
             {QStringLiteral("Dye %1 %2").arg(region, GetHumanChoiceName(GetPick(repaired, report.Region).Dye)),
              repaired});
@@ -493,7 +532,7 @@ HumanHairProposal InspectHumanHair(const HumanHairLibrary& library, const HumanR
         GetPick(repaired, report.Region).FitRevision = static_cast<int32>(report.RepairRevision);
         proposal.Repairs.append({QStringLiteral("Use revision %1 of %2")
                                      .arg(report.RepairRevision)
-                                     .arg(GetHumanChoiceName(ToText(report.Style.View()))),
+                                     .arg(GetHumanChoiceName(ToQString(report.Style.View()))),
                                  repaired});
     }
     return proposal;
@@ -507,6 +546,9 @@ HumanPictureRecipe MakeHumanPictureRecipe(const HumanHairLibrary& library,
     HumanPictureRecipe picture;
     picture.Recipe = library.WithStyle(current, region, style);
     picture.Recipe.HairReroll = 0;
+    picture.Recipe.IsFaceLocked = false;
+    picture.Recipe.Roster.clear();
+    picture.Recipe.RosterPerson.clear();
     for (HumanHairPick& pick : picture.Recipe.Hair)
     {
         pick.IsLocked = false;
@@ -527,8 +569,8 @@ HumanPictureRecipe MakeHumanPictureRecipe(const HumanHairLibrary& library,
              report.RepairHairline.View().empty() == false))
         {
             picture.Recipe.Hairline = report.Issue == HumanHairIssue::UnknownHairline
-                                          ? ToText(library.GetCatalogue().Hairlines[0].View())
-                                          : ToText(report.RepairHairline.View());
+                                          ? ToQString(library.GetCatalogue().Hairlines[0].View())
+                                          : ToQString(report.RepairHairline.View());
             hairline = GetHumanChoiceName(picture.Recipe.Hairline).toLower();
             continue;
         }
@@ -546,7 +588,7 @@ HumanPictureRecipe MakeHumanPictureRecipe(const HumanHairLibrary& library,
         }
         else if (report.Issue == HumanHairIssue::UnknownDye)
         {
-            GetPick(picture.Recipe, other).Dye = ToText(library.GetCatalogue().Dyes[0].Id.View());
+            GetPick(picture.Recipe, other).Dye = ToQString(library.GetCatalogue().Dyes[0].Id.View());
         }
         else if (otherStyle.isEmpty() == false)
         {
@@ -610,9 +652,15 @@ bool MakeInitialHumanRecipe(const QString& projectRoot,
         };
     HumanRecipe recipe;
     recipe.Folder = QDir::cleanPath(folder);
-    recipe.Hairline = ToText(library.GetCatalogue().Hairlines[0].View());
+    recipe.Hairline = ToQString(library.GetCatalogue().Hairlines[0].View());
     if (choose(QStringLiteral("faces"), QStringLiteral("neutral.json"), recipe.Face) == false ||
         choose(QStringLiteral("appearances"), QStringLiteral("plain.json"), recipe.Appearance) == false)
+    {
+        return false;
+    }
+    // A folder without body controls keeps the family's own body.
+    if (HasHumanBodyFiles(projectRoot, folder) == true &&
+        choose(QStringLiteral("builds"), QStringLiteral("neutral.json"), recipe.Build) == false)
     {
         return false;
     }
@@ -620,7 +668,7 @@ bool MakeInitialHumanRecipe(const QString& projectRoot,
     {
         for (const QString& style : library.GetStyles(region))
         {
-            const HumanHairProposal proposal = ProposeHumanStyle(library, recipe, region, style);
+            const HumanProposal proposal = ProposeHumanStyle(library, recipe, region, style);
             if (proposal.Problem.isEmpty() == true)
             {
                 recipe = proposal.Recipe;

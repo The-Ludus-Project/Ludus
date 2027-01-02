@@ -1,8 +1,14 @@
 #include "internal/world_human_panel.h"
+#include "internal/biome_files.h"
 #include "internal/editor_icons.h"
+#include "internal/inspector_fields.h"
+#include "internal/inspector_section.h"
+#include "internal/world_human_files.h"
+#include "internal/world_human_repair.h"
 
 #include <ludus/foundation/containers/static_array.hpp>
 
+#include <QApplication>
 #include <QComboBox>
 #include <QDir>
 #include <QFileDialog>
@@ -10,10 +16,13 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSlider>
 #include <QTimer>
 #include <QToolButton>
+#include <QVBoxLayout>
 
 namespace ludus::editor
 {
@@ -29,6 +38,13 @@ constexpr StaticArray<QLatin1StringView, HUMAN_HAIR_REGION_COUNT> REGION_NAMES{
     {QLatin1StringView("Hair"), QLatin1StringView("Brows"), QLatin1StringView("Lashes"), QLatin1StringView("Beard")}};
 /// Characters a choice shows at least; the list itself is as wide as its longest entry.
 constexpr int32 CHOICE_CHARACTERS = 4;
+/// Keyboard steps of a slider that come this close together are one change.
+constexpr int32 SLIDER_SETTLE_MILLISECONDS = 300;
+/// Smallest change of a control by its slider; the field takes finer numbers.
+constexpr float64 CONTROL_STEP = 0.01;
+/// Object names by which HasDraft finds an open question and the timer that collects keyboard steps.
+constexpr QLatin1StringView CONFLICT_NAME("humanConflict");
+constexpr QLatin1StringView SETTLE_NAME("humanSettle");
 
 QLabel* MakeMessage(QWidget& inoutParent, const QString& name)
 {
@@ -71,12 +87,12 @@ void ShowMessage(QLabel& inoutLabel, const QString& message)
 } // namespace
 
 QMessageBox& AskHumanConflict(QWidget& inoutParent,
-                              const HumanHairProposal& proposal,
+                              const HumanProposal& proposal,
                               const std::function<void(const HumanRecipe&)>& apply)
 {
     const QString question =
         proposal.Repairs.isEmpty() == true
-            ? QObject::tr("%1\n\nNothing changed. Unlock the other part or choose another style.").arg(proposal.Problem)
+            ? QObject::tr("%1\n\nNothing changed. Unlock the other part or make another choice.").arg(proposal.Problem)
             : proposal.Problem;
     QMessageBox* confirm = new QMessageBox(QMessageBox::Question,
                                            QObject::tr("These parts do not fit together"),
@@ -87,7 +103,7 @@ QMessageBox& AskHumanConflict(QWidget& inoutParent,
     // A controller moves between the buttons, which the system's own alert does not show.
     confirm->setOption(QMessageBox::Option::DontUseNativeDialog);
 #endif
-    confirm->setObjectName(QStringLiteral("humanConflict"));
+    confirm->setObjectName(CONFLICT_NAME);
     confirm->setAttribute(Qt::WA_DeleteOnClose);
     confirm->setDefaultButton(QMessageBox::Cancel);
     for (qsizetype i = 0; i < proposal.Repairs.size(); ++i)
@@ -108,7 +124,8 @@ WorldHumanPanel::WorldHumanPanel(QWidget& inoutParent,
                                  const QJsonObject& human)
     : QWidget(&inoutParent), mProjectRoot(projectRoot), mPerson(person), mRecipe(ReadHumanRecipe(human)),
       mMessage(MakeMessage(*this, QStringLiteral("humanMessage"))),
-      mCookMessage(MakeMessage(*this, QStringLiteral("humanCookMessage")))
+      mCookMessage(MakeMessage(*this, QStringLiteral("humanCookMessage"))), mCookRepairs(new QWidget(this)),
+      mPending(new QWidget(this)), mPendingMessage(new QLabel(mPending))
 {
     setObjectName(QStringLiteral("worldHumanPanel"));
     QFormLayout* rows = new QFormLayout(this);
@@ -116,30 +133,51 @@ WorldHumanPanel::WorldHumanPanel(QWidget& inoutParent,
     // Each label stays beside its choices: in a narrow panel the lists shorten instead.
     rows->setRowWrapPolicy(QFormLayout::DontWrapRows);
     rows->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+    QVBoxLayout* repairs = new QVBoxLayout(mCookRepairs);
+    repairs->setContentsMargins(0, 0, 0, 0);
+    mPending->hide();
     addFolderRow(*rows);
     QString error;
-    if (mRecipe.Folder.isEmpty() == true)
+    const bool hasFolder = mRecipe.Folder.isEmpty() == false;
+    const bool isReady =
+        hasFolder == true && HumanHairLibrary::Load(mProjectRoot, mRecipe.Folder, mLibrary, error) == true;
+    if (isReady == true)
     {
-        ShowMessage(*mMessage, tr("Choose a folder with a human's face, surface and hair files to draw this human."));
-    }
-    else if (HumanHairLibrary::Load(mProjectRoot, mRecipe.Folder, mLibrary, error) == false)
-    {
-        ShowMessage(*mMessage, error);
-    }
-    else
-    {
-        addFileRow(*rows, tr("Face"), QStringLiteral("faces"), &HumanRecipe::Face);
-        addFileRow(*rows, tr("Appearance"), QStringLiteral("appearances"), &HumanRecipe::Appearance);
+        const bool hasShape = HumanShapeLibrary::Load(mProjectRoot, mRecipe.Folder, mShape, mShapeProblem);
+        addRosterRow(*rows);
+        if (mShape.HasBody() == true || mRecipe.Build.isEmpty() == false || mRecipe.BuildChanges.isEmpty() == false)
+        {
+            addShapeRow(*rows, HumanShapePart::Body);
+        }
+        addShapeRow(*rows, HumanShapePart::Face);
+        addAppearanceRow(*rows);
         addHairlineRow(*rows);
         for (usize i = 0; i < HUMAN_HAIR_REGION_COUNT; ++i)
         {
             addRegionRow(*rows, static_cast<HumanHairRegion>(i));
         }
         addHairActions(*rows);
-        addStoredProblem(*rows);
+        addStoredProblems(*rows);
+        rows->addRow(mMessage);
+        rows->addRow(mCookMessage);
+        rows->addRow(mCookRepairs);
+        if (hasShape == true && mShape.HasBody() == true)
+        {
+            addShapeControls(*rows, HumanShapePart::Body);
+        }
+        if (hasShape == true)
+        {
+            addShapeControls(*rows, HumanShapePart::Face);
+        }
+        return;
     }
+    ShowMessage(*mMessage,
+                hasFolder == true
+                    ? error
+                    : tr("Choose a folder with a human's body, face, surface and hair files to draw this human."));
     rows->addRow(mMessage);
     rows->addRow(mCookMessage);
+    rows->addRow(mCookRepairs);
 }
 
 QJsonObject WorldHumanPanel::GetHuman() const
@@ -167,17 +205,71 @@ void WorldHumanPanel::ChooseFolder(const QString& folderPath)
     request(recipe);
 }
 
+void WorldHumanPanel::SetHuman(const QJsonObject& human)
+{
+    mRecipe = ReadHumanRecipe(human);
+}
+
+bool WorldHumanPanel::HasDraft() const
+{
+    bool hasDraft = findChild<QMessageBox*>(CONFLICT_NAME) != nullptr;
+    for (const QLineEdit* field : findChildren<QLineEdit*>())
+    {
+        hasDraft = hasDraft == true || (field->hasFocus() == true && field->isModified() == true);
+    }
+    // A dragged slider has no focus and starts no timer; its value is entered on release.
+    for (const QSlider* slider : findChildren<QSlider*>())
+    {
+        hasDraft = hasDraft == true || slider->isSliderDown() == true;
+    }
+    for (const QTimer* settle : findChildren<QTimer*>(SETTLE_NAME))
+    {
+        hasDraft = hasDraft == true || settle->isActive() == true;
+    }
+    return hasDraft;
+}
+
 void WorldHumanPanel::ShowError(const QString& message)
 {
     ShowMessage(*mMessage, message);
 }
 
-void WorldHumanPanel::ShowCookError(const QString& message)
+void WorldHumanPanel::ShowCookError(const QString& message, bool isSearching)
 {
-    ShowMessage(*mCookMessage,
-                message.isEmpty() == true
-                    ? message
-                    : tr("%1 The viewport keeps the last view until this is fixed.").arg(message));
+    ShowCookRepairs({});
+    const QString shown = message.isEmpty() == true
+                              ? message
+                              : tr("%1 The viewport keeps the last view until this is fixed.").arg(message);
+    ShowMessage(*mCookMessage, isSearching == true ? tr("%1 Looking for a repair…").arg(shown) : shown);
+}
+
+void WorldHumanPanel::ShowCookRepairs(const HumanProposal& failed)
+{
+    for (QPushButton* repair : mCookRepairs->findChildren<QPushButton*>())
+    {
+        delete repair;
+    }
+    for (qsizetype i = 0; i < failed.Repairs.size(); ++i)
+    {
+        mCookRepairs->layout()->addWidget(
+            makeRepair(*mCookRepairs, QStringLiteral("humanCookRepair%1").arg(i), failed.Recipe, failed.Repairs[i]));
+    }
+}
+
+void WorldHumanPanel::ShowMemberPending(const QString& name)
+{
+    mPendingMessage->setText(tr("Choosing %1…").arg(name));
+    // Rows that moved up under a held click would take its button from it, so the row stays as a gap until the commit
+    // after the click. A form layout drops the space of a hidden row, whatever its size policy says.
+    const bool isPending = name.isEmpty() == false;
+    const bool isGap =
+        isPending == false && mPending->isVisible() == true && QApplication::mouseButtons() != Qt::NoButton;
+    mPending->setMinimumHeight(isGap == true ? mPending->height() : 0);
+    for (QWidget* content : mPending->findChildren<QWidget*>(Qt::FindDirectChildrenOnly))
+    {
+        content->setVisible(isPending);
+    }
+    mPending->setVisible(isPending == true || isGap == true);
 }
 
 void WorldHumanPanel::addFolderRow(QFormLayout& inoutRows)
@@ -197,24 +289,236 @@ void WorldHumanPanel::addFolderRow(QFormLayout& inoutRows)
     inoutRows.addRow(choose);
 }
 
-void WorldHumanPanel::addFileRow(QFormLayout& inoutRows,
-                                 const QString& label,
-                                 const QString& kind,
-                                 QString HumanRecipe::* file)
+void WorldHumanPanel::addRosterRow(QFormLayout& inoutRows)
 {
-    QComboBox* choice = MakeChoice(*this, QStringLiteral("human") + label, label);
+    const QList<HumanRosterMember> members = ListHumanRosterMembers(mProjectRoot, mRecipe.Folder, mRosterProblem);
+    if (members.isEmpty() == true && mRecipe.Roster.isEmpty() == true)
+    {
+        return;
+    }
+    const auto makeData = [](const HumanRosterMember& member) { return QStringList{member.Roster, member.Person}; };
+    QComboBox* choice = MakeChoice(*this, QStringLiteral("humanRoster"), tr("Roster member"));
+    choice->setToolTip(tr("Take the body, face and appearance of a person in the folder's rosters. Hair stays."));
+    choice->addItem(tr("None"));
+    bool hasOneRoster = true;
+    for (const HumanRosterMember& member : members)
+    {
+        hasOneRoster = hasOneRoster == true && member.Roster == members.first().Roster;
+    }
+    for (const HumanRosterMember& member : members)
+    {
+        const QString roster = GetHumanChoiceName(QFileInfo(member.Roster).completeBaseName());
+        choice->addItem(hasOneRoster == true ? member.Name : tr("%1 — %2").arg(member.Name, roster), makeData(member));
+    }
+    int32 previous = 0;
+    if (mRecipe.Roster.isEmpty() == false)
+    {
+        const QStringList stored{mRecipe.Roster, mRecipe.RosterPerson};
+        previous = choice->findData(stored);
+        if (previous < 0)
+        {
+            previous = choice->count();
+            choice->addItem(tr("Person %1 — missing").arg(mRecipe.RosterPerson), stored);
+        }
+    }
+    choice->setCurrentIndex(previous);
+    connect(choice, &QComboBox::activated, this, [this, choice, previous, members](int index) {
+        // Until the person is resolved, the list shows the stored one.
+        choice->setCurrentIndex(previous);
+        if (index == 0)
+        {
+            HumanRecipe recipe = mRecipe;
+            recipe.Roster.clear();
+            recipe.RosterPerson.clear();
+            request(recipe);
+        }
+        else if (index <= members.size())
+        {
+            Q_EMIT MemberRequested(members[index - 1]);
+        }
+    });
+    inoutRows.addRow(tr("Roster member"), choice);
+
+    QHBoxLayout* layout = new QHBoxLayout(mPending);
+    layout->setContentsMargins(0, 0, 0, 0);
+    mPending->setObjectName(QStringLiteral("humanMemberPending"));
+    mPendingMessage->setWordWrap(true);
+    mPendingMessage->setTextFormat(Qt::PlainText);
+    QPushButton* cancel = new QPushButton(tr("Cancel"), mPending);
+    cancel->setObjectName(QStringLiteral("humanCancelMember"));
+    connect(cancel, &QPushButton::clicked, this, &WorldHumanPanel::MemberCancelled);
+    layout->addWidget(mPendingMessage, 1);
+    layout->addWidget(cancel);
+    inoutRows.addRow(mPending);
+}
+
+void WorldHumanPanel::fillFiles(QComboBox& inoutChoice, const QString& kind, const QString& stored, bool isChanged)
+{
     for (const QString& path : ListHumanFiles(mProjectRoot, mRecipe.Folder, kind))
     {
-        choice->addItem(GetHumanChoiceName(QFileInfo(path).completeBaseName()), path);
+        inoutChoice.addItem(GetHumanChoiceName(QFileInfo(path).completeBaseName()), path);
     }
-    const QString stored = mRecipe.*file;
-    SelectStored(*choice, stored, GetHumanChoiceName(QFileInfo(stored).completeBaseName()));
-    connect(choice, &QComboBox::activated, this, [this, choice, file]() {
+    SelectStored(inoutChoice, stored, GetHumanChoiceName(QFileInfo(stored).completeBaseName()));
+    if (isChanged == true)
+    {
+        inoutChoice.setItemText(inoutChoice.currentIndex(), tr("%1 — changed").arg(inoutChoice.currentText()));
+    }
+}
+
+void WorldHumanPanel::addAppearanceRow(QFormLayout& inoutRows)
+{
+    QComboBox* choice = MakeChoice(*this, QStringLiteral("humanAppearance"), tr("Appearance"));
+    fillFiles(*choice, QStringLiteral("appearances"), mRecipe.Appearance, false);
+    connect(choice, &QComboBox::activated, this, [this, choice]() {
         HumanRecipe recipe = mRecipe;
-        recipe.*file = choice->currentData().toString();
+        recipe.Appearance = choice->currentData().toString();
         request(recipe);
     });
-    inoutRows.addRow(label, choice);
+    inoutRows.addRow(tr("Appearance"), choice);
+}
+
+void WorldHumanPanel::addShapeRow(QFormLayout& inoutRows, HumanShapePart part)
+{
+    const bool isBody = part == HumanShapePart::Body;
+    const QString name = isBody == true ? tr("Body") : tr("Face");
+    const QString stored = isBody == true ? mRecipe.Build : mRecipe.Face;
+    const bool isChanged = (isBody == true ? mRecipe.BuildChanges : mRecipe.FaceChanges).isEmpty() == false;
+    QWidget* field = new QWidget(this);
+    QHBoxLayout* layout = new QHBoxLayout(field);
+    layout->setContentsMargins(0, 0, 0, 0);
+
+    QComboBox* choice =
+        MakeChoice(*field, isBody == true ? QStringLiteral("humanBuild") : QStringLiteral("humanFace"), name);
+    if (isBody == true)
+    {
+        choice->addItem(tr("Family's Own"), QString());
+    }
+    fillFiles(*choice, isBody == true ? QStringLiteral("builds") : QStringLiteral("faces"), stored, isChanged);
+    connect(choice, &QComboBox::activated, this, [this, choice, isBody, stored]() {
+        const QString file = choice->currentData().toString();
+        if (file == stored)
+        {
+            // The same recipe keeps its changes; the button beside it forgets them.
+            return;
+        }
+        HumanRecipe recipe = mRecipe;
+        (isBody == true ? recipe.Build : recipe.Face) = file;
+        (isBody == true ? recipe.BuildChanges : recipe.FaceChanges).clear();
+        request(recipe);
+    });
+    layout->addWidget(choice, 1);
+
+    QToolButton* reset = new QToolButton(field);
+    reset->setObjectName(isBody == true ? QStringLiteral("humanResetBuild") : QStringLiteral("humanResetFace"));
+    reset->setIcon(GetEditorIcon(EditorIcon::Undo));
+    reset->setAccessibleName(tr("Forget the changes to the %1").arg(name.toLower()));
+    reset->setToolTip(tr("Return every control of the %1 to the value of this recipe.").arg(name.toLower()));
+    reset->setVisible(isChanged);
+    connect(reset, &QToolButton::clicked, this, [this, isBody]() {
+        HumanRecipe recipe = mRecipe;
+        (isBody == true ? recipe.BuildChanges : recipe.FaceChanges).clear();
+        request(recipe);
+    });
+    layout->addWidget(reset);
+    if (isBody == false)
+    {
+        layout->addWidget(makeLock(*field, name, name, mRecipe.IsFaceLocked, [](HumanRecipe& outRecipe, bool isLocked) {
+            outRecipe.IsFaceLocked = isLocked;
+        }));
+    }
+    inoutRows.addRow(name, field);
+}
+
+void WorldHumanPanel::addShapeControls(QFormLayout& inoutRows, HumanShapePart part)
+{
+    const bool isBody = part == HumanShapePart::Body;
+    // A rejected shape still shows what is stored, so that it can be changed back.
+    const HumanShapeControlList controls = mShape.ListControls(mRecipe, part);
+    InspectorSection* section = new InspectorSection(isBody == true ? tr("Body Shape") : tr("Face Shape"),
+                                                     isBody == true ? QStringLiteral("generatedHuman/body")
+                                                                    : QStringLiteral("generatedHuman/face"),
+                                                     this);
+    section->setObjectName(isBody == true ? QStringLiteral("humanBodyShape") : QStringLiteral("humanFaceShape"));
+    QFormLayout* rows = new QFormLayout(&section->GetFields());
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
+    for (const content::procedural::HumanShapeControl& control : controls)
+    {
+        const QString id = ToQString(control.Id.View());
+        const QString name = GetHumanChoiceName(id);
+        const QString shown = FormatCompactInspectorNumber(control.Value);
+        QLineEdit* field = new QLineEdit(shown, this);
+        field->setObjectName(QStringLiteral("humanControl-") + id);
+        field->setAccessibleName(name);
+        field->setAlignment(Qt::AlignRight);
+        QString tip = tr("%1 to %2. 0 is the family's average.")
+                          .arg(FormatInspectorNumber(control.Minimum), FormatInspectorNumber(control.Maximum));
+        if (control.Measurement.View().empty() == false)
+        {
+            tip += tr(" The recipe's %1 sets this; a change here replaces it.")
+                       .arg(GetHumanChoiceName(ToQString(control.Measurement.View())).toLower());
+        }
+        field->setToolTip(tip);
+        connect(field, &QLineEdit::editingFinished, this, [this, part, control, field, shown]() {
+            applyControl(part, control, *field, shown);
+        });
+        QWidget* row = MakeSliderRow(*field,
+                                     MakeSliderMapping(control.Minimum, control.Maximum, CONTROL_STEP, false),
+                                     &section->GetFields());
+        BoundedSlider* slider = row->findChild<BoundedSlider*>();
+        slider->setObjectName(QStringLiteral("humanSlider-") + id);
+        QTimer* settle = new QTimer(slider);
+        settle->setObjectName(SETTLE_NAME);
+        settle->setSingleShot(true);
+        settle->setInterval(SLIDER_SETTLE_MILLISECONDS);
+        connect(settle, &QTimer::timeout, this, [this, part, control, field, shown]() {
+            applyControl(part, control, *field, shown);
+        });
+        connect(slider, &QSlider::sliderReleased, this, [this, part, control, field, shown]() {
+            applyControl(part, control, *field, shown);
+        });
+        connect(slider, &QSlider::valueChanged, this, [slider, settle]() {
+            if (slider->isSliderDown() == false && slider->hasFocus() == true)
+            {
+                settle->start();
+            }
+        });
+        rows->addRow(name, row);
+    }
+    inoutRows.addRow(section);
+}
+
+void WorldHumanPanel::applyControl(HumanShapePart part,
+                                   const content::procedural::HumanShapeControl& control,
+                                   QLineEdit& inoutField,
+                                   const QString& shown)
+{
+    const QString text = inoutField.text();
+    if (text == shown)
+    {
+        return;
+    }
+    bool isNumber = false;
+    const float64 value = text.toDouble(&isNumber);
+    const HumanProposal proposal = isNumber == true
+                                       ? ProposeHumanControl(mShape, mRecipe, part, ToQString(control.Id.View()), value)
+                                       : HumanProposal{};
+    if (isNumber == true && proposal.Problem.isEmpty() == true)
+    {
+        request(proposal.Recipe);
+        return;
+    }
+    inoutField.setText(shown);
+    if (isNumber == false)
+    {
+        ShowError(tr("“%1” is not a number. Enter %2 to %3 for %4.")
+                      .arg(text,
+                           FormatInspectorNumber(control.Minimum),
+                           FormatInspectorNumber(control.Maximum),
+                           GetHumanChoiceName(ToQString(control.Id.View())).toLower()));
+        return;
+    }
+    static_cast<void>(AskHumanConflict(*this, proposal, [this](const HumanRecipe& recipe) { request(recipe); }));
 }
 
 void WorldHumanPanel::addHairlineRow(QFormLayout& inoutRows)
@@ -260,6 +564,28 @@ QComboBox* WorldHumanPanel::makeDyeChoice(QWidget& inoutParent, HumanHairRegion 
     return dye;
 }
 
+QWidget* WorldHumanPanel::makeLock(QWidget& inoutParent,
+                                   const QString& part,
+                                   const QString& name,
+                                   bool isLocked,
+                                   const std::function<void(HumanRecipe&, bool)>& store)
+{
+    QToolButton* lock = new QToolButton(&inoutParent);
+    lock->setObjectName(QStringLiteral("humanLock") + part);
+    lock->setAccessibleName(tr("Lock %1").arg(name));
+    lock->setIcon(GetEditorIcon(isLocked == true ? EditorIcon::Locked : EditorIcon::Unlocked));
+    lock->setCheckable(true);
+    lock->setChecked(isLocked);
+    lock->setToolTip(isLocked == true ? tr("%1 is locked: no other choice changes it.").arg(name)
+                                      : tr("Lock %1 so that no other choice changes it.").arg(name));
+    connect(lock, &QToolButton::toggled, this, [this, store](bool isNowLocked) {
+        HumanRecipe recipe = mRecipe;
+        store(recipe, isNowLocked);
+        request(recipe);
+    });
+    return lock;
+}
+
 void WorldHumanPanel::addRegionRow(QFormLayout& inoutRows, HumanHairRegion region)
 {
     const usize index = static_cast<usize>(region);
@@ -273,7 +599,7 @@ void WorldHumanPanel::addRegionRow(QFormLayout& inoutRows, HumanHairRegion regio
     style->addItem(tr("None"), QString());
     for (const QString& id : mLibrary.GetStyles(region))
     {
-        const HumanHairProposal proposal = ProposeHumanStyle(mLibrary, mRecipe, region, id);
+        const HumanProposal proposal = ProposeHumanStyle(mLibrary, mRecipe, region, id);
         const QString text = GetHumanChoiceName(id);
         style->addItem(proposal.Note.isEmpty() == true ? text : tr("%1 — %2").arg(text, proposal.Note), id);
         style->setItemData(style->count() - 1, proposal.Problem, Qt::ToolTipRole);
@@ -287,20 +613,11 @@ void WorldHumanPanel::addRegionRow(QFormLayout& inoutRows, HumanHairRegion regio
         }
     });
 
-    QToolButton* lock = new QToolButton(field);
-    lock->setObjectName(QStringLiteral("humanLock") + REGION_NAMES[index]);
-    lock->setAccessibleName(tr("Lock %1").arg(name));
-    lock->setIcon(GetEditorIcon(pick.IsLocked == true ? EditorIcon::Locked : EditorIcon::Unlocked));
-    lock->setCheckable(true);
-    lock->setChecked(pick.IsLocked);
+    QWidget* lock =
+        makeLock(*field, REGION_NAMES[index], name, pick.IsLocked, [index](HumanRecipe& outRecipe, bool isLocked) {
+            outRecipe.Hair[index].IsLocked = isLocked;
+        });
     lock->setEnabled(pick.Style.isEmpty() == false);
-    lock->setToolTip(pick.IsLocked == true ? tr("%1 is locked: no other choice changes it.").arg(name)
-                                           : tr("Lock %1 so that no other choice changes it.").arg(name));
-    connect(lock, &QToolButton::toggled, this, [this, index](bool isLocked) {
-        HumanRecipe recipe = mRecipe;
-        recipe.Hair[index].IsLocked = isLocked;
-        request(recipe);
-    });
     layout->addWidget(style, 1);
     layout->addWidget(makeDyeChoice(*field, region), 1);
     layout->addWidget(lock);
@@ -318,7 +635,7 @@ void WorldHumanPanel::addHairActions(QFormLayout& inoutRows)
     reroll->setObjectName(QStringLiteral("humanReroll"));
     reroll->setToolTip(tr("Draw another style and dye for every region that has a style and no lock."));
     connect(reroll, &QPushButton::clicked, this, [this]() {
-        const HumanHairProposal proposal = RerollHumanHair(mLibrary, mRecipe, mPerson);
+        const HumanProposal proposal = RerollHumanHair(mLibrary, mRecipe, mPerson);
         if (proposal.Problem.isEmpty() == true)
         {
             request(proposal.Recipe);
@@ -331,20 +648,57 @@ void WorldHumanPanel::addHairActions(QFormLayout& inoutRows)
     inoutRows.addRow(reroll);
 }
 
-void WorldHumanPanel::addStoredProblem(QFormLayout& inoutRows)
+void WorldHumanPanel::addStoredProblems(QFormLayout& inoutRows)
 {
-    const HumanHairProposal stored = InspectHumanHair(mLibrary, mRecipe);
-    ShowMessage(*mMessage, stored.Problem);
-    for (qsizetype i = 0; i < stored.Repairs.size(); ++i)
+    HumanProposal shape;
+    content::procedural::HumanShapeControls ignoredControls;
+    if (mShapeProblem.isEmpty() == true)
     {
-        QPushButton* repair = new QPushButton(stored.Repairs[i].Action, this);
-        repair->setObjectName(QStringLiteral("humanStoredRepair%1").arg(i));
-        connect(repair, &QPushButton::clicked, this, [this, recipe = stored.Repairs[i].Recipe]() { request(recipe); });
-        inoutRows.addRow(repair);
+        static_cast<void>(mShape.Resolve(mRecipe, ignoredControls, shape));
+    }
+    const HumanProposal hair = InspectHumanHair(mLibrary, mRecipe);
+    mHasStoredProblem =
+        mShapeProblem.isEmpty() == false || shape.Problem.isEmpty() == false || hair.Problem.isEmpty() == false;
+    QStringList problems{mShapeProblem, shape.Problem, hair.Problem, mRosterProblem};
+    problems.removeAll(QString());
+    ShowMessage(*mMessage, problems.join(QLatin1Char('\n')));
+    addStoredRepairs(inoutRows, shape);
+    addStoredRepairs(inoutRows, hair);
+}
+
+void WorldHumanPanel::addStoredRepairs(QFormLayout& inoutRows, const HumanProposal& stored)
+{
+    for (const HumanRepair& entry : stored.Repairs)
+    {
+        inoutRows.addRow(
+            makeRepair(*this, QStringLiteral("humanStoredRepair%1").arg(mStoredRepairCount), mRecipe, entry));
+        ++mStoredRepairCount;
     }
 }
 
-void WorldHumanPanel::apply(const HumanHairProposal& proposal, QComboBox& inoutChoice, int previousIndex)
+QPushButton* WorldHumanPanel::makeRepair(QWidget& inoutParent,
+                                         const QString& name,
+                                         const HumanRecipe& base,
+                                         const HumanRepair& repair)
+{
+    QPushButton* button = new QPushButton(repair.Action, &inoutParent);
+    button->setObjectName(name);
+    connect(button, &QPushButton::clicked, this, [this, base, repair]() {
+        if (MakeHumanComponent(base) != MakeHumanComponent(mRecipe))
+        {
+            // The same click ended another edit. The panel that shows it looks for new repairs.
+            return;
+        }
+        HumanProposal question;
+        question.Problem = tr("%1?\n\nThis replaces:\n%2\n\nUndo brings the earlier values back.")
+                               .arg(repair.Action, DescribeHumanChanges(base, repair.Recipe));
+        question.Repairs.append(repair);
+        static_cast<void>(AskHumanConflict(*this, question, [this](const HumanRecipe& recipe) { request(recipe); }));
+    });
+    return button;
+}
+
+void WorldHumanPanel::apply(const HumanProposal& proposal, QComboBox& inoutChoice, int previousIndex)
 {
     if (proposal.Problem.isEmpty() == true)
     {
@@ -358,6 +712,7 @@ void WorldHumanPanel::apply(const HumanHairProposal& proposal, QComboBox& inoutC
 
 void WorldHumanPanel::request(const HumanRecipe& recipe)
 {
-    QTimer::singleShot(0, this, [this, human = MakeHumanComponent(recipe)]() { Q_EMIT HumanRequested(human); });
+    mRecipe = recipe;
+    Q_EMIT HumanRequested(MakeHumanComponent(recipe));
 }
 } // namespace ludus::editor

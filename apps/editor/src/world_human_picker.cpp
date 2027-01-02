@@ -552,7 +552,7 @@ void WorldHumanPicker::choose()
     {
         return;
     }
-    const HumanHairProposal proposal = mEntries[row].Proposal;
+    const HumanProposal proposal = mEntries[row].Proposal;
     if (proposal.Problem.isEmpty() == true)
     {
         request(proposal.Recipe);
@@ -594,7 +594,7 @@ void WorldHumanPicker::reroll()
     {
         return;
     }
-    const HumanHairProposal proposal = RerollHumanHair(mLibrary, mRecipe, mPerson);
+    const HumanProposal proposal = RerollHumanHair(mLibrary, mRecipe, mPerson);
     if (proposal.Problem.isEmpty() == false)
     {
         ShowError(proposal.Problem);

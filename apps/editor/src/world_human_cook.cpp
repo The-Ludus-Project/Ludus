@@ -1,5 +1,8 @@
 #include "internal/world_human_cook.h"
+#include "internal/biome_files.h"
 #include "internal/render_scene_limits.h"
+#include "internal/world_human_files.h"
+#include "internal/world_human_shape.h"
 
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -33,8 +36,9 @@ namespace format = content::scene_format;
 namespace
 {
 constexpr usize MEBIBYTE = usize{1} << 20U;
-/// Room for a few faces, surfaces and every style of a library, so that returning to an earlier choice is quick.
-constexpr GenerationCacheLimits FACE_CACHE_LIMITS{8, MEBIBYTE};
+/// Room for a few bodies and faces, which share five stages, surfaces and every style of a library, so that returning
+/// to an earlier choice is quick.
+constexpr GenerationCacheLimits FACE_CACHE_LIMITS{20, 2 * MEBIBYTE};
 constexpr GenerationCacheLimits APPEARANCE_CACHE_LIMITS{16, 16 * MEBIBYTE};
 constexpr GenerationCacheLimits HAIR_CACHE_LIMITS{32, 16 * MEBIBYTE};
 /// More stages than one human's three cooks evaluate.
@@ -52,19 +56,16 @@ constexpr usize GREEN_CHANNEL = 1;
 /// A multiplier of one in an 8-bit map.
 constexpr uint8 FULL_CODE = 255;
 
-QString ToText(std::string_view text)
-{
-    return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
-}
-
-BorrowedView<const uint8> Borrow(const QByteArray& bytes)
-{
-    return {reinterpret_cast<const uint8*>(bytes.constData()), static_cast<usize>(bytes.size())};
-}
-
 math::Vector4 ToTint(const math::Vector3d& color)
 {
     return {static_cast<float32>(color.X), static_cast<float32>(color.Y), static_cast<float32>(color.Z), 1};
+}
+
+/// Whether the recipe shapes the body. A World saved before body recipes keeps the family's own, which a neutral recipe
+/// reproduces exactly.
+bool HasBody(const HumanRecipe& recipe)
+{
+    return recipe.Build.isEmpty() == false || recipe.BuildChanges.isEmpty() == false;
 }
 
 /// One drawn part, with images by index into HumanParts::Textures.
@@ -80,88 +81,82 @@ struct HumanParts final
     QVector<PreviewTexture> Textures;
 };
 
-/// Files a manifest names. A missing one is left out: the cook reports it only if a choice needs it.
-struct DeclaredFiles final
+/// Every file a cook reads.
+struct HumanCookFiles final
 {
-    QVector<QByteArray> Names;
-    QVector<QByteArray> Bytes;
+    HumanShapeFiles Shape;
+    HumanSurfaceFiles Surface;
+    QByteArray Appearance;
+    QByteArray Library;
+    HumanDeclaredFiles Hair;
 };
 
-QString DescribeFaceReport(const HumanFaceReport& report)
+bool ReadHumanCookFiles(const QString& projectRoot,
+                        const HumanRecipe& recipe,
+                        HumanCookFiles& outFiles,
+                        QString& outError)
 {
-    const QString control = GetHumanChoiceName(ToText(report.FirstControl.View()));
-    switch (report.Issue)
+    HumanCookFiles files;
+    Array<content::ResourcePath> hairNames;
+    HumanHairReport report;
+    if (ReadHumanFamilyFiles(projectRoot, recipe.Folder, HasBody(recipe), files.Shape, outError) == false ||
+        ReadHumanFaceRecipe(projectRoot, recipe, files.Shape, outError) == false ||
+        ReadHumanBodyRecipe(projectRoot, recipe, files.Shape, outError) == false ||
+        ReadHumanSurfaceFiles(projectRoot, recipe.Folder, files.Surface, outError) == false ||
+        ReadProjectAsset(projectRoot,
+                         GetHumanFilePath(recipe.Folder, recipe.Appearance),
+                         files.Appearance,
+                         outError,
+                         static_cast<int64>(MAX_HUMAN_APPEARANCE_BYTES)) == false ||
+        ReadProjectAsset(projectRoot,
+                         GetHumanFilePath(recipe.Folder, QStringLiteral("hair.json")),
+                         files.Library,
+                         outError,
+                         static_cast<int64>(MAX_HUMAN_HAIR_BYTES)) == false)
     {
-        case HumanFaceIssue::InvalidDocument:
-            return QStringLiteral("The family, face or face recipe is malformed. Restore the folder's files.");
-        case HumanFaceIssue::StaleTargets:
-            return QStringLiteral("The face files come from different revisions. Restore the folder's files from one "
-                                  "revision.");
-        case HumanFaceIssue::UnknownControl:
-            return QStringLiteral("The face recipe sets “%1”, which this face does not have. Remove it or choose "
-                                  "another face.")
-                .arg(control);
-        case HumanFaceIssue::ControlOutOfRange:
-            return QStringLiteral("The face recipe sets “%1” to %2. Use a value from %3 to %4, or choose another face.")
-                .arg(control)
-                .arg(report.Value)
-                .arg(report.SupportedMinimum)
-                .arg(report.SupportedMaximum);
-        case HumanFaceIssue::None:
-            return QStringLiteral("The face could not be cooked. Free memory, then try again.");
-        default:
-            break;
+        return false;
     }
-    return report.HasRepair == true
-               ? QStringLiteral("The face does not keep its shape. Set “%1” to %2 in the face recipe, or choose "
-                                "another face.")
-                     .arg(GetHumanChoiceName(ToText(report.RepairControl.View())))
-                     .arg(report.RepairValue)
-               : QStringLiteral("The face does not keep its shape. Choose another face.");
+    if (TryListHumanHairFiles(BorrowBytes(files.Library), hairNames, report) != GenerationStatus::Success)
+    {
+        outError = DescribeHumanHairReport(report);
+        return false;
+    }
+    if (ReadHumanDeclaredFiles(projectRoot,
+                               recipe.Folder,
+                               hairNames,
+                               math::Max(MAX_HUMAN_HAIR_PART_BYTES, MAX_HUMAN_MAP_BYTES),
+                               files.Hair,
+                               outError) == false)
+    {
+        return false;
+    }
+    outFiles = Move(files);
+    return true;
 }
 
-QString DescribeAppearanceReport(const HumanAppearanceReport& report)
+/// Digest of every file and choice a cook depends on.
+QByteArray IdentifyHuman(const HumanCookFiles& files, const HumanRecipe& recipe)
 {
-    const QString file = ToText(report.File.View());
-    const QString choice = ToText(report.Choice.View());
-    const QString slot = ToText(GetHumanSlotName(report.Slot));
-    switch (report.Issue)
+    QCryptographicHash identity(QCryptographicHash::Sha256);
+    QVector<QByteArray> parts{files.Shape.Family,
+                              files.Shape.Mesh,
+                              files.Shape.Face,
+                              files.Shape.FaceTargets,
+                              files.Shape.FaceRecipe,
+                              files.Shape.Body,
+                              files.Shape.BodyTargets,
+                              files.Shape.BodyRecipe,
+                              files.Surface.Surface,
+                              files.Surface.SurfaceMesh,
+                              files.Appearance,
+                              files.Library};
+    parts += files.Surface.Maps.Bytes + files.Hair.Bytes;
+    for (const QByteArray& bytes : parts)
     {
-        case HumanAppearanceIssue::InvalidFace:
-            return DescribeFaceReport(report.Face);
-        case HumanAppearanceIssue::InvalidDocument:
-            return QStringLiteral("The surface or appearance recipe is malformed. Restore the folder's files.");
-        case HumanAppearanceIssue::StaleSurface:
-            return QStringLiteral("The surface was made for another face. Restore the folder's files from one "
-                                  "revision.");
-        case HumanAppearanceIssue::UnknownChoice:
-            return QStringLiteral("The surface has no “%1” for %2. Edit the appearance recipe or choose another "
-                                  "appearance.")
-                .arg(choice, slot);
-        case HumanAppearanceIssue::StrengthOutOfRange:
-            return QStringLiteral("The appearance recipe sets “%1” to %2. Use %3, or choose another appearance.")
-                .arg(choice)
-                .arg(report.Value)
-                .arg(report.RepairValue);
-        case HumanAppearanceIssue::MissingMap:
-            return QStringLiteral("%1 needs %2, which is missing. Restore the file or choose another appearance.")
-                .arg(slot, file);
-        case HumanAppearanceIssue::ChangedMap:
-            return QStringLiteral("%1 changed after the surface recorded it. Restore the file or choose another "
-                                  "appearance.")
-                .arg(file);
-        case HumanAppearanceIssue::WrongUvRevision:
-        case HumanAppearanceIssue::WrongEncoding:
-        case HumanAppearanceIssue::InvalidMap:
-            return QStringLiteral("%1 does not match the surface's description of it. Restore the file or choose "
-                                  "another appearance.")
-                .arg(file);
-        case HumanAppearanceIssue::None:
-            return QStringLiteral("The skin and eyes could not be cooked. Free memory, then try again.");
-        default:
-            break;
+        identity.addData(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256));
     }
-    return QStringLiteral("The skin does not fit this face. Choose another face or appearance.");
+    identity.addData(QJsonDocument(MakeHumanComponent(recipe)).toJson(QJsonDocument::Compact));
+    return identity.result();
 }
 
 /// Every part keeps its origin in its vertices, so all parts share the entity's Transform while it is dragged or
@@ -245,144 +240,15 @@ public:
                             QString& outError)
     {
         const QMutexLocker<QMutex> lock(&mMutex);
-        mTrace.Clear();
-        QCryptographicHash identity(QCryptographicHash::Sha256);
-        const HumanRecipe& recipe = placement.Recipe;
-        const auto read = [&projectRoot, &recipe, &identity, &outError](const QString& file,
-                                                                        usize maximumBytes,
-                                                                        QByteArray& outBytes) {
-            if (ReadProjectAsset(projectRoot,
-                                 GetHumanFilePath(recipe.Folder, file),
-                                 outBytes,
-                                 outError,
-                                 static_cast<int64>(maximumBytes)) == false)
-            {
-                return false;
-            }
-            identity.addData(QCryptographicHash::hash(outBytes, QCryptographicHash::Sha256));
-            return true;
-        };
-        const auto readDeclared = [&projectRoot, &recipe, &read](const Array<content::ResourcePath>& names,
-                                                                 usize maximumBytes,
-                                                                 DeclaredFiles& outFiles) {
-            for (const content::ResourcePath& name : names)
-            {
-                const QString file = ToText(name.View());
-                const QString path = GetHumanFilePath(recipe.Folder, file);
-                if (QFileInfo::exists(QDir(projectRoot).absoluteFilePath(path)) == false)
-                {
-                    continue;
-                }
-                QByteArray bytes;
-                if (read(file, maximumBytes, bytes) == false)
-                {
-                    return false;
-                }
-                outFiles.Names.append(file.toUtf8());
-                outFiles.Bytes.append(bytes);
-            }
-            return true;
-        };
-        QByteArray family;
-        QByteArray mesh;
-        QByteArray faceManifest;
-        QByteArray targets;
-        QByteArray faceRecipe;
-        QByteArray surface;
-        QByteArray surfaceMesh;
-        QByteArray appearanceRecipe;
-        QByteArray library;
-        if (read(QStringLiteral("family.json"), MAX_HUMAN_MANIFEST_BYTES, family) == false ||
-            read(QStringLiteral("mesh.json"), MAX_HUMAN_MESH_BYTES, mesh) == false ||
-            read(QStringLiteral("face.json"), MAX_HUMAN_FACE_BYTES, faceManifest) == false ||
-            read(QStringLiteral("face-targets.json"), MAX_HUMAN_FACE_TARGETS_BYTES, targets) == false ||
-            read(recipe.Face, MAX_HUMAN_FACE_RECIPE_BYTES, faceRecipe) == false ||
-            read(QStringLiteral("surface.json"), MAX_HUMAN_SURFACE_BYTES, surface) == false ||
-            read(QStringLiteral("surface-mesh.json"), MAX_HUMAN_SURFACE_MESH_BYTES, surfaceMesh) == false ||
-            read(recipe.Appearance, MAX_HUMAN_APPEARANCE_BYTES, appearanceRecipe) == false ||
-            read(QStringLiteral("hair.json"), MAX_HUMAN_HAIR_BYTES, library) == false)
+        HumanCookFiles files;
+        HumanCookFailure failure;
+        if (ReadHumanCookFiles(projectRoot, placement.Recipe, files, outError) == false)
         {
             return false;
         }
-        Array<content::ResourcePath> mapNames;
-        HumanAppearanceReport appearanceReport;
-        if (TryListHumanMaps(Borrow(surface), mapNames, appearanceReport) != GenerationStatus::Success)
+        if (runStages(files, placement.Recipe, failure) == false)
         {
-            outError = DescribeAppearanceReport(appearanceReport);
-            return false;
-        }
-        Array<content::ResourcePath> hairNames;
-        HumanHairReport hairReport;
-        if (TryListHumanHairFiles(Borrow(library), hairNames, hairReport) != GenerationStatus::Success)
-        {
-            outError = DescribeHumanHairReport(hairReport);
-            return false;
-        }
-        DeclaredFiles maps;
-        DeclaredFiles hairFiles;
-        if (readDeclared(mapNames, MAX_HUMAN_MAP_BYTES, maps) == false ||
-            readDeclared(hairNames, math::Max(MAX_HUMAN_HAIR_PART_BYTES, MAX_HUMAN_MAP_BYTES), hairFiles) == false)
-        {
-            return false;
-        }
-        QVector<HumanMapInput> mapInputs;
-        for (qsizetype i = 0; i < maps.Names.size(); ++i)
-        {
-            const QByteArray& name = maps.Names[i];
-            mapInputs.append({{name.constData(), static_cast<usize>(name.size())}, Borrow(maps.Bytes[i])});
-        }
-        QVector<HumanHairFile> hairInputs;
-        for (qsizetype i = 0; i < hairFiles.Names.size(); ++i)
-        {
-            const QByteArray& name = hairFiles.Names[i];
-            hairInputs.append({{name.constData(), static_cast<usize>(name.size())}, Borrow(hairFiles.Bytes[i])});
-        }
-        const HumanFaceInputs faceInputs
-        {
-            .Family = Borrow(family),
-            .Mesh = Borrow(mesh),
-            .Face = Borrow(faceManifest),
-            .Targets = Borrow(targets),
-            .Recipe = Borrow(faceRecipe),
-        };
-        const HumanAppearanceInputs appearanceInputs
-        {
-            .Face = faceInputs,
-            .Surface = Borrow(surface),
-            .SurfaceMesh = Borrow(surfaceMesh),
-            .Maps = {mapInputs.constData(), static_cast<usize>(mapInputs.size())},
-            .Appearance = Borrow(appearanceRecipe),
-        };
-        const QByteArray hairRecipe = MakeHumanHairDocument(recipe);
-        const HumanHairInputs hairCookInputs
-        {
-            .Face = faceInputs,
-            .Surface = Borrow(surface),
-            .SurfaceMesh = Borrow(surfaceMesh),
-            .Library = Borrow(library),
-            .Files = {hairInputs.constData(), static_cast<usize>(hairInputs.size())},
-            .Recipe = Borrow(hairRecipe),
-        };
-        HumanFaceReport faceReport;
-        if (TryCookHumanFace(faceInputs, mFaceCoordinator, mTrace, mFace, faceReport) != GenerationStatus::Success)
-        {
-            outError = DescribeFaceReport(faceReport);
-            return false;
-        }
-        if (TryCookHumanAppearance(appearanceInputs,
-                                   mFace,
-                                   mAppearanceCoordinator,
-                                   mTrace,
-                                   mAppearance,
-                                   appearanceReport) != GenerationStatus::Success)
-        {
-            outError = DescribeAppearanceReport(appearanceReport);
-            return false;
-        }
-        if (TryCookHumanHair(hairCookInputs, mFace, mHairCoordinator, mTrace, mHair, hairReport) !=
-            GenerationStatus::Success)
-        {
-            outError = DescribeHumanHairReport(hairReport);
+            outError = failure.Problem;
             return false;
         }
         HumanParts parts;
@@ -391,10 +257,20 @@ public:
             outError = QStringLiteral("Free memory, then try again.");
             return false;
         }
-        identity.addData(QJsonDocument(MakeHumanComponent(recipe)).toJson(QJsonDocument::Compact));
-        outIdentity = identity.result();
+        outIdentity = IdentifyHuman(files, placement.Recipe);
         outParts = Move(parts);
         return true;
+    }
+
+    [[nodiscard]] bool Check(const QString& projectRoot, const HumanRecipe& recipe, HumanCookFailure& outFailure)
+    {
+        const QMutexLocker<QMutex> lock(&mMutex);
+        HumanCookFiles files;
+        HumanCookFailure failure;
+        const bool isCooked = ReadHumanCookFiles(projectRoot, recipe, files, failure.Problem) == true &&
+                              runStages(files, recipe, failure) == true;
+        outFailure = failure;
+        return isCooked;
     }
 
     [[nodiscard]] uint32 GetExecutedStages()
@@ -409,6 +285,65 @@ public:
     }
 
 private:
+    [[nodiscard]] bool runStages(const HumanCookFiles& files, const HumanRecipe& recipe, HumanCookFailure& outFailure)
+    {
+        mTrace.Clear();
+        const QVector<HumanMapInput> maps = BorrowHumanMaps(files.Surface.Maps);
+        QVector<HumanHairFile> hair;
+        for (qsizetype i = 0; i < files.Hair.Names.size(); ++i)
+        {
+            const QByteArray& name = files.Hair.Names[i];
+            hair.append({{name.constData(), static_cast<usize>(name.size())}, BorrowBytes(files.Hair.Bytes[i])});
+        }
+        const HumanAppearanceInputs appearanceInputs
+        {
+            .Face = files.Shape.Borrow(),
+            .Surface = BorrowBytes(files.Surface.Surface),
+            .SurfaceMesh = BorrowBytes(files.Surface.SurfaceMesh),
+            .Maps = {maps.constData(), static_cast<usize>(maps.size())},
+            .Appearance = BorrowBytes(files.Appearance),
+        };
+        const QByteArray hairRecipe = MakeHumanHairDocument(recipe);
+        const HumanHairInputs hairInputs
+        {
+            .Face = appearanceInputs.Face,
+            .Surface = appearanceInputs.Surface,
+            .SurfaceMesh = appearanceInputs.SurfaceMesh,
+            .Library = BorrowBytes(files.Library),
+            .Files = {hair.constData(), static_cast<usize>(hair.size())},
+            .Recipe = BorrowBytes(hairRecipe),
+        };
+        HumanAppearanceReport appearanceReport;
+        HumanHairReport hairReport;
+        if (TryCookHumanFace(appearanceInputs.Face, mFaceCoordinator, mTrace, mFace, outFailure.Shape) !=
+            GenerationStatus::Success)
+        {
+            outFailure.Stage = HumanCookStage::Shape;
+            outFailure.Problem = DescribeHumanFaceReport(outFailure.Shape);
+            return false;
+        }
+        if (TryCookHumanAppearance(appearanceInputs,
+                                   mFace,
+                                   mAppearanceCoordinator,
+                                   mTrace,
+                                   mAppearance,
+                                   appearanceReport) != GenerationStatus::Success)
+        {
+            outFailure.Stage = HumanCookStage::Skin;
+            outFailure.Problem = DescribeHumanAppearanceReport(appearanceReport);
+            return false;
+        }
+        if (TryCookHumanHair(hairInputs, mFace, mHairCoordinator, mTrace, mHair, hairReport) !=
+            GenerationStatus::Success)
+        {
+            outFailure.Stage = HumanCookStage::Hair;
+            outFailure.Region = hairReport.Region;
+            outFailure.Problem = DescribeHumanHairReport(hairReport);
+            return false;
+        }
+        return true;
+    }
+
     [[nodiscard]] bool appendFace(const QString& id, HumanParts& inoutParts) const
     {
         const GenerationManifest& accepted = mAppearanceCoordinator.GetAccepted();
@@ -444,7 +379,7 @@ private:
             }
             const HumanSlotAssignment& assignment = mAppearance.Slots[i];
             HumanPart part;
-            part.Name = ToText(GetHumanSlotName(slot));
+            part.Name = ToQString(GetHumanSlotName(slot));
             part.Mesh = MakeMesh(QStringLiteral("human:%1:%2").arg(id, part.Name), mesh);
             part.Surface.Tint = ToTint(assignment.BaseColor);
             part.Surface.Roughness = static_cast<float32>(assignment.Roughness);
@@ -615,6 +550,10 @@ QByteArray DescribeHumanFiles(const QString& projectRoot, const HumanRecipe& rec
                       QStringLiteral("surface-mesh.json"),
                       recipe.Appearance,
                       libraryFile};
+    if (HasBody(recipe) == true)
+    {
+        files += {QStringLiteral("body.json"), QStringLiteral("targets.json"), recipe.Build};
+    }
     // A manifest that cannot be read names no files; its own entry still changes once it is repaired.
     QString ignoredError;
     QByteArray manifest;
@@ -622,7 +561,7 @@ QByteArray DescribeHumanFiles(const QString& projectRoot, const HumanRecipe& rec
     const auto appendNames = [&files, &names]() {
         for (const content::ResourcePath& name : names)
         {
-            files.append(ToText(name.View()));
+            files.append(ToQString(name.View()));
         }
     };
     HumanAppearanceReport appearanceReport;
@@ -631,7 +570,7 @@ QByteArray DescribeHumanFiles(const QString& projectRoot, const HumanRecipe& rec
                          manifest,
                          ignoredError,
                          static_cast<int64>(MAX_HUMAN_SURFACE_BYTES)) == true &&
-        TryListHumanMaps(Borrow(manifest), names, appearanceReport) == GenerationStatus::Success)
+        TryListHumanMaps(BorrowBytes(manifest), names, appearanceReport) == GenerationStatus::Success)
     {
         appendNames();
     }
@@ -641,7 +580,7 @@ QByteArray DescribeHumanFiles(const QString& projectRoot, const HumanRecipe& rec
                          manifest,
                          ignoredError,
                          static_cast<int64>(MAX_HUMAN_HAIR_BYTES)) == true &&
-        TryListHumanHairFiles(Borrow(manifest), names, hairReport) == GenerationStatus::Success)
+        TryListHumanHairFiles(BorrowBytes(manifest), names, hairReport) == GenerationStatus::Success)
     {
         appendNames();
     }
@@ -658,5 +597,18 @@ QByteArray DescribeHumanFiles(const QString& projectRoot, const HumanRecipe& rec
 uint32 GetExecutedHumanStages(HumanCookSession& inoutSession)
 {
     return inoutSession.GetExecutedStages();
+}
+
+QSharedPointer<HumanCookSession> MakeHumanCookSession()
+{
+    return QSharedPointer<HumanCookSession>::create();
+}
+
+bool CheckHumanCook(HumanCookSession& inoutSession,
+                    const QString& projectRoot,
+                    const HumanRecipe& recipe,
+                    HumanCookFailure& outFailure)
+{
+    return inoutSession.Check(projectRoot, recipe, outFailure);
 }
 } // namespace ludus::editor

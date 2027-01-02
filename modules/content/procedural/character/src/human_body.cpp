@@ -21,6 +21,15 @@ constexpr uint32 DEFINITION_STAGE = 2;
 constexpr usize RESOLUTION_STEPS = 64;
 /// Halvings of the repair interval; locates the boundary to about 1e-12 of the requested value.
 constexpr usize REPAIR_STEPS = 40;
+/// Distance from 1 to the next float64.
+constexpr float64 FLOAT64_EPSILON = 0x1p-52;
+
+/// Two values that were chosen to reach a combination's limit may add up to slightly more than it. Reading each value
+/// and the limit, and adding, rounds by half a unit in the last place each; the allowance covers twice that.
+float64 GetSumRounding(float64 first, float64 second, float64 limit) noexcept
+{
+    return FLOAT64_EPSILON * (Abs(first) + Abs(second) + Abs(limit));
+}
 
 bool TryReadSurface(const GenerationStage& stage, Input product, HumanBody& outBody) noexcept
 {
@@ -292,7 +301,7 @@ GenerationStatus TryResolveControls(const BodyModel& model,
     for (const BodyExclusion& rule : model.Exclusions)
     {
         const float64 sum = values[rule.First] + values[rule.Second];
-        if (sum <= rule.MaximumSum)
+        if (sum <= rule.MaximumSum + GetSumRounding(values[rule.First], values[rule.Second], rule.MaximumSum))
         {
             continue;
         }
