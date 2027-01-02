@@ -33,7 +33,7 @@ struct RenderGraphHistoryLocation final
 /// Per-package browser history over canvas configurations and Subgraph instance paths.
 /// Owns copied snapshots, never graph edits or scene items. GUI thread only. The document
 /// and canvas must outlive this canvas-owned toolbar. See
-/// docs/development/render-graph-authoring.md#navigate-subgraphs-with-breadcrumbs-and-history.
+/// docs/development/render-graph-canvas.md#navigate-subgraphs-with-breadcrumbs-and-history.
 class RenderGraphHistory final : public QToolBar
 {
     Q_OBJECT

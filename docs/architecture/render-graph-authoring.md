@@ -2430,7 +2430,7 @@ Subgraph between its producer and consumer. Child configurations with the same
 interface can forward the existing resource version or produce a new one. The
 saved choice is resolved during lowering, where output reachability and
 resource validation already apply. See the
-[optional post-process workflow](../development/render-graph-authoring.md#add-an-optional-post-process-subgraph).
+[optional post-process workflow](../development/render-graph-canvas.md#add-an-optional-post-process-subgraph).
 
 Persson also describes material-triggered work inside a draw layer for layered
 refraction. The [clear-glass raster trial](https://github.com/The-Ludus-Project/Ludus/issues/1387)
@@ -2525,7 +2525,7 @@ admission checks. This adds no raw macro injection, automatic shader generation 
 new RHI capability. Source options and overrides participate in source/plan identity;
 resolved pipelines use the existing package/runtime formats. Declaration changes
 reject incompatible existing callers in the editor; source-authored invalid drafts
-receive explicit validator errors. See the [authoring workflow and bounds](../development/render-graph-authoring.md#expose-finite-choices-on-reusable-nodes).
+receive explicit validator errors. See the [authoring workflow and bounds](../development/render-graph-canvas.md#expose-finite-choices-on-reusable-nodes).
 
 Browser hosts resolve the requested configuration after RHI has admitted the
 actual device. WebGL 2 may select a separately cooked raster configuration
@@ -3067,7 +3067,7 @@ scheduled passes on the execution canvas. Completed edits enter the undoable
 package draft directly. **Convert to Graphics Pipeline** is an explicit legacy
 conversion. **Save** publishes the draft. Layout-only edits do not compile.
 Parameters follow their declared runtime update paths. See the
-[current pipeline controls](../development/render-graph-authoring.md#author-pipeline-nodes).
+[current pipeline controls](../development/render-graph-canvas.md#author-pipeline-nodes).
 
 For the proposed [rendering workspace](editor-gui-systems.md#rendering-workspace-composition),
 derive Shader API, completion and binding navigation from the same accepted
@@ -3103,7 +3103,7 @@ previews the same preparation before Apply, with bounded details in a scrollable
 area; Cancel makes no document edit. Canvas activation and the inspector use
 the same dialog and document command. Raw Source edits and changes to an
 instance's selected asset/configuration remain explicit, separately validated
-edits. See the [interface editing guide](../development/render-graph-authoring.md#edit-configuration-inputs-and-outputs)
+edits. See the [interface editing guide](../development/render-graph-canvas.md#edit-configuration-inputs-and-outputs)
 for the authoring workflow and identity restrictions.
 
 Canvas annotations are a read-only projection of the displayed draft. A bounded
@@ -3327,7 +3327,7 @@ depth writes and the Renderer’s six-location static instance interface. A fini
 reverse-Z camera draws the mirrored Greater comparison when every pass is a raster
 scene pass outside the visibility codec or an image operation
 (`RenderGraph::CanUseReverseDepth`), and the exactly equivalent conventional camera
-otherwise; see the [World viewport preview](../development/render-graph-authoring.md#preview-a-cooked-generation).
+otherwise; see the [World viewport preview](../development/render-graph-canvas.md#preview-a-cooked-generation).
 Within a material family, ColorAndDepth and DepthOnly share the exact geometry stage;
 opaque depth fixtures qualify the authored void coverage function. Transparency,
 deformation, arbitrary vertex layouts, infinite-far cameras, imported images and
@@ -3446,7 +3446,7 @@ stopped device keep the last drawable view. The editor host is compiled against
 the RendererStatic offscreen fixture's interface; preview/live parity compares
 that frozen fixture's cooked generation with its compiled header byte for byte.
 Presentation-surface roots stay in the game host. See
-[RG3b usage and evidence](../development/render-graph-authoring.md#node-canvas-and-preview-rg3b).
+[RG3b usage and evidence](../development/render-graph-canvas.md#node-canvas-and-preview-rg3b).
 
 ### Pipeline-node authoring migration and qualification
 
@@ -3620,14 +3620,14 @@ two input slots per pass. It is written only when a pass reads an
 [external input](#bind-a-named-read-only-input), so other graphs keep their
 package version and bytes.
 
-A [Switch](../development/render-graph-scene-shaders.md#switch-between-color-inputs)
+A [Switch](../development/render-graph-canvas.md#switch-between-color-inputs)
 selects a one-based color input during graph compilation. Structural validation
 covers all inputs before route selection. Only the selected input creates a
 dependency for this consumer. Its initialized value reaches downstream nodes
 with the original resource version, camera and producer, so Accumulate can
 still fuse into the selected transport. A Switch adds no runtime operation.
 
-Any node can be [disabled](../development/render-graph-scene-shaders.md#disable-a-node).
+Any node can be [disabled](../development/render-graph-canvas.md#disable-a-node).
 The compiler checks the authored graph before resolving requested outputs
 for each instance. It skips disabled effects and descends only into retained
 Subgraphs. Consumers of a disabled output use the paired input's existing

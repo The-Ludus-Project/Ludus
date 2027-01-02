@@ -108,7 +108,7 @@ the [ReSTIR DI configuration](render-graph-restir-templates.md#use-the-built-in-
 rules for libraries, the root canvas, undo and Save. The package requires a native
 Metal or Vulkan profile.
 
-Both pipeline nodes expose a `Traversal` [public option](render-graph-authoring.md#expose-finite-choices-on-reusable-nodes)
+Both pipeline nodes expose a `Traversal` [public option](render-graph-canvas.md#expose-finite-choices-on-reusable-nodes)
 on `invocation.traversal`, with `NativeQuery`, `ComputeBvh` and `TriangleLoop`
 allowed and `NativeQuery` the default. The library configuration forwards them as
 `PrimaryTraversal` and `ShadeTraversal`. The main graph's `Default` configuration

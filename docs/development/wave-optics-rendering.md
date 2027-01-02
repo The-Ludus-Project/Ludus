@@ -176,7 +176,7 @@ only in what each ray carries: RGB radiance, or a wavelength and a complex
 amplitude whose fields add before squaring. A common setup calls the same
 Subgraph configuration from both and sets a different value for its transport
 option in each node's `overrides` (see
-[Expose finite choices on reusable nodes](render-graph-authoring.md#expose-finite-choices-on-reusable-nodes)).
+[Expose finite choices on reusable nodes](render-graph-canvas.md#expose-finite-choices-on-reusable-nodes)).
 
 To add the same control to an existing graph, choose its render modes in the
 Renderer workspace. The graph needs at least two configurations in its root
@@ -662,7 +662,7 @@ Two other ways to select the mode trade the rebuild for a second configuration:
   functions, and declare an Enum option that targets the ray-generation program,
   for example `"target": "shaders.raygen.program"` with values
   `["UtdRaygenRgb", "UtdRaygenWave"]`. Options are build-time choices of a
-  configuration or a Subgraph use ([Expose finite choices on reusable nodes](render-graph-authoring.md#expose-finite-choices-on-reusable-nodes)),
+  configuration or a Subgraph use ([Expose finite choices on reusable nodes](render-graph-canvas.md#expose-finite-choices-on-reusable-nodes)),
   so each mode is a configuration with its own `overrides`. They work on
   `RayTracingPipeline` ray-generation stages and on `ComputePipeline` programs.
 - **The viewport's Render mode menu.** Map those two configurations with

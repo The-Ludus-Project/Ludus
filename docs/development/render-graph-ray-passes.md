@@ -452,7 +452,7 @@ and the canvas pipeline editor show these fields. In JSON:
 
 An omitted `query_provider` selects the slot `default`, or the slot's only
 provider. To choose per use, expose the field as a node
-[option](render-graph-authoring.md#expose-finite-choices-on-reusable-nodes) with
+[option](render-graph-canvas.md#expose-finite-choices-on-reusable-nodes) with
 `"target": "invocation.query_provider"`; each configuration's override then
 selects one provider for that configuration.
 
@@ -926,7 +926,7 @@ configurations does not spend another invocation in the active plan. Multiple in
 any-hit/intersection/callable stages, resources beyond the two persistent buffer slots and optional visibility/depth pair, masked/transparent or
 deformed geometry and infinite-far cameras. A finite reverse-Z camera is drawn with
 its exactly equivalent conventional camera, as described for the
-[World viewport preview](render-graph-authoring.md#preview-a-cooked-generation). Color is the only produced
+[World viewport preview](render-graph-canvas.md#preview-a-cooked-generation). Color is the only produced
 aspect; no ray depth output is inferred. Ray preparation has renderer-owned
 4 GiB CPU and 6 GiB GPU limits on 64-bit hosts (2 GiB each on 32-bit hosts)
 across retained jobs; device storage limits can be tighter. The existing static opaque setup technique remains in the manifest

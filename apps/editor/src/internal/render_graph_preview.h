@@ -163,7 +163,7 @@ struct RenderGraphPassValue final
 // failed, coverage-rejected or restart-requiring candidate, a lost device or a failed copy keep
 // the last drawable view. Export consumers (the copy) always finish before a Poll that may
 // activate or a new Render. Owner (GUI) thread only; call Detach before the device is destroyed.
-// See docs/development/render-graph-authoring.md#node-canvas-and-preview-rg3b.
+// See docs/development/render-graph-canvas.md#node-canvas-and-preview-rg3b.
 class RenderGraphPreview final : public QObject
 {
     Q_OBJECT

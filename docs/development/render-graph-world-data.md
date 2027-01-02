@@ -1027,7 +1027,7 @@ World, without host code. It saves `ludus.world-data.json` beside
 so it stays free of World IDs and project tags.
 
 Before you start, save the record struct in a
-[shared `.luslh` file](render-graph-authoring.md#create-a-shared-shader-file) of the package and open a
+[shared `.luslh` file](render-graph-canvas.md#create-a-shared-shader-file) of the package and open a
 project graph named `main.lurender.json`. Open a World too.
 
 1. Right-click the empty canvas and choose **World Data → New World Data…**, or

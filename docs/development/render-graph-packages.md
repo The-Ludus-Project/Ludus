@@ -30,7 +30,7 @@ Next, open a World viewport and choose **Build & Preview**. The result appears i
 selected project's SDK shader helper and prepared shader compiler automatically;
 SPIR-V/GLSL dependencies are detected only when the graph declares those targets. See
 [editing and building](render-graph-authoring.md#edit-and-reload-graphs-rg3) and the
-[preview's supported rendering profile](render-graph-authoring.md#preview-a-cooked-generation).
+[preview's supported rendering profile](render-graph-canvas.md#preview-a-cooked-generation).
 Creation and building do not change the game's selected runtime renderer.
 
 From a checkout, use `./scripts/ludus`; after installation use `ludus`:
@@ -133,7 +133,7 @@ respective configuration tables; configuration IDs are unique within an asset.
 Texture outputs of a root configuration are explicit Export roots. Other library
 outputs become roots only when a containing graph consumes or exports them.
 Root execution configurations cannot contain unbound interface inputs.
-Every node accepts the optional [`enabled` Boolean](render-graph-scene-shaders.md#disable-a-node).
+Every node accepts the optional [`enabled` Boolean](render-graph-canvas.md#disable-a-node).
 
 | Node kind | Additional fields | Inputs / outputs |
 | --- | --- | --- |

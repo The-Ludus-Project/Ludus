@@ -464,7 +464,7 @@ The graph retains linear float32 radiance until filtering finishes. A connected
 ToneMap applies exposure, Reinhard compression and sRGB encoding after filtering,
 followed by RGBA8 presentation. Without ToneMap, RGBA8 output clamps raw radiance.
 The compensated accumulation buffer remains unfiltered. An unused draft has no
-runtime effect; [disable the node](render-graph-scene-shaders.md#disable-a-node) to turn filtering off
+runtime effect; [disable the node](render-graph-canvas.md#disable-a-node) to turn filtering off
 without rewiring, which also keeps the graph buildable without OIDN. A ray output admits one
 Denoise operation. Raster RGBA8 inputs, filtering after ToneMap, repeated filtering
 and accumulation after filtering are rejected during graph validation.
@@ -608,7 +608,7 @@ its cooked package can reproduce those settings. Check the app's presented
 image separately when it uses a different rendering path or exposure override.
 [Promit, *Games Look Bad, Part 1: HDR and Tone Mapping*](https://ventspace.wordpress.com/2017/10/20/games-look-bad-part-1-hdr-and-tone-mapping/)
 
-Bypass ToneMap without rewiring by [disabling it](render-graph-scene-shaders.md#disable-a-node), or by
+Bypass ToneMap without rewiring by [disabling it](render-graph-canvas.md#disable-a-node), or by
 connecting its input's source directly to its consumer. An unused draft does not
 enable conversion. With no connected ToneMap, the graph
 writes clamped linear RGB to RGBA8; this is useful for inspecting raw samples,
@@ -658,7 +658,7 @@ RasterizeGraph (ClusteredDeferred) → ToneMap → Antialias → Export / Presen
 Change **Mode** in Properties or through the canvas's **Edit Node** action. Both
 use the same validation, undo, redo and Save. The edit rebuilds the graph, and the
 viewport keeps its last image until the new one is ready. To compare modes, switch
-between them, or [disable the node](render-graph-scene-shaders.md#disable-a-node), which has the same result as
+between them, or [disable the node](render-graph-canvas.md#disable-a-node), which has the same result as
 `Off`.
 
 The filter works on the display-encoded image, so connect it after ToneMap. With
@@ -710,7 +710,7 @@ ColorTexture input and one ColorTexture output, both named `color`:
 **Sample limit** is a positive integer from 1 to 4096, editable through either
 Properties or the canvas's **Edit Node** action, with shared undo and Save. The
 canvas displays the limit and explains reset behavior on hover. [Disable the
-node](render-graph-scene-shaders.md#disable-a-node) to display individual samples. An unused Accumulate draft does not enable averaging.
+node](render-graph-canvas.md#disable-a-node) to display individual samples. An unused Accumulate draft does not enable averaging.
 The Visibility + Secondary Rays template includes this node explicitly; ReSTIR DI
 keeps its reservoir reuse without color averaging unless you add it.
 

@@ -61,7 +61,7 @@ struct RenderGraphQuickAddPortFilter final
 /// further is summarized as "+N more" so the list never scrolls. With an empty query it opens on recent and pinned
 /// templates. With a port filter it lists only nodes that accept that output and ranks compatible graphs first, under a
 /// clearable context line. Selecting a template emits InsertRequested; the palette never edits a document itself. GUI
-/// thread only. See docs/development/render-graph-authoring.md#add-nodes-with-quick-add.
+/// thread only. See docs/development/render-graph-canvas.md#add-nodes-with-quick-add.
 class RenderGraphQuickAdd final : public QFrame
 {
     Q_OBJECT

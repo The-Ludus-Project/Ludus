@@ -80,9 +80,9 @@ work. Layouts change the space given to each view. They confer no permissions
 and do not change the renderer, World, camera, configuration or build settings.
 
 The [Material document](../development/editor-workspace.md#edit-a-coated-diffuse-material-from-world),
-[canvas and shader navigation](../development/render-graph-authoring.md#author-pipeline-nodes),
+[canvas and shader navigation](../development/render-graph-canvas.md#author-pipeline-nodes),
 [Code](../development/code-editor.md) and
-[resource inspection](../development/render-graph-authoring.md#inspect-a-resource-from-the-canvas)
+[resource inspection](../development/render-graph-canvas.md#inspect-a-resource-from-the-canvas)
 are existing entry points. The arrangements and interactions below are targets.
 [GUI systems](editor-gui-systems.md#rendering-workspace-composition) owns their
 implementation boundaries and delivery order.

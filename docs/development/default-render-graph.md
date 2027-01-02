@@ -18,7 +18,7 @@ Emissive meshes also provide direct area lighting, shadowed by cached cube shado
 The graph's ToneMap node (PBR Neutral at unit exposure) is fused into the lighting
 resolve: exposure, the curve and sRGB encoding run before the RGBA8 write, so radiance
 above one compresses toward white instead of clipping, and the exported image holds
-display-encoded values. Remove or [disable](render-graph-scene-shaders.md#disable-a-node) the ToneMap to export
+display-encoded values. Remove or [disable](render-graph-canvas.md#disable-a-node) the ToneMap to export
 clamped linear radiance instead, or change its exposure and curve in Properties.
 
 On the `ClusteredDeferred` color pass, set the color load to `Clear` and both

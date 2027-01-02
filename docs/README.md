@@ -67,6 +67,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Continuous integration](development/continuous-integration.md)
 - [Control rendering from scripts and C++](development/render-scripts.md)
 - [Default clustered deferred lighting](development/default-render-graph.md)
+- [Edit graphs on the canvas](development/render-graph-canvas.md)
 - [Execute a triangle ray pipeline](development/render-graph-ray-passes.md)
 - [Filesystem measurements](development/filesystem-benchmark.md)
 - [Game release setup, packaging and publishing](development/editor-game-releases.md)

@@ -18,7 +18,7 @@ tasks without changing projects, permissions or editing modes.
 ## Start with a control
 
 **Today.** Save a World and choose a graph configuration and output. Use
-[Open Source and Shader API](../development/render-graph-authoring.md#edit-shader-sources-inside-ludus)
+[Open Source and Shader API](../development/render-graph-canvas.md#edit-shader-sources-inside-ludus)
 to inspect the selected program. [Validate or build the draft](../development/render-graph-authoring.md#validate-build-and-cook-a-draft)
 without replacing the saved sources. Save and preview the intended version
 before [comparing graph outputs](../development/editor-workspace.md#compare-several-render-graphs).
@@ -384,8 +384,8 @@ separate.
 
 ### Rendering engineer and technical director
 
-**Today.** [Compose subgraphs](../development/render-graph-authoring.md#create-a-subgraph-without-leaving-the-editor)
-and inspect the [Execution Plan and Resources](../development/render-graph-authoring.md#inspect-the-execution-plan-on-the-canvas).
+**Today.** [Compose subgraphs](../development/render-graph-canvas.md#create-a-subgraph-without-leaving-the-editor)
+and inspect the [Execution Plan and Resources](../development/render-graph-canvas.md#inspect-the-execution-plan-on-the-canvas).
 
 **Proposed.** Bind providers for each supported target configuration.
 Follow a logical role through nested calls to a prepared provider. Inspect
