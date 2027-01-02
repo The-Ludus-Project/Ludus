@@ -1013,9 +1013,17 @@ void RenderGraphQuickAdd::refresh()
         for (const QString& key : mPinned)
         {
             RenderGraphTemplate entry;
-            if (mRecent.contains(key) == false && recent.size() + pinned.size() < MAX_ROWS && find(key, entry) == true)
+            if (mRecent.contains(key) == true || find(key, entry) == false)
+            {
+                continue;
+            }
+            if (recent.size() + pinned.size() < MAX_ROWS)
             {
                 pinned.append(entry);
+            }
+            else
+            {
+                ++mHiddenCount;
             }
         }
         if (recent.isEmpty() == false)
@@ -1038,8 +1046,10 @@ void RenderGraphQuickAdd::refresh()
         {
             addPlaceholder(QStringLiteral("Nothing recent or pinned yet. Type to search, or pick a category."));
         }
-        more = QStringLiteral("☆ pins an entry here · %1 snippets, nodes and graphs")
-                   .arg(mTemplates.size() + mGraphAssets.size());
+        more = mHiddenCount > 0
+                   ? QStringLiteral("+%1 more pinned · search by name to find hidden pins").arg(mHiddenCount)
+                   : QStringLiteral("☆ pins an entry here · %1 snippets, nodes and graphs")
+                         .arg(mTemplates.size() + mGraphAssets.size());
     }
     else
     {

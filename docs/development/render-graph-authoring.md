@@ -16583,6 +16583,8 @@ double-click or context menu uses that spot.
 The list shows at most eight results. When more match, a "+N more" line asks you
 to keep typing or pick a category. With an empty search it opens on your three most
 recent templates and your pinned ones; the editor remembers both between sessions.
+Pins that do not fit stay saved, and a "+N more pinned" line counts them. Search for
+one by name, or unpin a listed template to bring the next pin into view.
 When the search also matches complete graphs, a link opens **New Render Graph** with
 the best match selected. Quick Add never creates a complete graph on the canvas.
 The **Graphs** tab lists graph assets loaded in the package, including unused sources;
