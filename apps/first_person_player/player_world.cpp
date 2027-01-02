@@ -99,6 +99,7 @@ bool MountWeather(const PlayableSnapshot& snapshot,
 
 bool PlayerWorld::Prepare(std::string_view path, std::string_view spawnKey, bool shouldRunProjectBehavior) noexcept
 {
+    mPrepareFailure = PlayerFailure::Files;
     PlayableSnapshotDiagnostic diagnostic;
     {
         Array<uint8> bytes;
@@ -109,6 +110,7 @@ bool PlayerWorld::Prepare(std::string_view path, std::string_view spawnKey, bool
     }
     if (diagnostic.Status == PlayableSnapshotStatus::UnsupportedRenderer)
     {
+        mPrepareFailure = PlayerFailure::World;
         LUDUS_LOG_ERROR(LOG_WORLD,
                         "This World was prepared for the {} renderer, which the player cannot draw. Select Raster "
                         "in the Editor and prepare the World again.",
@@ -128,6 +130,8 @@ bool PlayerWorld::Prepare(std::string_view path, std::string_view spawnKey, bool
         LUDUS_LOG_ERROR(LOG_WORLD, "Cannot read the cooked World {}. Prepare the World again.", path);
         return false;
     }
+    // The files are intact from here on, so extracting them again cannot help.
+    mPrepareFailure = PlayerFailure::World;
     const foundation::parsing::JsonValue sceneBytes = Snapshot.Manifest.Root().Get("sceneBytes");
     if (sceneBytes.Valid() == true && sceneBytes.Null() == false && Snapshot.Lighting.Charts.IsEmpty() == true &&
         Snapshot.VoxelGrids.IsEmpty() == true)
@@ -155,6 +159,7 @@ bool PlayerWorld::Prepare(std::string_view path, std::string_view spawnKey, bool
     }
     if (Simulation.Voxels.TryAppendColliders(voxelColliders) == false)
     {
+        mPrepareFailure = PlayerFailure::Memory;
         LUDUS_LOG_ERROR(LOG_WORLD, "Not enough memory for the Voxel Grids of {}. Close other applications.", path);
         return false;
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "player_behavior.h"
+#include "player_failure.h"
 #include "player_flashlight.h"
 #include "player_pickup.h"
 #include "player_render_results.h"
@@ -26,6 +27,11 @@ class PlayerWorld final
 public:
     [[nodiscard]] bool
     Prepare(std::string_view path, std::string_view spawnKey, bool shouldRunProjectBehavior) noexcept;
+    /// Why the last Prepare returned false.
+    [[nodiscard]] PlayerFailure GetPrepareFailure() const noexcept
+    {
+        return mPrepareFailure;
+    }
     [[nodiscard]] bool Open(graphics::rhi::DeviceHandle device,
                             bool shouldVerifyFixture,
                             PlayerRoute* routeOrNull,
@@ -62,5 +68,6 @@ private:
     graphics::renderer::AtmosphereDescription mAtmosphere;
     foundation::float64 mAuroraTimeSeconds = 0;
     bool mShouldAnimateAurora = false;
+    PlayerFailure mPrepareFailure = PlayerFailure::Files;
 };
 } // namespace ludus::first_person
