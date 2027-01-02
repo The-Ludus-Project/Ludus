@@ -21,11 +21,14 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 #include <QToolButton>
+#include <QTreeWidget>
+#include <QTreeWidgetItem>
 
 using namespace ludus::editor;
 using namespace ludus::foundation;
@@ -284,6 +287,130 @@ TEST_CASE("Quick Add never lists more rows than fit", "[editor][render-graph][qu
         CHECK(key.startsWith(QStringLiteral("snippet:")) == true);
     }
     palette.close();
+}
+
+TEST_CASE("Quick Add counts the pins that do not fit under Suggested", "[editor][render-graph][quick-add]")
+{
+    QuickAddCanvasFixture fixture;
+    RendererWorkspace& workspace = fixture.Workspace;
+    RenderGraphQuickAdd& palette = *fixture.PaletteOrNull;
+    const QByteArray original = workspace.GetDocument().GetDraft(GetRoot());
+    const uint64 revision = workspace.GetDocument().GetRevision();
+    QLineEdit* searchOrNull = palette.findChild<QLineEdit*>(QStringLiteral("renderGraphQuickAddSearch"));
+    QLabel* moreOrNull = palette.findChild<QLabel*>(QStringLiteral("renderGraphQuickAddMore"));
+    QPushButton* pinOrNull = palette.findChild<QPushButton*>(QStringLiteral("renderGraphQuickAddPin"));
+    REQUIRE(searchOrNull != nullptr);
+    REQUIRE(moreOrNull != nullptr);
+    REQUIRE(pinOrNull != nullptr);
+    const auto openFromCanvas = [&workspace, &palette]() {
+        QTest::keyClick(&workspace.GetCanvas(), Qt::Key_A, Qt::ShiftModifier);
+        REQUIRE(palette.isVisible() == true);
+        REQUIRE(palette.GetCategory() == QStringLiteral("suggested"));
+    };
+    const auto findByName = [&palette, searchOrNull](const QString& key) {
+        searchOrNull->setText(key.section(QLatin1Char(':'), 1));
+        REQUIRE(palette.GetHighlightedKey() == key);
+    };
+
+    const QStringList recent{QStringLiteral("node:ToneMap"),
+                             QStringLiteral("node:Camera"),
+                             QStringLiteral("node:Scene")};
+    const QStringList pins{QStringLiteral("node:Present"),
+                           QStringLiteral("node:Export"),
+                           QStringLiteral("node:Denoise"),
+                           QStringLiteral("node:Accumulate"),
+                           QStringLiteral("node:GraphicsPipeline"),
+                           QStringLiteral("node:Buffer")};
+    // An unavailable key and a pin already listed as recent take no row, so neither may be counted.
+    const QStringList uncounted{QStringLiteral("node:Retired"), recent.first()};
+    palette.SetRecent(recent);
+    palette.SetPinned(uncounted);
+
+    // Five pins beside three recent templates fill the eight rows exactly.
+    openFromCanvas();
+    for (const QString& key : pins.first(pins.size() - 1))
+    {
+        findByName(key);
+        pinOrNull->click();
+    }
+    palette.close();
+    openFromCanvas();
+    REQUIRE(palette.GetListedKeys().size() == RenderGraphQuickAdd::MAX_ROWS);
+    CHECK(palette.GetListedKeys() == recent + pins.first(pins.size() - 1));
+    CHECK(palette.GetHiddenCount() == 0);
+    CHECK(moreOrNull->text().startsWith(QStringLiteral("☆ pins an entry here")) == true);
+
+    // The sixth pin has no row: it is counted, and its name finds it with Unpin offered.
+    findByName(pins.last());
+    pinOrNull->click();
+    palette.close();
+    openFromCanvas();
+    CHECK(palette.GetListedKeys() == recent + pins.first(pins.size() - 1));
+    CHECK(palette.GetHiddenCount() == 1);
+    CHECK(moreOrNull->isVisible() == true);
+    CHECK(moreOrNull->text() == QStringLiteral("+1 more pinned · search by name to find hidden pins"));
+    const QString capture = qEnvironmentVariable("LUDUS_EDITOR_QUICK_ADD_CAPTURE");
+    if (capture.isEmpty() == false)
+    {
+        REQUIRE(palette.grab().save(capture + QStringLiteral("-pin-overflow.png")) == true);
+    }
+    findByName(pins.last());
+    QTreeWidget* resultsOrNull = palette.findChild<QTreeWidget*>(QStringLiteral("renderGraphQuickAddResults"));
+    REQUIRE(resultsOrNull != nullptr);
+    REQUIRE(resultsOrNull->currentItem() != nullptr);
+    CHECK(resultsOrNull->currentItem()->text(2) == QStringLiteral("★"));
+    CHECK(pinOrNull->text() == QStringLiteral("Unpin"));
+    if (capture.isEmpty() == false)
+    {
+        REQUIRE(palette.grab().save(capture + QStringLiteral("-pin-overflow-search.png")) == true);
+    }
+
+    // Another session reads back every key in pin order, including the hidden and unavailable ones.
+    {
+        RendererWorkspace later{{}};
+        RenderGraphQuickAdd* laterPaletteOrNull =
+            later.findChild<RenderGraphQuickAdd*>(QStringLiteral("renderGraphQuickAdd"));
+        REQUIRE(laterPaletteOrNull != nullptr);
+        CHECK(laterPaletteOrNull->GetRecent() == recent);
+        CHECK(laterPaletteOrNull->GetPinned() == uncounted + pins);
+    }
+
+    // A kind tab counts only the pins it could list.
+    searchOrNull->clear();
+    palette.SetKind(RenderGraphQuickAddKind::Snippets);
+    CHECK(palette.GetHiddenCount() == 0);
+    palette.SetKind(RenderGraphQuickAddKind::All);
+    REQUIRE(palette.GetHiddenCount() == 1);
+
+    // Unpinning a listed template with its star brings the hidden pin into view and clears the count.
+    REQUIRE(resultsOrNull->topLevelItemCount() > 0);
+    QTreeWidgetItem* firstPinOrNull = nullptr;
+    for (int32 i = 0; i < resultsOrNull->topLevelItemCount(); ++i)
+    {
+        if (resultsOrNull->topLevelItem(i)->text(0) == QStringLiteral("Present"))
+        {
+            firstPinOrNull = resultsOrNull->topLevelItem(i);
+        }
+    }
+    REQUIRE(firstPinOrNull != nullptr);
+    const QRect star = resultsOrNull->visualItemRect(firstPinOrNull);
+    QTest::mouseClick(
+        resultsOrNull->viewport(),
+        Qt::LeftButton,
+        Qt::NoModifier,
+        QPoint(resultsOrNull->columnViewportPosition(2) + resultsOrNull->columnWidth(2) / 2, star.center().y()));
+    CHECK(palette.GetPinned() == uncounted + pins.sliced(1));
+    CHECK(palette.GetListedKeys() == recent + pins.sliced(1));
+    CHECK(palette.GetHiddenCount() == 0);
+    CHECK(moreOrNull->text().startsWith(QStringLiteral("☆ pins an entry here")) == true);
+    palette.close();
+
+    // Pins are Editor preferences: the graph draft and its undo history stay as they were.
+    CHECK(workspace.GetDocument().GetDraft(GetRoot()) == original);
+    CHECK(workspace.GetDocument().GetRevision() == revision);
+    QSettings settings;
+    settings.remove(QStringLiteral("renderGraph/quickAddRecent"));
+    settings.remove(QStringLiteral("renderGraph/quickAddPinned"));
 }
 
 TEST_CASE("Quick Add inserts with the keyboard and remembers recent and pinned templates",
