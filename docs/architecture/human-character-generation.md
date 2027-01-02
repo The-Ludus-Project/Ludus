@@ -1197,6 +1197,9 @@ assets, the style distribution or the stage definitions.
    digests. Retain the original assets to replay an older revision.
    On failure the previous population and its snapshot remain available.
    The cache and trace can contain work from a rejected candidate.
+   To stop a long cook, pass a `GenerationCancellation`. It is polled before
+   each person's body and face, before the styles are assigned and before each
+   person's appearance. The cook then returns `Cancelled`.
 
 For an adult stage, add a `HumanAdultStage` mapping the baseline body ID
 and stage name to an absolute H1 build. Set the person's `Stage` and cook
@@ -1425,8 +1428,9 @@ A roster is a JSON file in the folder's `rosters`. It gives the inputs of
 The quotas hold for the whole roster, so choosing one person resolves all of
 them with `TryCookHumanPopulation`. This runs on a background worker and can be
 cancelled. The result applies only if the human is still selected and has not
-changed since. A number that is still being typed and an open question count as
-changes. Otherwise it is discarded and the Editor says so.
+changed since. A number that is still being typed, a slider that is being
+dragged and an open question count as changes. Cancelling, or choosing another
+person, stops the cook before the next person. Otherwise it is discarded and the Editor says so.
 
 The person's body, face and appearance files replace those of the human in one
 undo step. The hair stays, because a roster does not describe it. The component

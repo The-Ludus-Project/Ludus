@@ -19,6 +19,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSlider>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -215,6 +216,11 @@ bool WorldHumanPanel::HasDraft() const
     for (const QLineEdit* field : findChildren<QLineEdit*>())
     {
         hasDraft = hasDraft == true || (field->hasFocus() == true && field->isModified() == true);
+    }
+    // A dragged slider has no focus and starts no timer; its value is entered on release.
+    for (const QSlider* slider : findChildren<QSlider*>())
+    {
+        hasDraft = hasDraft == true || slider->isSliderDown() == true;
     }
     for (const QTimer* settle : findChildren<QTimer*>(SETTLE_NAME))
     {

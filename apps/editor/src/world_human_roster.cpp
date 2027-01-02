@@ -416,11 +416,16 @@ bool ReadRoster(const QString& projectRoot,
 bool ReadRecipes(const QString& projectRoot,
                  const QString& folder,
                  usize maximumBytes,
+                 const HumanWorker::IsWanted& isWanted,
                  QVector<RosterFile>& inoutFiles,
                  QString& outError)
 {
     for (RosterFile& file : inoutFiles)
     {
+        if (isWanted() == false)
+        {
+            return false;
+        }
         if (ReadProjectAsset(projectRoot,
                              GetHumanFilePath(folder, file.File),
                              file.Recipe,
@@ -599,7 +604,10 @@ QList<HumanRosterMember> ListHumanRosterMembers(const QString& projectRoot, cons
     return members;
 }
 
-HumanRosterResult CookHumanRoster(const QString& projectRoot, const QString& folder, const QString& file)
+HumanRosterResult CookHumanRoster(const QString& projectRoot,
+                                  const QString& folder,
+                                  const QString& file,
+                                  const HumanWorker::IsWanted& isWanted)
 {
     HumanRosterResult result;
     Roster roster;
@@ -608,14 +616,15 @@ HumanRosterResult CookHumanRoster(const QString& projectRoot, const QString& fol
     if (ReadRoster(projectRoot, folder, file, roster, result.Problem) == false ||
         ReadHumanFamilyFiles(projectRoot, folder, true, shape, result.Problem) == false ||
         ReadHumanSurfaceFiles(projectRoot, folder, surface, result.Problem) == false ||
-        ReadRecipes(projectRoot, folder, MAX_HUMAN_RECIPE_BYTES, roster.Bodies, result.Problem) == false ||
-        ReadRecipes(projectRoot, folder, MAX_HUMAN_FACE_RECIPE_BYTES, roster.Faces, result.Problem) == false)
+        ReadRecipes(projectRoot, folder, MAX_HUMAN_RECIPE_BYTES, isWanted, roster.Bodies, result.Problem) == false ||
+        ReadRecipes(projectRoot, folder, MAX_HUMAN_FACE_RECIPE_BYTES, isWanted, roster.Faces, result.Problem) == false)
     {
         return result;
     }
     for (RosterStyle& style : roster.Styles)
     {
-        if (ReadRecipes(projectRoot, folder, MAX_HUMAN_APPEARANCE_BYTES, style.Appearances, result.Problem) == false)
+        if (ReadRecipes(projectRoot, folder, MAX_HUMAN_APPEARANCE_BYTES, isWanted, style.Appearances, result.Problem) ==
+            false)
         {
             return result;
         }
@@ -625,10 +634,21 @@ HumanRosterResult CookHumanRoster(const QString& projectRoot, const QString& fol
     HumanPopulationReport report;
     MemoryGenerationCacheStore store{ROSTER_CACHE_LIMITS};
     GenerationTrace trace{TRACE_CAPACITY};
+    // The callback only reads the predicate; the C signature has no const context.
+    HumanWorker::IsWanted wanted = isWanted;
+    const GenerationCancellation cancellation{
+        [](void* contextOrNull) noexcept {
+            return (*static_cast<const HumanWorker::IsWanted*>(contextOrNull))() == false;
+        },
+        &wanted};
     const GenerationStatus status =
         plan.Fill(roster, shape, surface) == true
-            ? TryCookHumanPopulation(plan.Plan, Borrow(plan.People), store, trace, population, report)
+            ? TryCookHumanPopulation(plan.Plan, Borrow(plan.People), store, trace, population, report, cancellation)
             : GenerationStatus::InvalidInput;
+    if (status == GenerationStatus::Cancelled)
+    {
+        return result;
+    }
     if (status != GenerationStatus::Success)
     {
         result.Problem = QStringLiteral("%1 has no result. %2")

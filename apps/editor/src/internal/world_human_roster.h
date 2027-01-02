@@ -1,6 +1,7 @@
 #pragma once
 
 #include "internal/world_human.h"
+#include "internal/world_human_worker.h"
 
 #include <QJsonObject>
 #include <QList>
@@ -42,8 +43,11 @@ struct HumanRosterResult final
 [[nodiscard]] QList<HumanRosterMember>
 ListHumanRosterMembers(const QString& projectRoot, const QString& folder, QString& outProblem);
 /// Resolve everyone in a roster. This cooks each person's body, face and skin, so call it away from the GUI thread.
-[[nodiscard]] HumanRosterResult
-CookHumanRoster(const QString& projectRoot, const QString& folder, const QString& roster);
+/// @param isWanted Asked between two files and two people. Once it returns false the cook ends with an empty result.
+[[nodiscard]] HumanRosterResult CookHumanRoster(const QString& projectRoot,
+                                                const QString& folder,
+                                                const QString& roster,
+                                                const HumanWorker::IsWanted& isWanted);
 /// Ask for a person. Hair, which no roster describes, stays. A locked face that the person does not have is a question.
 [[nodiscard]] HumanProposal ProposeHumanMember(const HumanRecipe& current, const HumanRosterChoice& choice);
 

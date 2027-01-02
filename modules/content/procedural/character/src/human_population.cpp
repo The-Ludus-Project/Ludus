@@ -239,7 +239,8 @@ GenerationStatus TryResolve(const HumanPopulationPlan& plan,
                             GenerationCacheStore& inoutCache,
                             GenerationTrace& inoutTrace,
                             HumanPopulation& outCandidate,
-                            HumanPopulationReport& inoutReport) noexcept
+                            HumanPopulationReport& inoutReport,
+                            GenerationCancellation cancellation) noexcept
 {
     if (people.GetSize() > MAX_HUMAN_PEOPLE)
     {
@@ -286,12 +287,20 @@ GenerationStatus TryResolve(const HumanPopulationPlan& plan,
             return GenerationStatus::InvalidInput;
         }
         previous = person.Recipe.Id;
+        if (cancellation.IsRequested() == true)
+        {
+            return GenerationStatus::Cancelled;
+        }
         const GenerationStatus status =
             TryPreparePerson(plan, faceKey, inoutCache, inoutTrace, person, prepared[i], inoutReport.Detail);
         if (status != GenerationStatus::Success)
         {
             return status;
         }
+    }
+    if (cancellation.IsRequested() == true)
+    {
+        return GenerationStatus::Cancelled;
     }
     const GenerationStatus assignment =
         human::TryAssignStyles(styles, styleKey, plan.AssignmentLimit, outCandidate, inoutReport);
@@ -304,6 +313,10 @@ GenerationStatus TryResolve(const HumanPopulationPlan& plan,
         HumanResident& person = outCandidate.People[i];
         inoutReport.Person = person.Recipe.Id;
         inoutReport.Style = person.Style;
+        if (cancellation.IsRequested() == true)
+        {
+            return GenerationStatus::Cancelled;
+        }
         const GenerationStatus status =
             TryDress(plan, prepared[i], cosmeticKey, inoutCache, inoutTrace, person, inoutReport.Detail);
         if (status != GenerationStatus::Success)
@@ -336,11 +349,13 @@ GenerationStatus TryCookHumanPopulation(const HumanPopulationPlan& plan,
                                         GenerationCacheStore& inoutCache,
                                         GenerationTrace& inoutTrace,
                                         HumanPopulation& inoutPopulation,
-                                        HumanPopulationReport& outReport) noexcept
+                                        HumanPopulationReport& outReport,
+                                        GenerationCancellation cancellation) noexcept
 {
     outReport = {};
     HumanPopulation candidate;
-    const GenerationStatus status = TryResolve(plan, people, inoutCache, inoutTrace, candidate, outReport);
+    const GenerationStatus status =
+        TryResolve(plan, people, inoutCache, inoutTrace, candidate, outReport, cancellation);
     if (status != GenerationStatus::Success)
     {
         return status;

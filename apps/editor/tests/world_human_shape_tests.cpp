@@ -203,7 +203,10 @@ struct ShapeJourney final
     }
     void ChoosePerson(const QString& person)
     {
+        // A rebuilt inspector shows once its layout has run; until then IsChoosing cannot see the pending row.
+        REQUIRE(QTest::qWaitFor([this]() { return GetPanel().isVisible(); }) == true);
         Choose("humanRoster", QStringList{MARKET, person});
+        REQUIRE(IsChoosing() == true);
     }
     [[nodiscard]] bool IsChoosing()
     {
@@ -626,7 +629,7 @@ TEST_CASE("A roster lists its people and resolves them together", "[editor][worl
     CHECK(members.first().Name == u"Ana"_s);
     CHECK(members.first().Person == u"11"_s);
 
-    const HumanRosterResult result = CookHumanRoster(project.Root, HUMAN_FOLDER, MARKET);
+    const HumanRosterResult result = CookHumanRoster(project.Root, HUMAN_FOLDER, MARKET, IsAlwaysWanted);
     INFO(result.Problem.toStdString());
     REQUIRE(result.Problem.isEmpty() == true);
     REQUIRE(result.People.size() == members.size());
@@ -694,13 +697,13 @@ TEST_CASE("A roster that cannot be used says what to change", "[editor][world][h
         CAPTURE(problem.toStdString(), entry.Problem.toStdString());
         CHECK(problem.contains(u"rosters/market.json"_s) == true);
         CHECK(problem.contains(entry.Problem) == true);
-        CHECK(CookHumanRoster(project.Root, HUMAN_FOLDER, MARKET).Problem == problem);
+        CHECK(CookHumanRoster(project.Root, HUMAN_FOLDER, MARKET, IsAlwaysWanted).Problem == problem);
     }
 
     // Two places of each style hold the four people; Ana's own style needs at least one.
     WriteFile(path, authored);
     WriteFile(path, EditMarket(project, "\"weight\": 2,\n      \"quota\": 2", "\"weight\": 2,\n      \"quota\": 0"));
-    const HumanRosterResult result = CookHumanRoster(project.Root, HUMAN_FOLDER, MARKET);
+    const HumanRosterResult result = CookHumanRoster(project.Root, HUMAN_FOLDER, MARKET, IsAlwaysWanted);
     CAPTURE(result.Problem.toStdString());
     CHECK(result.People.isEmpty() == true);
     CHECK(result.Problem.contains(u"Marked skin"_s) == true);
@@ -708,7 +711,35 @@ TEST_CASE("A roster that cannot be used says what to change", "[editor][world][h
 
     WriteFile(path, authored);
     REQUIRE(QFile::remove(project.GetPath(u"builds/tall.json"_s)) == true);
-    CHECK(CookHumanRoster(project.Root, HUMAN_FOLDER, MARKET).Problem.contains(u"builds/tall.json"_s) == true);
+    CHECK(CookHumanRoster(project.Root, HUMAN_FOLDER, MARKET, IsAlwaysWanted).Problem.contains(u"builds/tall.json"_s) ==
+          true);
+}
+
+TEST_CASE("A cancelled roster stops cooking", "[editor][world][human][shape][roster]")
+{
+    const HumanProject project;
+    int32 asked = 0;
+    const HumanRosterResult whole = CookHumanRoster(project.Root, HUMAN_FOLDER, MARKET, [&asked]() {
+        ++asked;
+        return true;
+    });
+    REQUIRE(whole.Problem.isEmpty() == true);
+    const int32 total = asked;
+    // At least before each person's face and appearance.
+    REQUIRE(total >= 2 * static_cast<int32>(whole.People.size()));
+    // While reading files, between two people and before the last appearance.
+    for (const int32 allowed : {0, total - static_cast<int32>(whole.People.size()) - 1, total - 1})
+    {
+        CAPTURE(allowed);
+        asked = 0;
+        const HumanRosterResult result = CookHumanRoster(project.Root, HUMAN_FOLDER, MARKET, [&asked, allowed]() {
+            ++asked;
+            return asked <= allowed;
+        });
+        CHECK(asked == allowed + 1);
+        CHECK(result.People.isEmpty() == true);
+        CHECK(result.Problem.isEmpty() == true);
+    }
 }
 
 TEST_CASE("A roster member replaces a locked face only when asked", "[editor][world][human][shape][roster]")
@@ -866,7 +897,6 @@ TEST_CASE("A roster member that arrives during a change gives way or joins it", 
 
     // A number that a held click has entered is newer than the person, although the World does not have it yet.
     use.ChoosePerson(u"22"_s);
-    REQUIRE(use.IsChoosing() == true);
     typeHeight();
     const HeldClick changing(use, "humanLockFace");
     CHECK(use.IsChoosing() == false);
@@ -887,6 +917,26 @@ TEST_CASE("A roster member that arrives during a change gives way or joins it", 
     CHECK(use.GetField("height").text() == u"0.5"_s);
     QTest::keyClick(&use.GetField("height"), Qt::Key_Return);
     use.WaitFor([&]() { return use.Journey.GetStored().BuildChanges.value(u"height"_s) == 0.5; });
+    CHECK(use.Journey.GetStored().RosterPerson.isEmpty() == true);
+    use.Journey.Workspace.Undo();
+    use.Journey.WaitIdle();
+
+    // So is a slider that is still being dragged. The press takes the focus from every number.
+    use.ChoosePerson(u"22"_s);
+    QSlider& slider = Find<QSlider>(use.GetPanel(), "humanSlider-height");
+    slider.setFocus();
+    slider.setSliderDown(true);
+    slider.setSliderPosition((slider.maximum() * 3) / 4);
+    const QString dragged = use.GetField("height").text();
+    waitForRoster();
+    use.Journey.WaitIdle();
+    CHECK(MakeHumanComponent(use.Journey.GetStored()) == MakeHumanComponent(first));
+    REQUIRE(use.GetPanel().findChild<QSlider*>(u"humanSlider-height"_s) == &slider);
+    CHECK(slider.isSliderDown() == true);
+    CHECK(use.GetField("height").text() == dragged);
+    slider.setSliderDown(false);
+    use.WaitFor([&]() { return use.Journey.GetStored().BuildChanges.contains(u"height"_s); });
+    CHECK(use.Journey.GetStored().RosterPerson.isEmpty() == true);
     use.Journey.Workspace.Undo();
     use.Journey.WaitIdle();
 

@@ -121,12 +121,15 @@ struct HumanPopulationReport final
 /// change on failure. Replaces inoutPopulation only on Success. The report describes this attempt.
 /// InvalidInput rejects duplicate or missing IDs, ConstraintFailed proves an unmet constraint,
 /// SearchExhausted leaves feasibility unknown. Also propagates capacity, allocation and cook failures.
+/// The cancellation is polled on this thread before each person's body and face, before the styles are assigned and
+/// before each person's appearance. A requested stop returns Cancelled.
 [[nodiscard]] GenerationStatus TryCookHumanPopulation(const HumanPopulationPlan& plan,
                                                       foundation::BorrowedView<const HumanPersonRecipe> people,
                                                       GenerationCacheStore& inoutCache,
                                                       GenerationTrace& inoutTrace,
                                                       HumanPopulation& inoutPopulation,
-                                                      HumanPopulationReport& outReport) noexcept;
+                                                      HumanPopulationReport& outReport,
+                                                      GenerationCancellation cancellation = {}) noexcept;
 
 /// Replay saved recipes with the original seed and project revision. Rechecks fit and every resolved
 /// fingerprint before replacing inoutPopulation. InvalidInput rejects corrupt or stale bytes.

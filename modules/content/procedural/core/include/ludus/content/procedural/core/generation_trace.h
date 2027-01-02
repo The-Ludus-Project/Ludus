@@ -34,6 +34,23 @@ enum class GenerationStatus : uint8
     StaleCandidate,
     /// The candidate has no successful staged result to publish.
     NotReady,
+    /// The caller asked the operation to stop; nothing was published.
+    Cancelled,
+};
+
+/// @brief Optional request to stop a long cook, borrowed only for the synchronous call.
+struct GenerationCancellation final
+{
+    /// Poll from the cooking thread, or null to never stop. It returns true once the result is no longer wanted.
+    bool (*IsRequestedOrNull)(void* contextOrNull) noexcept = nullptr;
+    /// Caller-owned state of the poll. It must be safe to read while another thread requests the stop.
+    void* ContextOrNull = nullptr;
+
+    /// @return Whether the cook should stop now.
+    [[nodiscard]] LUDUS_INLINE bool IsRequested() const noexcept
+    {
+        return IsRequestedOrNull != nullptr && IsRequestedOrNull(ContextOrNull) == true;
+    }
 };
 
 /// @brief How a stage produced its output.

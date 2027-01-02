@@ -310,6 +310,15 @@ TEST_CASE_METHOD(NeutralBody, "An individually legal but incompatible pair names
                         View(Targets),
                         R"({"schema":1,"controls":{"soft-tissue":0.2,"muscularity":0.1},"measurements":{}})") ==
             GenerationStatus::Success);
+    // A real excess is rejected, however small.
+    CHECK(Session.Run(
+              View(Family),
+              View(Mesh),
+              View(strict),
+              View(Targets),
+              R"({"schema":1,"controls":{"soft-tissue":0.20000000000001,"muscularity":0.1},"measurements":{}})") ==
+          GenerationStatus::ConstraintFailed);
+    CHECK(Session.Report.Issue == HumanBodyIssue::IncompatibleControls);
 }
 
 TEST_CASE_METHOD(NeutralBody, "A material-only change reuses the shaped surface and rebinds the definition")

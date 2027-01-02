@@ -150,8 +150,8 @@ void WorldWorkspace::chooseHumanMember(const QString& id, const HumanRosterMembe
     const QJsonObject human = mHumanPanelOrNull->GetHuman();
     mHumanMemberRequestOrNull = QSharedPointer<HumanMemberRequest>::create(HumanMemberRequest{id, human, member});
     mHumanRosterOrNull->Request([this, root = Root_, folder = ReadHumanRecipe(human).Folder, roster = member.Roster](
-                                    const HumanWorker::IsWanted&) -> HumanWorker::Report {
-        const HumanRosterResult result = CookHumanRoster(root, folder, roster);
+                                    const HumanWorker::IsWanted& isWanted) -> HumanWorker::Report {
+        const HumanRosterResult result = CookHumanRoster(root, folder, roster, isWanted);
         return [this, result]() { finishHumanMember(result); };
     });
 }

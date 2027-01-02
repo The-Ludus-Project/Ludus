@@ -391,6 +391,43 @@ TEST_CASE_METHOD(Market, "Population backtracks when a later person only fits th
     CHECK(Accepted.DistinctAppearances == PEOPLE - 1);
 }
 
+TEST_CASE_METHOD(Market, "A cancelled population stops at the next person and keeps the accepted one", "[population]")
+{
+    REQUIRE(Cook(Accepted) == GenerationStatus::Success);
+    const GenerationDigest before = ComputeGenerationDigest(Accepted.Snapshot);
+    Recipes[0].Stage = Stages[0].Name;
+    // One poll before each face, one before the styles and one before each appearance.
+    constexpr uint32 POLLS = (2 * PEOPLE) + 1;
+    struct Countdown final
+    {
+        uint32 Allowed = 0;
+        uint32 Polls = 0;
+    };
+    const auto cook = [&](Countdown& inoutCountdown) {
+        Trace.Clear();
+        const GenerationCancellation cancellation{[](void* contextOrNull) noexcept {
+                                                      Countdown& countdown = *static_cast<Countdown*>(contextOrNull);
+                                                      ++countdown.Polls;
+                                                      return countdown.Polls > countdown.Allowed;
+                                                  },
+                                                  &inoutCountdown};
+        return TryCookHumanPopulation(Plan, Recipes, Cache, Trace, Accepted, Report, cancellation);
+    };
+    for (uint32 allowed = 0; allowed < POLLS; ++allowed)
+    {
+        CAPTURE(allowed);
+        Countdown countdown{allowed, 0};
+        CHECK(cook(countdown) == GenerationStatus::Cancelled);
+        CHECK(countdown.Polls == allowed + 1);
+        CHECK(Trace.GetRecords().IsEmpty() == (allowed == 0));
+        CHECK(ComputeGenerationDigest(Accepted.Snapshot) == before);
+    }
+    Countdown countdown{POLLS, 0};
+    CHECK(cook(countdown) == GenerationStatus::Success);
+    CHECK(countdown.Polls == POLLS);
+    CHECK(ComputeGenerationDigest(Accepted.Snapshot) != before);
+}
+
 TEST_CASE_METHOD(Market, "Population bounds and duplicate choices reject before execution", "[population]")
 {
     StaticArray<HumanPersonRecipe, MAX_HUMAN_PEOPLE + 1> tooMany{};
