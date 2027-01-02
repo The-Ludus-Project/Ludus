@@ -32,6 +32,6 @@ RunResult RunStatic(const HostConfig& config, StaticEntryFn entryOrNull) noexcep
     {
         return started;
     }
-    return session.RunLoop(config.MaxFrames, &presenter);
+    return session.RunLoop(config.MaxFrames, &presenter, config.Commit);
 }
 } // namespace ludus::runtime::game_host

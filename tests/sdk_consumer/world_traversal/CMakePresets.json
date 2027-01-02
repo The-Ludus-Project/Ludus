@@ -1,0 +1,15 @@
+{
+  "version": 6,
+  "configurePresets": [{
+    "name": "linux-clang-development",
+    "generator": "Ninja",
+    "binaryDir": "${sourceDir}/out/build/linux-clang-development",
+    "cacheVariables": {
+      "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+      "CMAKE_CXX_COMPILER": "clang++-23",
+      "CMAKE_PREFIX_PATH": "$env{LUDUS_SDK_PREFIX}"
+    }
+  }],
+  "buildPresets": [{"name": "linux-clang-development", "configurePreset": "linux-clang-development"}],
+  "testPresets": [{"name": "linux-clang-development", "configurePreset": "linux-clang-development", "output": {"outputOnFailure": true}}]
+}

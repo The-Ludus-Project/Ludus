@@ -66,6 +66,17 @@ enum class RunResult : int32
     Internal = 7
 };
 
+/// Optional structural publication on the host thread after each advanced simulation tick.
+/// Host-owned code and context must outlive Run. Never register a reloadable module address.
+/// A paused frame, failed update or interrupted script does not publish. A resumed tick publishes once.
+struct WorldCommit final
+{
+    /// Return true to continue (including pending loads), false to terminate a failed session.
+    bool (*RunOrNull)(void*) noexcept = nullptr;
+    /// Borrowed state passed to RunOrNull. The callback may not reenter the session.
+    void* ContextOrNull = nullptr;
+};
+
 /// @brief Static configuration for one host run. argv/cwd compatibility with the v1
 /// executable Run is preserved by the host executable's main (design 3).
 struct HostConfig final
@@ -105,6 +116,7 @@ struct HostConfig final
     /// Zero leaves the run unbounded. A static run counts iterations while a script pause retains the last
     /// completed render, so a bounded headless run can still terminate.
     uint64 MaxFrames = 0;
+    WorldCommit Commit{}; ///< Optional project-owned World publication shared by live and static sessions.
 };
 
 /// @brief Run one host session to completion.
@@ -123,6 +135,11 @@ using StaticEntryFn = game_api::GetGameApiFn;
 /// Native argv/cwd remain owned by the process. A static entry selects standalone playback and shares the
 /// native frame timing, presentation and retirement policies.
 [[nodiscard]] int32 RunMain(int32 argc, const char* const* argv, StaticEntryFn entry = nullptr) noexcept;
+
+/// Run a project host with a structural World owner. Arguments and dispatch follow RunMain.
+/// The callback never runs during module inspection. Keep its state alive through return.
+[[nodiscard]] int32
+RunWorldMain(int32 argc, const char* const* argv, WorldCommit commit, StaticEntryFn entryOrNull = nullptr) noexcept;
 
 /// @brief Run one host session against a statically linked gameplay implementation.
 ///

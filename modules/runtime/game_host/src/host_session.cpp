@@ -330,6 +330,15 @@ bool HostSession::updateGame(bool shouldAdvance) noexcept
     if (shouldAdvance == true)
     {
         mTiming.RecordTick();
+        if (mCommit.RunOrNull != nullptr && mCommit.RunOrNull(mCommit.ContextOrNull) == false)
+        {
+            LUDUS_LOG_ERROR(LOG_SESSION,
+                            "World commit failed at frame {}. Check the project traversal log and restart Play.",
+                            input.FrameIndex);
+            mState = PlayState::Failed;
+            mIsStopLatched = true;
+            return false;
+        }
     }
     mIsStepRequested = false;
     mHasInterruptedTick = false;
@@ -537,12 +546,13 @@ RunResult HostSession::presentFrame(FramePresenter& inoutPresenter) noexcept
     return mWorld.Present(&inoutPresenter);
 }
 
-RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenterOrNull) noexcept
+RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenterOrNull, WorldCommit commit) noexcept
 {
     if (mState != PlayState::Running && mState != PlayState::Paused && mState != PlayState::Starting)
     {
         return RunResult::Internal;
     }
+    mCommit = commit;
     mPresenterOrNull = presenterOrNull;
     RunResult result = RunResult::Ok;
     mPacing.Reset();
@@ -614,6 +624,7 @@ RunResult HostSession::RunLoop(uint64 maxFrames, FramePresenter* presenterOrNull
     {
         LUDUS_LOG_ERROR(LOG_SESSION, "World submissions outlived Stop; their storage stays owned until exit");
     }
+    mCommit = {};
     mPresenterOrNull = nullptr;
     // Stop: retire the instance before releasing the loader reference.
     if (RetireActive() == false)

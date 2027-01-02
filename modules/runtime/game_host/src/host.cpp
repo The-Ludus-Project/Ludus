@@ -74,6 +74,6 @@ RunResult Run(const HostConfig& config) noexcept
     {
         return session.InitialFailure();
     }
-    return session.RunLoop(config.MaxFrames, &presenter);
+    return session.RunLoop(config.MaxFrames, &presenter, config.Commit);
 }
 } // namespace ludus::runtime::game_host

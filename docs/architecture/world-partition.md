@@ -2,7 +2,8 @@
 
 **Integration contract.** The [cell cook](#cook-a-world-into-cells), its
 [manifest](#cooked-cell-manifest) and [static cluster handoff](#distant-clusters-and-inspection)
-are implemented. Coordinated loading and viewport inspection are proposed.
+are implemented. [Coordinated loading](#coordinate-a-traversal) is available
+to project hosts. Viewport inspection is proposed.
 A resident scene and a partitioned World share source identities, cooked terrain, physical queries and save semantics.
 The [landscape workflow](open-world.md#streaming-and-scale) selects a
 qualified loading policy. Keep small scenes resident when their full
@@ -200,6 +201,78 @@ and reports the responsible source, missing bytes or incompatible version
 and a retry or repair. Release retiring storage only after simulation,
 job, render and GPU readers finish under the
 [resource lifetime contract](resource-management.md#identity-and-lifetime).
+
+## Coordinate a traversal
+
+Use `WorldTraversal` from `Ludus::GameplayPlayableWorld` for one immutable
+World revision. The application owns the LUWCM bytes, terrain manifest,
+resource manager, catalog scope and kind and key bindings for the session.
+Index bindings by manifest dependency and bind the catalog to the same
+cooked versions. The traversal checks the declared key before acquiring a
+lease. Optional refinements remain outside this required set.
+
+1. Pass the player's swept or landing footprint and each independent view
+   to `TryBegin` in half-open World XZ metres. Include the contact halo in the
+   player footprint. The union selects terrain and cells. Only player cells and
+   always-loaded objects activate gameplay. A view across the seam can see a
+   pickup without creating a second entity. A rejected request leaves the
+   current ticket valid. A successful reversal invalidates earlier completions.
+2. Use `GetNext` and `TrySupply` for exact terrain pack ranges in stream order.
+   Deliver one cooked LUFOL tile per selected terrain page in any order with
+   `TrySupplyFoliage`. Keep the generation and page ordinal with each job.
+   This path uses the terrain-aligned foliage layout. Contact, page address,
+   domain and revision must match. The traversal never regenerates placements.
+3. Service the resource manager and call `TryCommit` between simulation ticks.
+   A project host can use `RunWorldMain` or `HostConfig::Commit` for this step.
+   Keep the player at the last safe position on `Pending`. Keep presenting the
+   accepted generation on failure. After `Allocation` or `Budget`, free storage,
+   service the manager or release readers, then poll the same ticket again.
+   If `Budget` repeats, cancel the ticket and begin with less demand. The live
+   cut keeps its leases until it is replaced, so give the manager a lease per
+   required resource for both the live and the pending cut. Drop a `Stale`
+   ticket, because a newer one has replaced it.
+   After `Resource`, `Terrain` or `Foliage`, cancel the ticket, repair its
+   input and begin again. Publication requires the physical meshes, retained
+   collision pins, placements and required leases together.
+4. Acquire a `TraversalReader` for each consumer before dispatch. On the World
+   thread release it after the job, frame or GPU submission completes.
+   `Collect` frees the retiring generation after the last release. A second
+   retirement that would exceed the single retiring slot returns `Budget`.
+   Finish readers before destroying the traversal, then close the scope.
+5. Call `TrySave` on an active entity to update its game-owned mutation word.
+   The next publication reflects the change. Returning after unload restores
+   that value under a new handle, keyed by immutable manifest object index.
+   For persistence across sessions the game owns serialization by source ID.
+
+Set page, object, dependency and cells-per-page limits before starting.
+The shared byte cap includes reserved terrain ranges, declared required
+dependencies and received foliage across pending, live and retiring generations.
+Shared payloads count once per generation. Decoded meshes, manifest tables,
+allocator overhead and GPU storage require separate capacity planning.
+Selection scans the manifest, so the small replay does not establish a
+large-World selection cost.
+
+### Replay the signed seam
+
+With a matching installed Linux Development SDK, set `LUDUS_SDK_PREFIX` to
+its prefix. Use the project's pinned Clang, CMake and Ninja on the path.
+From the repository root run the standalone consumer and the headless
+Editor Play check. The latter uses the checkout's prepared host tools.
+
+```sh
+(
+    cd tests/sdk_consumer/world_traversal
+    cmake --preset linux-clang-development
+    cmake --build --preset linux-clang-development
+    ctest --preset linux-clang-development -V
+)
+python3 scripts/python/test_world_traversal_play.py
+```
+
+Both paths prepare the fixture once before sampling. The Editor check builds a
+clean copy, publishes the module, runs the project host through the Play
+supervisor and checks Stop. The SDK executable uses the same route with an
+explicitly stepped tick driver. See the [measurement scope](world-budgets.md#coordinated-traversal-replay).
 
 ## Distant clusters and inspection
 

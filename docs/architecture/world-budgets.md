@@ -240,6 +240,27 @@ loading. It then cooks the 0.25 m revision and passes it to the static terrain r
 allotment, and `TryLoadRevision` returns `CapacityExceeded` without uploading a page. The Terrain panel would
 show the same message as text, with the reduction as its next step.
 
+## Coordinated traversal replay
+
+The [OW3 replay](world-partition.md#replay-the-signed-seam) measures 100 trips
+across two signed cells on four 8 m terrain pages. It crosses the seam,
+reverses after superseding a request and rejecting a floating replacement,
+teleports to a distant page and returns. Each request waits at least one tick
+for collision. The first also waits for a required resource.
+
+Safe entry is the longest interval from request to successful publication,
+including the intervening ticks. CPU samples cover traversal work per tick
+including the checks. Live and retiring bytes are encoded charges. Peak
+container bytes use the resident baseline's allocation counter. Cancellations
+count superseded and explicitly discarded requests. A held reader stands in
+for an outstanding GPU submission.
+
+The [OW1 resident baseline](#resident-baseline) includes offscreen rendering
+on Metal and measures startup through first submission. Compare the tick
+tails with the 16.7 ms and 33.3 ms CPU limits only as a check on the cost of
+this stage. These headless timings do not qualify rendering or the full
+OV1 and OV2 routes.
+
 ## Known gaps
 
 - Foliage is cooked, written and read but not drawn, because
@@ -248,9 +269,8 @@ show the same message as text, with the reduction as its next step.
 - The run decodes the ground page under the spawn point as a stand-in for physical collision. Terrain collision
   residency belongs to [terrain streaming](https://github.com/The-Ludus-Project/Ludus/issues/1202).
 - Preview time needs an editor measurement of a recipe edit. It stays unknown in this baseline.
-- Traversal and stress need cell cooking ([OW2](https://github.com/The-Ludus-Project/Ludus/issues/3454)) and
-  coordinated residency ([OW3](https://github.com/The-Ludus-Project/Ludus/issues/3455)) before OV1 and OV2 can
-  measure them. Until then their rows hold estimates only.
+- OV1 and OV2 still need full traversal and stress measurements with the
+  [coordinated loading path](world-partition.md#coordinate-a-traversal). Their rows hold estimates only.
 - Other targets, backends and resolutions need their own rows and calibration.
 - The calibration host is shared. Repeat a tail at a load average near its processor count before treating it as
   a pass or a regression.
