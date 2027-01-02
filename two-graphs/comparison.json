@@ -1,0 +1,129 @@
+{
+    "baseline": {
+        "centerRays": false,
+        "error": "",
+        "kind": "rt1",
+        "maxDepth": 8,
+        "minimumSamples": 128,
+        "requestedSamples": 128,
+        "source": "",
+        "state": "complete",
+        "traversal": "GPU compute"
+    },
+    "cameraPosition": [
+        -4.400000095367432,
+        2.4000000953674316,
+        11.600000381469727
+    ],
+    "candidates": [
+        {
+            "expectedBounces": 0,
+            "label": "graphs/Main/main.lurender.json#Default · Final output",
+            "mode": "display_frame",
+            "requestedSamples": 0
+        },
+        {
+            "expectedBounces": 0,
+            "label": "graphs/MyLighting/main.lurender.json#Default · Final output",
+            "mode": "display_frame",
+            "requestedSamples": 0
+        }
+    ],
+    "captureDisplayTransform": "Exposure one, Khronos PBR Neutral, sRGB",
+    "graphGeneration": "c34cb7218e5c8b59b1228e8d7e13256b5408879956907b1b29daf87707947df4",
+    "height": 512,
+    "orthographic": false,
+    "results": [
+        {
+            "actualBounces": null,
+            "difference": "01-main--Default--final-output.difference.png",
+            "expectedBounces": 0,
+            "graphFolder": "graphs/Main",
+            "image": "01-main--Default--final-output.png",
+            "label": "graphs/Main/main.lurender.json#Default · Final output",
+            "message": "",
+            "metrics": {
+                "comparedPixels": 241664,
+                "height": 512,
+                "maximumAbsoluteError": 0.9496251340024173,
+                "meanAbsoluteError": 0.03892246953896545,
+                "meanSignedLuminanceError": -0.028047355105846085,
+                "minimumImageSamples": 128,
+                "minimumReferenceSamples": 128,
+                "peakSignalToNoiseRatio": 21.71581220875314,
+                "referenceComplete": true,
+                "referenceFailed": false,
+                "rootMeanSquareError": 0.08207471617593409,
+                "space": "display",
+                "targetReferenceSamples": 128,
+                "totalPixels": 241664,
+                "visibleDisplayErrorThreshold": 0.05,
+                "visiblyDifferentFraction": 0.2900307865466102,
+                "width": 472
+            },
+            "mode": "display_frame",
+            "renderedFrames": 1,
+            "requestedSamples": 0,
+            "sourceIdentity": "eb252451682bb27f15fd0f48b3c89f04ea3e10e7356e1ee9b1a4b6926d4930f6",
+            "state": "complete",
+            "summary": "sRGB display · 241664 pixels · MAE 0.0389225 · RMSE 0.0820747 · max 0.949625 · luminance bias -0.0280474",
+            "wasStillAccumulating": false
+        },
+        {
+            "actualBounces": null,
+            "difference": "02-main--Default--final-output.difference.png",
+            "expectedBounces": 0,
+            "graphFolder": "graphs/MyLighting",
+            "image": "02-main--Default--final-output.png",
+            "label": "graphs/MyLighting/main.lurender.json#Default · Final output",
+            "message": "",
+            "metrics": {
+                "comparedPixels": 241664,
+                "height": 512,
+                "maximumAbsoluteError": 0.9182525835931301,
+                "meanAbsoluteError": 0.03370258927184976,
+                "meanSignedLuminanceError": -0.011798948599845463,
+                "minimumImageSamples": 128,
+                "minimumReferenceSamples": 128,
+                "peakSignalToNoiseRatio": 22.43421248452842,
+                "referenceComplete": true,
+                "referenceFailed": false,
+                "rootMeanSquareError": 0.07555955225936564,
+                "space": "display",
+                "targetReferenceSamples": 128,
+                "totalPixels": 241664,
+                "visibleDisplayErrorThreshold": 0.05,
+                "visiblyDifferentFraction": 0.23004667637711865,
+                "width": 472
+            },
+            "mode": "display_frame",
+            "renderedFrames": 1,
+            "requestedSamples": 0,
+            "sourceIdentity": "cfa98b931d9fd39942ba8b35da0037551f02f56720a7f899aa351c87ccd77278",
+            "state": "complete",
+            "summary": "sRGB display · 241664 pixels · MAE 0.0337026 · RMSE 0.0755596 · max 0.918253 · luminance bias -0.0117989",
+            "wasStillAccumulating": false
+        }
+    ],
+    "sceneIdentity": "c2c0ef4028419c329560b4d584265c7f75d1de8a7060022875936a4d70bab974",
+    "state": "finished",
+    "width": 472,
+    "worldToClip": [
+        3.300231456756592,
+        0.07822424918413162,
+        0.36639150977134705,
+        0.3663868308067322,
+        3.4477545818312194e-10,
+        3.263906955718994,
+        -0.06513626873493195,
+        -0.06513543426990509,
+        1.3027228116989136,
+        -0.1981680989265442,
+        -0.9281918406486511,
+        -0.9281799793243408,
+        -0.5905672907829285,
+        -5.1904401779174805,
+        12.52547550201416,
+        12.53531551361084
+    ]
+}
