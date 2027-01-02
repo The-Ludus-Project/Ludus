@@ -1890,7 +1890,7 @@ The SDK accepts the same typed chart inputs through `SceneShaderInputs`.
 Callers supply charts matching the submitted scene revision and item order.
 The editor owns its on-disk chart format. The engine's default deferred graph
 reads the same charts through its own G-buffer fragment
-([Baked lighting: probe GI and surface charts](render-graph-authoring.md#baked-lighting-probe-gi-and-surface-charts)).
+([Baked lighting: probe GI and surface charts](default-render-graph.md#baked-lighting-probe-gi-and-surface-charts)).
 
 Direct lighting uses L4's declared selection: validate at most 128 unique sources,
 then retain the eight smallest source identities. `GetReport().Resources.DroppedLights`

@@ -14,7 +14,7 @@
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/raster.h>
 
-// Cached cube shadow maps for raster mesh lights (render-graph-authoring.md, "Mesh-light shadows"). Emitter polygon
+// Cached cube shadow maps for raster mesh lights (default-render-graph.md, "Mesh-light shadows"). Emitter polygon
 // records are grouped into casters; each caster renders up to six cube faces of linear depth once per prepared scene
 // with the renderer's shadow pipelines, and the deferred resolve compares a receiver's depth in the same face
 // projection with them.

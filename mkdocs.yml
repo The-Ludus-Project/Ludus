@@ -106,6 +106,7 @@ nav:
       - Rendering and shaders: development/fullscreen-rendering.md
       - Graphics debugging architecture and plan: architecture/graphics-debugging.md
       - Save, validate and build render graphs: development/render-graph-authoring.md
+      - Default clustered deferred lighting: development/default-render-graph.md
       - Use path tracing and light sampling templates: development/render-graph-templates.md
       - Use the ReSTIR templates: development/render-graph-restir-templates.md
       - Execute a triangle ray pipeline: development/render-graph-ray-passes.md

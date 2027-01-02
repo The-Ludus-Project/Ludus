@@ -498,7 +498,7 @@ DeferredSkinLightingOutput DeferredSkinLightingMain(in DeferredVarying value)
 #endif
 #if LUDUS_ATMOSPHERE_SURFACE != 0
 // The reduced-resolution sky lighting pass of an Atmosphere-lit view (renderer_atmosphere_sky_visibility,
-// render-graph-authoring.md, "Sky visibility"). Each target texel evaluates the sky visibility of the first pixel of
+// default-render-graph.md, "Sky visibility"). Each target texel evaluates the sky visibility of the first pixel of
 // its SKY_VISIBILITY_RESOLUTION_DIVISOR-square block, as that pixel's resolve would, and stores the visible sky
 // irradiance divided by GetSkyVisibilityIrradianceScale (RGB) and the reflection lobe's visibility plus
 // SKY_VISIBILITY_COVERED_ALPHA (A). The resolves interpolate it (renderer_atmosphere_surface.slang,

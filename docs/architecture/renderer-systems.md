@@ -1051,7 +1051,7 @@ the acceptance evidence.
 ## L5: opt-in portable scaling
 
 The engine default now uses these conservative light lists in the
-[clustered deferred graph](../development/render-graph-authoring.md#default-clustered-deferred-lighting),
+[clustered deferred graph](../development/default-render-graph.md),
 with shared material/light evaluation and an optional z-prepass. The L5 forward
 recipes and their measurements below remain independently available.
 
@@ -2998,14 +2998,14 @@ interior about 143 m per texel. The projected span varies by direction. Both
 scales can miss a room-sized roof, and the sky shader's texel-scaled receiver
 offset also grows with the span. Measure direct visibility per light and
 diffuse sky visibility separately. The [current graph
-guide](../development/render-graph-authoring.md#directional-shadows) describes
+guide](../development/default-render-graph.md#directional-shadows) describes
 the shipped fit, filtering and scene resource reports.
 
 ### Stabilized directional cascades
 
 The default clustered deferred graph can fit one stabilized near cascade for each
 admitted directional light and retain its whole-scene map for far receivers and
-fallback. The [Metal doorway replay](../development/render-graph-authoring.md#doorway-replay-on-metal)
+fallback. The [Metal doorway replay](../development/default-render-graph.md#doorway-replay-on-metal)
 records the measured near and whole-scene footprints and split error. Keep light
 selection and shadow eligibility tied to the light's source identity. Sun and
 Moon each get independent visibility when both are admitted. The default graph
@@ -3264,7 +3264,7 @@ Publish matching inputs and texture generations together once ready. A
 pending, failed or stale candidate preserves the last drawable viewport
 generation. Existing frame leases govern retirement.
 
-In the default [clustered deferred resolve](../development/render-graph-authoring.md#default-clustered-deferred-lighting),
+In the default [clustered deferred resolve](../development/default-render-graph.md),
 draw the sky with the same scene-linear exposure, tone map and output encoding
 as the material resolve. The sky draw preserves depth. The material resolve
 then overwrites covered samples and leaves the sky elsewhere. This placement
@@ -5721,7 +5721,7 @@ unavailable. That fallback's unshadowed polygon integral follows the oracle with
 0.016 in the unobstructed control. It then multiplies by one cube-map caster's
 visibility. The caster's faces store linear depth, and its range stops at the scene
 bounds, so its near plane sits 1.4 cm in front of the emitter
-([Mesh-light shadows](../development/render-graph-authoring.md#mesh-light-shadows))
+([Mesh-light shadows](../development/default-render-graph.md#mesh-light-shadows))
 and both blockers, 0.22 m and 0.47 m in front of the caster, cast shadows. Before
 that change, a near plane of a hundredth of the emitter's tens-of-metres culling reach
 hid both blockers: mean visibility exceeded the oracle's by 0.23–0.33 and by up to
@@ -6617,7 +6617,7 @@ bakes/shadows. The default clustered deferred graph evaluates direct mesh area l
 from emissive triangles, merged into convex polygons where coplanar, using polygon integrals and fitted LTC specular,
 for the records a conservative world-space culling grid lists at each pixel. Other
 raster profiles retain their existing emission behavior. Emissive indirect transport
-is still a separate lighting capability; see the [default raster contract](../development/render-graph-authoring.md#default-clustered-deferred-lighting).
+is still a separate lighting capability; see the [default raster contract](../development/default-render-graph.md).
 The World viewport can explicitly request a camera **Work Light** for editing. It is evaluated during final raster
 resolve and uses the same camera update path as exposure. It remains outside the extracted light list, light budgets,
 shadows, bakes and diagnostics. Choose optional GPU path tracing explicitly when emissive/indirect transport is wanted;

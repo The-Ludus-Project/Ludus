@@ -2248,7 +2248,7 @@ because its scope encloses each physical pass it records. `Main/unused/draw`
 reports `operation_not_in_plan`. Omit one sidecar to see that revision's frames
 reported as `plan_unavailable`.
 
-For the Metal [installed-SDK skylight fixture](render-graph-authoring.md#sky-visibility),
+For the Metal [installed-SDK skylight fixture](default-render-graph.md#sky-visibility),
 save the standard output of `skylight timing open` and pass it with
 `--sdk-timing` in place of `--editor-trace`. Use the sidecar for the exact
 cooked package staged in the app. GPU duration and the SDK fixture's CPU
@@ -4710,7 +4710,7 @@ In a built-in World, select a light and clear **Light → Raster Shadows** in
 Apply the edit and save the World to keep the setting. The checkbox is on by
 default, including for older Worlds.
 
-The [default Raster graph](render-graph-authoring.md#directional-shadows) assigns
+The [default Raster graph](default-render-graph.md#directional-shadows) assigns
 maps to the two brightest eligible directional lights, such as an Atmosphere's
 Sun and Moon, and cube-map faces to eligible point and spot lights. Moving a light
 updates its shadows. The native Lit preview also supports point and spot shadows.
@@ -4734,7 +4734,7 @@ one term of its lighting with the final output's camera, shadows and exposure:
 - **Lighting: Sky diffuse** and **Sky specular** show environment and Atmosphere sky
   light, and **Lighting: Sky visibility** how much of the sky each surface sees
   past the World's geometry. Sky light enters interiors only through openings
-  ([Sky visibility](render-graph-authoring.md#sky-visibility)).
+  ([Sky visibility](default-render-graph.md#sky-visibility)).
 - **Lighting: Area lights** shows emissive meshes, and **Lighting: Aerial
   perspective** the light an Atmosphere scatters toward the camera.
 - **Lighting: Dominant light** colours each pixel by its largest contributor. The
@@ -5070,7 +5070,7 @@ default raster graph, which **Force raster** and the **Raster** starter use.
 That graph also draws static surfaces with their surface charts, so Force raster
 shows the bake as the Lit viewport does. Its status reports how many draws use
 surface charts and how many receiver draws use the probe volume
-([Baked lighting: probe GI and surface charts](render-graph-authoring.md#baked-lighting-probe-gi-and-surface-charts)).
+([Baked lighting: probe GI and surface charts](default-render-graph.md#baked-lighting-probe-gi-and-surface-charts)).
 Browser and packaged game hosts continue to use their existing inputs.
 
 #### Compare realtime and baked lighting
@@ -6808,7 +6808,7 @@ A graph that renders at a scaled resolution sets the extent, which can differ
 from **Long side**. The comparison measures the scheme the viewport actually
 uses. It is not the built-in Lit renderer. The editor's default graph shades the
 World's lights, environment and emissive meshes, with
-[live diffuse bounce off](render-graph-authoring.md#default-clustered-deferred-lighting),
+[live diffuse bounce off](default-render-graph.md),
 so indirect light is a difference to expect. The browser editor
 has no project graph viewport and offers only the reference.
 

@@ -2667,7 +2667,7 @@ coverage in its techniques. The built-in clustered graph preserves cutouts in
 both **Default** and **ZPrepass**. In the prepass, opaque draws use the depth
 fragment and masked draws use the shadow coverage fragment with color writes
 disabled. A replacement must preserve the same holes in depth and color.
-[Check masked coverage in the built-in graph](../development/render-graph-authoring.md#check-masked-coverage-with-zprepass).
+[Check masked coverage in the built-in graph](../development/default-render-graph.md#check-masked-coverage-with-zprepass).
 
 The first manifest slot shipped for scene traversal:
 [triangle query providers](../development/render-graph-ray-passes.md#bind-triangle-query-providers)
@@ -4147,7 +4147,7 @@ all four must exist for every clustered target. Mixed or partial profiles fail
 decoding. Geometry uses the exact authored forward vertex entry. Material sampling
 and GGX/environment lighting remain shared shader functions, with material and
 lighting callbacks separated by three RGBA16F targets. The logical output keeps
-its RGBA8/private-depth contract. See the [default deferred workflow](../development/render-graph-authoring.md#default-clustered-deferred-lighting)
+its RGBA8/private-depth contract. See the [default deferred workflow](../development/default-render-graph.md)
 for layout, capabilities, optional prepass, precision and memory limits.
 
 A deferred pass with a connected `SceneBakedLighting` input adds the optional
@@ -4166,4 +4166,4 @@ diffuse there exactly once without another binding. The resolve takes its light 
 from a chart material, because only those mark the baked lights. A forward-profile
 color context therefore prewarms at most three material programs, and one technique
 row enumerates up to four renderer pipeline sets. See
-[Baked lighting: probe GI and surface charts](../development/render-graph-authoring.md#baked-lighting-probe-gi-and-surface-charts).
+[Baked lighting: probe GI and surface charts](../development/default-render-graph.md#baked-lighting-probe-gi-and-surface-charts).

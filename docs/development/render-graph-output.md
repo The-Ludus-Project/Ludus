@@ -565,7 +565,7 @@ history reconstruction.
 Add **ToneMap** from the canvas's **Add Node** menu or Properties. Connect its
 required `color: ColorTexture` input to a ray pipeline's color output, to an
 Accumulate output, or to the color output of a clustered deferred raster pass
-(the [engine default](render-graph-authoring.md#default-clustered-deferred-lighting) does this), then
+(the [engine default](default-render-graph.md) does this), then
 connect its `color: ColorTexture` output to Export, Present or the containing
 subgraph's output:
 
@@ -637,7 +637,7 @@ recooks the graph and restarts its sample history through normal graph activatio
 Add **Antialias** from the canvas's **Add Node** menu or Properties, after the
 ToneMap of a clustered deferred raster pass. It smooths the visible edges of the
 finished display image with FXAA 3.11. The
-[engine default](render-graph-authoring.md#default-clustered-deferred-lighting) includes the node in
+[engine default](default-render-graph.md) includes the node in
 **Fast**, so the Editor's **Final output**, **Play This World** and a packaged
 game that cooks the default graph show the same filtered image:
 

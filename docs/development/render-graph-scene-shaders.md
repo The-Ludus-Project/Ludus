@@ -1368,7 +1368,7 @@ Each light that can reach the receiver adds the standard BSDF times its
 incident coefficient and receiver cosine, and `TestVisibility` traces one shadow
 ray towards it. A ray starts at the reconstructed first hit, so a blocker outside
 the camera frustum, or behind the near plane, still casts its shadow; the
-whole-scene shadow map of the [default graph](render-graph-authoring.md#directional-shadows) also keeps it.
+whole-scene shadow map of the [default graph](default-render-graph.md#directional-shadows) also keeps it.
 Shadow rays are `TestVisibility` queries from the scene's offset surface point, and
 alpha-masked materials occlude as the scene's visibility traversal tests them. No
 shadow map, receiver bias or filter is involved.

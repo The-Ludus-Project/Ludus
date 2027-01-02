@@ -895,7 +895,7 @@ struct RenderGraphSceneResourceReport final
     /// Whole-World sky visibility maps of the latest prepared deferred scene: SKY_VISIBILITY_DIRECTION_COUNT
     /// (deferred_layout.h) orthographic depth maps from fixed upper-hemisphere directions, rendered once into the
     /// shadow atlas, or zero for a scene without geometry. The resolve integrates environment and Atmosphere sky
-    /// light over those directions only where they see past the scene (render-graph-authoring.md, "Sky visibility").
+    /// light over those directions only where they see past the scene (default-render-graph.md, "Sky visibility").
     /// GetSkyVisibilityReport reports both submitted levels of the currently drawable scene.
     foundation::uint32 SkyVisibilityMaps = 0;
     /// Directional map footprints and work in the drawable scene, in admission order.

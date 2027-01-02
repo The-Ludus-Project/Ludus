@@ -262,7 +262,7 @@ domain in both the CPU oracle and GPU reference scene. Coverage multiplies base
 texture alpha by interpolated vertex alpha before the inclusive cutoff test;
 closest-hit and shadow queries use the same test. Raster color, G-buffer and shadow
 passes receive the same mask state. In the clustered graph's optional
-[depth prepass](../development/render-graph-authoring.md#check-masked-coverage-with-zprepass),
+[depth prepass](../development/default-render-graph.md#check-masked-coverage-with-zprepass),
 the opaque depth fragment needs no resource bindings. Masked draws retain the material's
 base texture, sampler and uniforms for the shadow coverage fragment. An
 incompatible coverage interface fails preparation before publication and
@@ -849,7 +849,7 @@ renderer-authored material profile; this does not make arbitrary SceneContext
 queries or arbitrary raster storage bindings executable. The same World extraction
 feeds native rays and raster materials, while their physical preparation remains
 profile-specific. The engine default uses the portable clustered deferred profile, with an
-explicit optional depth prepass; see [default clustered deferred lighting](../development/render-graph-authoring.md#default-clustered-deferred-lighting).
+explicit optional depth prepass; see [default clustered deferred lighting](../development/default-render-graph.md).
 The original eight-light profile remains available; see the [forward-lit workflow and limits](../development/render-graph-templates.md#use-the-forward-lit-template).
 
 A private forward scene generation owns material incarnations and pins shared

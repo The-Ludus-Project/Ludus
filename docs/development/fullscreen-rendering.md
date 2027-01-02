@@ -20,7 +20,7 @@ Carolin Fiedler's [OpenGL comparison](https://www.cginternals.com/en/blog/2018-0
 found that the GPU cost varied across the tested adapters. Measure the actual
 shader on the target adapter before changing existing geometry for performance.
 
-The [clustered-deferred resolve](render-graph-authoring.md#default-clustered-deferred-lighting)
+The [clustered-deferred resolve](default-render-graph.md)
 uses general raster draws with an indexed quad. Its vertex input belongs to the
 renderer's pipeline contract. For an existing render-graph pass, compare color and
 depth outputs at odd and resized extents before timing a geometry change. Include

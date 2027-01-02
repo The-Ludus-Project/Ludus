@@ -142,7 +142,7 @@ that uses the hardware raster-to-fragment path.
 
 Build the native Editor with render preview and tests, and build
 `ludus_editor_tests` and `ludus_renderer_render_tests`. The renderer test target
-cooks both controls from the [default graph](render-graph-authoring.md#default-clustered-deferred-lighting)
+cooks both controls from the [default graph](default-render-graph.md)
 with shared geometry and material callbacks and tone mapping disabled.
 Run both packages against the same saved World and camera. Choose a small
 control and a representative view with opaque overdraw or costly material

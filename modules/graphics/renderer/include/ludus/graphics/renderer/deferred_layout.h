@@ -48,7 +48,7 @@ static const LightingLayoutValue MAX_MESH_LIGHT_POLYGON_CORNERS = 64;
 static const LightingLayoutValue MESH_LIGHT_POLYGON_HEADER_WORDS = 3;
 /// Header word holding the centroid of the record's corners in world metres (xyz) and the largest corner distance
 /// from it (w), a sphere enclosing the polygon. It tightens the culling bound and selects the far-field point
-/// evaluation (render-graph-authoring.md, "Mesh-light culling").
+/// evaluation (default-render-graph.md, "Mesh-light culling").
 static const LightingLayoutValue MESH_LIGHT_POLYGON_BOUND_WORD = 2;
 /// Float4 words of the largest record. A record is its header followed by exactly its corner count of world
 /// positions, so records have variable length. The first corner's w holds the polygon's area in square metres, which
@@ -62,7 +62,7 @@ static const LightingLayoutValue MAX_RASTER_MESH_LIGHT_POLYGONS = 65536;
 /// and actual corners. With the grid, this keeps the upload under 40 MB and word offsets exact in float32.
 static const LightingLayoutValue MAX_RASTER_MESH_LIGHT_RECORD_WORDS = 32768 * MAX_MESH_LIGHT_POLYGON_WORDS;
 /// Mesh-light culling grid, appended after the polygon records of the same storage buffer when the scene has
-/// emitters (render-graph-authoring.md, "Mesh-light culling"). Its first word is
+/// emitters (default-render-graph.md, "Mesh-light culling"). Its first word is
 /// passed to the resolve; zero means no grid, and every record is evaluated. The grid holds three header words,
 /// (origin xyz in metres, cubic cell size), (cells along x, y, z, word of the first list entry) and (cull radiance,
 /// zero, zero, zero), then the cell table, then the cell lists. Counts, offsets and indices are exact nonnegative
@@ -78,7 +78,7 @@ static const LightingLayoutValue MESH_LIGHT_GRID_CELLS_PER_WORD = 2;
 static const LightingLayoutValue MESH_LIGHT_GRID_ENTRIES_PER_WORD = 4;
 /// Most list entries over all cells. A scene needing more uploads no grid and evaluates every record.
 static const LightingLayoutValue MAX_MESH_LIGHT_GRID_ASSIGNMENTS = 1048576;
-/// Mesh-light shadow casters (render-graph-authoring.md, "Mesh-light shadows"). Records are grouped into casters,
+/// Mesh-light shadow casters (default-render-graph.md, "Mesh-light shadows"). Records are grouped into casters,
 /// each a point from which cube shadow faces are rendered once per prepared scene into one RGBA8 atlas. A record's
 /// caster is stored, plus one, in the w of its second corner (this corner index); zero leaves it unshadowed.
 static const LightingLayoutValue MESH_LIGHT_SHADOW_CASTER_CORNER = 1;
@@ -100,7 +100,7 @@ static const LightingLayoutValue MESH_LIGHT_SHADOW_CASTER_WORDS = 5;
 static const LightingLayoutValue MESH_LIGHT_SHADOW_DISK_WORDS = 1;
 /// Cube faces of a caster, in +X, -X, +Y, -Y, +Z, -Z order.
 static const LightingLayoutValue MESH_LIGHT_SHADOW_FACE_COUNT = 6;
-/// Most casters per scene. Clustering coarsens until the records fit (render-graph-authoring.md, "Mesh-light
+/// Most casters per scene. Clustering coarsens until the records fit (default-render-graph.md, "Mesh-light
 /// shadows"); records beyond the coarsest clustering's limit stay unshadowed and are reported.
 static const LightingLayoutValue MAX_MESH_LIGHT_SHADOW_CASTERS = 256;
 /// Side of the square shadow atlas in texels.
@@ -114,7 +114,7 @@ static const LightingLayoutValue MAX_MESH_LIGHT_SHADOW_FACE_TEXELS = 512;
 /// limited by the gutter.
 static const LightingLayoutValue MESH_LIGHT_SHADOW_GUTTER_TEXELS = 4;
 /// Fixed upper-hemisphere directions whose orthographic depth maps give the deferred resolve its sky visibility
-/// (render-graph-authoring.md, "Sky visibility"). Their regions follow the directional regions in the shadow data.
+/// (default-render-graph.md, "Sky visibility"). Their regions follow the directional regions in the shadow data.
 static const LightingLayoutValue SKY_VISIBILITY_DIRECTION_COUNT = 64;
 /// Side of one sky visibility map slot in atlas texels, including a one-texel gutter on each edge.
 static const LightingLayoutValue SKY_VISIBILITY_SLOT_TEXELS = 128;
@@ -122,7 +122,7 @@ static const LightingLayoutValue SKY_VISIBILITY_SLOT_TEXELS = 128;
 static const LightingLayoutValue SKY_VISIBILITY_LOCAL_RADIUS_METRES = 8;
 /// Pixels along each axis of an Atmosphere-lit view that share one sky visibility evaluation. A separate pass
 /// evaluates the sky directions once for every such block into a reduced-resolution target, and the resolve
-/// interpolates it between samples on the same surface (render-graph-authoring.md, "Sky visibility").
+/// interpolates it between samples on the same surface (default-render-graph.md, "Sky visibility").
 static const LightingLayoutValue SKY_VISIBILITY_RESOLUTION_DIVISOR = 4;
 /// Rows after the sky visibility grid storing the low, middle and high bits of each direction's RGB radiance.
 static const LightingLayoutValue SKY_VISIBILITY_RADIANCE_ROWS = 3;

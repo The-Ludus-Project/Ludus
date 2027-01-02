@@ -335,7 +335,7 @@ and 0.004861. The shared grazing error remains visible in this comparison.
 
 ![Linear World control at 0, 45 and 75 degrees from left to right](images/ltc-metal-limit.png)
 
-To repeat on Metal, use the [mesh-light SDK consumer](render-graph-authoring.md#mesh-light-shadows)
+To repeat on Metal, use the [mesh-light SDK consumer](default-render-graph.md#mesh-light-shadows)
 and a fresh output directory. The numerical tests print their rows with
 Catch2's `-s` option.
 
@@ -517,7 +517,7 @@ entries relative to the matrix's largest entry agree to a 99th percentile of
 1.4e-6 and at most 1.2e-5. The GPU's arctangent differs by a few ulps. Vulkan
 and WGSL first run in batch CI.
 
-The [default clustered deferred graph](render-graph-authoring.md#default-clustered-deferred-lighting)
+The [default clustered deferred graph](default-render-graph.md)
 also uses this table for unshadowed direct mesh area lighting. It clips real emitter
 polygons (merged coplanar triangles) against the receiver horizon before integrating the fitted specular lobe.
 The table is uploaded once per graph program; scene and camera replacements retain

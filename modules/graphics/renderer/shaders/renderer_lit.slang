@@ -729,7 +729,7 @@ float ComputeShadowVisibility(int light, Varying input)
     return ComputeShadowCoverage(light, input, coverage);
 }
 #ifdef LUDUS_DEFERRED_MESH_LIGHTS
-// Sky visibility (render-graph-authoring.md, "Sky visibility"). The host renders SKY_VISIBILITY_DIRECTION_COUNT
+// Sky visibility (default-render-graph.md, "Sky visibility"). The host renders SKY_VISIBILITY_DIRECTION_COUNT
 // orthographic depth maps of the scene from fixed upper-hemisphere directions and appends them after the directional
 // regions. A receiver sees the sky in a direction when that map does not hold a nearer caster, so sky and
 // environment light reach it only through openings: without them every interior surface received the whole sky.

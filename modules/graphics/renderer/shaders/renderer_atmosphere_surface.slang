@@ -47,7 +47,7 @@
 // overhead tint a rough wall with a blocked horizon. The irradiance already includes directional visibility
 // and ground, so only the narrower reflection needs the lobe visibility. Blend by squared GGX alpha to
 // retain the directional reflection for polished surfaces.
-// Reduced-resolution sky lighting (render-graph-authoring.md, "Sky visibility"). An Atmosphere-lit view evaluates its
+// Reduced-resolution sky lighting (default-render-graph.md, "Sky visibility"). An Atmosphere-lit view evaluates its
 // sky visibility once per SKY_VISIBILITY_RESOLUTION_DIVISOR x SKY_VISIBILITY_RESOLUTION_DIVISOR block of pixels, at
 // the block's first pixel (renderer_deferred_lighting.lusl, DeferredSkyVisibilityMain), and stores the visible sky
 // irradiance in RGB and the reflection lobe's visibility in alpha. The irradiance is proportional to the illuminance
