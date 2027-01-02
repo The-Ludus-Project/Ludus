@@ -4166,4 +4166,4 @@ diffuse there exactly once without another binding. The resolve takes its light 
 from a chart material, because only those mark the baked lights. A forward-profile
 color context therefore prewarms at most three material programs, and one technique
 row enumerates up to four renderer pipeline sets. See
-[Baked lighting: probe GI and surface charts](../development/render-graph-authoring.md#deferred-baked-probe-gi).
+[Baked lighting: probe GI and surface charts](../development/render-graph-authoring.md#baked-lighting-probe-gi-and-surface-charts).

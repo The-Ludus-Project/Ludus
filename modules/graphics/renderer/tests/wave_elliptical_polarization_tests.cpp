@@ -1,5 +1,5 @@
 // Circular and elliptical polarization in polarimetric wave tracing (issue #2957; src/wave_polarization.cpp) against
-// analytic references evaluated independently in binary64 from Jones vectors. render-graph-authoring.md, "Circular and
+// analytic references evaluated independently in binary64 from Jones vectors. wave-optics-rendering.md, "Circular and
 // elliptical polarization", declares the handedness: S3 = 2 Im(E_x conj(E_y)) for the field E e^{i(kz - wt)}, so
 // S3 > 0 is right-handed light, whose field turns clockwise as seen by an observer looking toward the source.
 #include "../src/internal/wave_polarization.h"

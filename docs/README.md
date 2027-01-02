@@ -90,6 +90,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Runtime profiling](development/runtime-profiling.md)
 - [Save, validate and build render graphs](development/render-graph-authoring.md)
 - [Simulate rigid bodies](wiki/guides/rigid-bodies.md)
+- [Trace scene optical connections](development/wave-optics-rendering.md)
 - [Troubleshooting](wiki/guides/troubleshooting.md)
 - [Use deterministic randomness](wiki/guides/randomness.md)
 - [Use high-resolution time](wiki/guides/time.md)

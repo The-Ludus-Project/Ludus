@@ -303,7 +303,7 @@ Deliver the estimator with a reproducible path and raw linear comparison.
 
 ### Wave optics
 
-**Today.** Use the [RGB and Wave modes](../development/render-graph-authoring.md#switch-between-rgb-and-wave-rendering)
+**Today.** Use the [RGB and Wave modes](../development/wave-optics-rendering.md#switch-between-rgb-and-wave-rendering)
 on the finite slit. [Wave power](../development/editor-workspace.md#measure-wave-power-around-a-pec-screen)
 is a separate CPU conducting-screen diagnostic with its own assumptions.
 The [virtual detector](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector)

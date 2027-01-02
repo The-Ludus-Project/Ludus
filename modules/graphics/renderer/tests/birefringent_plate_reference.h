@@ -6,7 +6,7 @@
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 
-// Binary64 references for the birefringent plate of polarimetric wave tracing (issue #2960; render-graph-authoring.md,
+// Binary64 references for the birefringent plate of polarimetric wave tracing (issue #2960; wave-optics-rendering.md,
 // "Birefringent plate"). They share no code with ComputeWavePlateRetardance or ApplyWaveBirefringentPlate
 // (wave_polarization.cpp):
 // - The extraordinary normal mode is found by bisection on the uniaxial dispersion relation, not by its closed form.

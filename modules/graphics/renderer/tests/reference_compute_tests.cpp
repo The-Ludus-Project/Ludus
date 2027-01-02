@@ -4326,7 +4326,7 @@ TEST_CASE("A white-light slit's colour fringes match the analytic spectral integ
     constexpr float32 SLIT_HALF_WIDTH_WORLD = 0.05F;
     constexpr float32 WALL_DEPTH_WORLD = 1;
     const math::Vector3 sourceWorld{0, 0, -0.5F};
-    // Design-scale light: 5 mm at 550 nm keeps the fringes' phases exact in binary32 (render-graph-authoring.md, "UTD
+    // Design-scale light: 5 mm at 550 nm keeps the fringes' phases exact in binary32 (wave-optics-rendering.md, "UTD
     // edge diffraction connections"); the spectrum scales it from 3.45 mm to 7.09 mm.
     constexpr float32 OPTICAL_WAVELENGTH_WORLD = 0.005F;
     constexpr usize SLIT_QUAD_COUNT = 3;
@@ -4421,7 +4421,7 @@ TEST_CASE("A white-light slit's colour fringes match the analytic spectral integ
     // Analytic reference per column, averaged over its rows: midpoint quadrature over the spectrum of the sensor
     // times the Fresnel-Kirchhoff slit power at the scaled wavelength. The same quadrature gives the deviation of the
     // capture's one-wavelength estimates, so the bound is four standard errors plus the UTD operator's agreement with
-    // Fresnel-Kirchhoff diffraction (render-graph-authoring.md, "UTD edge diffraction connections").
+    // Fresnel-Kirchhoff diffraction (wave-optics-rendering.md, "UTD edge diffraction connections").
     constexpr usize SPECTRUM_STEPS = 200;
     constexpr float64 STANDARD_ERRORS = 4;
     constexpr float64 OPERATOR_TOLERANCE = 0.02;
@@ -4526,7 +4526,7 @@ TEST_CASE("A directional light's slit fringes match plane-wave Fresnel diffracti
 {
     // A directional light shines along +z through a 10 cm slit at z = 0 onto a white diffuse wall 1 m behind it; an
     // orthographic camera between the screen and the wall sees the fringes. The light connects from its virtual source
-    // plane beyond the scene (render-graph-authoring.md, "Distant and environment emission"). The UTD operator takes
+    // plane beyond the scene (wave-optics-rendering.md, "Distant and environment emission"). The UTD operator takes
     // the plane wave itself, so each pixel divided by an unobstructed geometric capture is the Fresnel-Kirchhoff
     // plane-wave slit power, with edge Fresnel numbers (x_edge - x) sqrt(2 / (lambda d)). Every operator's CPU oracle
     // and GPU compute captures match.
@@ -4741,7 +4741,7 @@ TEST_CASE("Distant lights with a declared coherence width blur slit fringes as t
 {
     // The slit scene of the coherent case above: a 10 cm slit at z = 0, a white wall 1 m behind it and a 5 mm design
     // wavelength. A directional light that declares a 4 cm coherence width is a Gaussian Schell-model field; each
-    // connection evaluates one plane wave of its ensemble (render-graph-authoring.md, "Distant and environment
+    // connection evaluates one plane wave of its ensemble (wave-optics-rendering.md, "Distant and environment
     // emission"). CPU oracle and GPU compute draw the same tilts. The UTD capture matches the slit power that the
     // field's mutual intensity predicts, and its fringes keep less contrast than the coherent light's. The environment
     // with a declared width runs the same draws through next-event estimation.
@@ -5062,7 +5062,7 @@ PairedStatistics ComputePairedIndirectStatistics(const Array<rr::ReferencePixel>
 TEST_CASE("Bidirectional light-vertex connections estimate the camera-only integral through a diffracting slit",
           "[renderer][gpu][reference-compute][wave-bidirectional][wave-utd]")
 {
-    // The integral of render-graph-authoring.md, "Bidirectional optical connections": a small two-sided area light
+    // The integral of wave-optics-rendering.md, "Bidirectional optical connections": a small two-sided area light
     // shines through a 10 cm slit onto a white floor, which lights a white wall seen by an orthographic camera. Every
     // wall pixel's indirect light crosses the slit on its light segment, light -> floor, whose UTD connection
     // diffracts. Camera subpaths reach the floor by BSDF sampling and connect it to the light by next-event
@@ -5228,7 +5228,7 @@ TEST_CASE("Bidirectional light-vertex connections estimate the camera-only integ
 TEST_CASE("Light subpaths estimate the camera-only integral beside and through glass",
           "[renderer][gpu][reference-compute][wave-bidirectional][wave-light-subpaths][wave-relay][wave-utd]")
 {
-    // Issue #2959, render-graph-authoring.md, "Bidirectional optical connections": a small two-sided area light hangs
+    // Issue #2959, wave-optics-rendering.md, "Bidirectional optical connections": a small two-sided area light hangs
     // between a white ceiling and a thin glass sheet above a white floor, in front of a white wall that an orthographic
     // camera sees. The floor under the sheet receives the light only through the glass: the camera reaches the light
     // there by BSDF sampling through the sheet and relays its UTD connection back, and a light subpath reaches the
@@ -5492,7 +5492,7 @@ TEST_CASE("Light subpaths estimate the camera-only integral beside and through g
 TEST_CASE("Wave-aware light sampling estimates the classical integral through a double slit",
           "[renderer][gpu][reference-compute][wave-sampling][wave-utd]")
 {
-    // The integral of render-graph-authoring.md, "Wave-aware light sampling": a 4 cm two-sided area light shines
+    // The integral of wave-optics-rendering.md, "Wave-aware light sampling": a 4 cm two-sided area light shines
     // through two 4 cm slits 20 cm apart (tests/scenes/diffraction/double-slit.luscene.json at the same design
     // wavelength) onto a white wall seen by an orthographic camera. Every wall pixel's direct light is next-event
     // estimation's UTD connection through the slits, whose single-edge terms interfere across the extended light.
@@ -5750,7 +5750,7 @@ TEST_CASE("Wave-aware light sampling estimates the classical integral through a 
 TEST_CASE("Distant light subpaths estimate the camera-only integral through a diffracting slit",
           "[renderer][gpu][reference-compute][wave-bidirectional][wave-distant][wave-utd]")
 {
-    // The integral of render-graph-authoring.md, "Distant and environment emission": a directional light with a small
+    // The integral of wave-optics-rendering.md, "Distant and environment emission": a directional light with a small
     // disk, or a constant environment, shines through a 10 cm slit onto a white floor, which lights a white wall seen
     // by an orthographic camera. Camera subpaths reach the floor by BSDF sampling and connect it to the light by
     // next-event estimation from its virtual source plane; the bidirectional capture also starts light rays on the
@@ -6180,7 +6180,7 @@ TEST_CASE("A dispersive prism separates white light by each wavelength's refract
 
 namespace
 {
-// Issue #2282's analytic controls (render-graph-authoring.md, "Polarimetric wave tracing"), with issue #2954's and
+// Issue #2282's analytic controls (wave-optics-rendering.md, "Polarimetric wave tracing"), with issue #2954's and
 // #2957's additions. An orthographic camera looks along +z. Malus: a white panel faces it through a polarizer along
 // world x and an analyzer at theta, so the emission is (1/2) cos^2(theta) of the scalar capture's. Brewster: the camera
 // instead sees the panel reflected by solid glass of index 1.5 tilted by the incidence angle; an analyzer in the plane
@@ -6360,7 +6360,7 @@ TEST_CASE("Polarimetric captures obey Malus's law and pass circular and elliptic
             CHECK(controls.Cpu.Renderer.BeginReferenceCapture(controls.Cpu.Snapshot, rejected, attempt) ==
                   S::InvalidDescription);
         }
-        // Issue #2957 (render-graph-authoring.md, "Circular and elliptical polarization"). Elliptical polarizers
+        // Issue #2957 (wave-optics-rendering.md, "Circular and elliptical polarization"). Elliptical polarizers
         // (psi_s, chi_s) and analyzers (psi_a, chi_a) measure (1/4) (1 + u_a . u_s) of their Stokes directions.
         const auto ellipticalRatio =
             [](float64 analyzerAngle, float64 analyzerEllipticity, float64 lightAngle, float64 lightEllipticity) {
@@ -6637,7 +6637,7 @@ TEST_CASE("A smooth copper mirror reflects the amplitude ratio and relative phas
 {
     // Issue #2953's copper ellipsometry control after Berger, Weidlich, Wilkie and Magnor, "Verifying and Modeling the
     // Polarizing Reflectance of Real-World Metallic Surfaces", IEEE CG&A 32(2), 2012, Section 3.2, Eq. (1):
-    // r_p / r_s = tan(psi) exp(i delta) (render-graph-authoring.md, "Smooth conductors").
+    // r_p / r_s = tan(psi) exp(i delta) (wave-optics-rendering.md, "Smooth conductors").
     //
     // Setup, as the Brewster control's: an orthographic camera looks along +z at a smooth Conductor of index
     // 0.27 + 3.41i (GGX alpha 1e-4, below LUDUS_SMOOTH_INTERFACE_ALPHA) tilted about y by the incidence angle, which
@@ -6925,7 +6925,7 @@ TEST_CASE("A smooth copper mirror reflects the amplitude ratio and relative phas
 TEST_CASE("A measured copper spectrum polarizes visible-spectrum captures alike on CPU and GPU",
           "[renderer][gpu][reference-compute][wave-polarization][conductor-spectrum]")
 {
-    // Issue #2955 (render-graph-authoring.md, "Spectral conductor indices"): a Conductor that names the measured copper
+    // Issue #2955 (wave-optics-rendering.md, "Spectral conductor indices"): a Conductor that names the measured copper
     // spectrum reflects each visible-spectrum path with Johnson and Christy's index at that path's wavelength. The
     // copper control's geometry above: an orthographic camera looks along +z at a copper plate tilted about y by 70
     // degrees, which reflects its rays towards a white panel, with a light polarizer at 45 degrees between p and s and
@@ -7128,7 +7128,7 @@ TEST_CASE("A measured copper spectrum polarizes visible-spectrum captures alike 
 TEST_CASE("A birefringent plate between polarizers matches the Jones polariscope on CPU and GPU",
           "[renderer][gpu][reference-compute][wave-polarization][birefringent-plate]")
 {
-    // Issue #2960's controls (render-graph-authoring.md, "Birefringent plate"). An orthographic camera looks along +z
+    // Issue #2960's controls (wave-optics-rendering.md, "Birefringent plate"). An orthographic camera looks along +z
     // at a white panel through a light polarizer along world x, a birefringent plate and an analyzer. Monochromatic:
     // every pixel keeps the Jones polariscope's fraction (birefringent_plate_reference.h, with the bisected normal
     // modes) of the scalar capture, for plates tilted against the rays, tilted optic axes, equal indices and a rotated

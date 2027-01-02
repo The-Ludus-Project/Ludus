@@ -9,7 +9,7 @@
 // their interfering sum to N times the incoherent sum, which Cauchy-Schwarz (their Eqs. 15 and 16) bounds by one.
 //
 // Here the interaction is a light segment's free-space diffraction and the sampled direction is next-event
-// estimation's light point (render-graph-authoring.md, "Wave-aware light sampling"). Departures, each declared there:
+// estimation's light point (wave-optics-rendering.md, "Wave-aware light sampling"). Departures, each declared there:
 // - The terms are the UTD decomposition of the segment for a source at the emitter triangle's centroid, each with
 //   constant amplitude and a phase linear in the source position. Their incoherent sum is then constant, so the
 //   proposal is the classical area-uniform point.

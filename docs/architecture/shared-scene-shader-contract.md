@@ -445,11 +445,11 @@ Logical operations for the triangle scene interface, owned by Renderer.
 `queries` is the invocation's existing `inout RayQueryContext`.
 `MakeEdgeHit` and `IsEdgeHitCurrent` are implemented in
 `scene_edge_hit.slang` with a binary64 CPU twin (issue 3941); see
-[Check a diffraction point on a mesh edge](../development/render-graph-authoring.md#check-a-diffraction-point-on-a-mesh-edge)
+[Check a diffraction point on a mesh edge](../development/wave-optics-rendering.md#check-a-diffraction-point-on-a-mesh-edge)
 for use, limits and evidence. The two `EdgeHit` overloads of
 `TestVisibility` and `TestVisibilityToEdge` are implemented in
 `scene_edge_visibility.slang`, also with a CPU twin (issue 3942); see
-[Test visibility at a diffraction point](../development/render-graph-authoring.md#test-visibility-at-a-diffraction-point).
+[Test visibility at a diffraction point](../development/wave-optics-rendering.md#test-visibility-at-a-diffraction-point).
 
 ```text
 MakeEdgeHit(scene, triangleIndex, beginCorner, endCorner, pointWorld, out EdgeHit outEdgeHit) -> WaveQuery
@@ -563,7 +563,7 @@ admitted edge with **both** legs clear. A blocked leg removes only that
 edge. An ordinary non-diffracting candidate contributes zero. Never use
 failure as a shadow or a substitute for visibility.
 
-Use geometric S, Q and R for the [UTD field](../development/render-graph-authoring.md#utd-edge-diffraction-connections),
+Use geometric S, Q and R for the [UTD field](../development/wave-optics-rendering.md#utd-edge-diffraction-connections),
 including spreading and the stable equivalent of
 `|S-Q| + |Q-R| - |S-R|` for relative phase. Keep the plane-wave limit
 for distant illumination. Numerical ray lengths and the shadow range

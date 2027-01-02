@@ -58,8 +58,8 @@ enum class ReferenceVisibleNormalProposal : ludus::foundation::uint8
 };
 /// Field operator of an optical reference capture's light connections (positive OpticalWavelengthWorld). Finite lights
 /// connect over their light-to-receiver length; directional lights and the environment connect from a virtual source
-/// plane beyond the scene, as render-graph-authoring.md declares in "Distant and environment emission".
-/// Both operators are scalar and estimate the integral that render-graph-authoring.md declares for them, in
+/// plane beyond the scene, as wave-optics-rendering.md declares in "Distant and environment emission".
+/// Both operators are scalar and estimate the integral that wave-optics-rendering.md declares for them, in
 /// "Trace scene optical connections"; the CPU oracle and GPU compute traversals implement both.
 enum class ReferenceOpticalConnection : ludus::foundation::uint8
 {
@@ -83,7 +83,7 @@ enum class ReferenceOpticalConnection : ludus::foundation::uint8
     UtdMultipleEdgeDiffraction,
 };
 /// Spectrum of an optical reference capture (positive OpticalWavelengthWorld). Both choices estimate the integral that
-/// render-graph-authoring.md declares for them, in "Spectral optical connections"; the CPU oracle and GPU compute
+/// wave-optics-rendering.md declares for them, in "Spectral optical connections"; the CPU oracle and GPU compute
 /// traversals implement both.
 enum class ReferenceOpticalSpectrum : ludus::foundation::uint8
 {
@@ -99,7 +99,7 @@ enum class ReferenceOpticalSpectrum : ludus::foundation::uint8
     Visible,
 };
 /// Path sampling of an optical reference capture (positive OpticalWavelengthWorld). Both choices estimate the same
-/// declared integral, which render-graph-authoring.md declares in "Bidirectional optical connections"; the CPU oracle
+/// declared integral, which wave-optics-rendering.md declares in "Bidirectional optical connections"; the CPU oracle
 /// and GPU compute traversals implement both.
 enum class ReferenceOpticalPathSampling : ludus::foundation::uint8
 {
@@ -120,7 +120,7 @@ enum class ReferenceOpticalPathSampling : ludus::foundation::uint8
     BidirectionalLightSubpaths,
 };
 /// Light-point proposal of an optical reference capture's next-event estimation (positive OpticalWavelengthWorld).
-/// Both choices estimate the same declared integral; render-graph-authoring.md declares the wave-aware proposal in
+/// Both choices estimate the same declared integral; wave-optics-rendering.md declares the wave-aware proposal in
 /// "Wave-aware light sampling", and the CPU oracle and GPU compute traversals implement both.
 enum class ReferenceOpticalLightSampling : ludus::foundation::uint8
 {
@@ -149,7 +149,7 @@ enum class ReferenceOpticalPolarization : ludus::foundation::uint8
     /// those of Scalar; multiple scattering changes physically.
     Polarimetric,
 };
-/// Boundary condition of the edges that the UTD connection operators diffract (render-graph-authoring.md, "Conducting
+/// Boundary condition of the edges that the UTD connection operators diffract (wave-optics-rendering.md, "Conducting
 /// edges"). The CPU oracle and GPU compute traversals implement both.
 enum class ReferenceOpticalEdgeBoundary : ludus::foundation::uint8
 {
@@ -181,7 +181,7 @@ enum class ReferenceOpticalEdgeBoundary : ludus::foundation::uint8
 /// RGB transport. Scattering media and absorption inside dielectrics
 /// are absent. Optical captures (positive OpticalWavelengthWorld) treat a Conductor whose AlphaU and AlphaV both lie
 /// below LUDUS_SMOOTH_INTERFACE_ALPHA as a delta mirror with its unpolarized Fresnel reflectance
-/// (render-graph-authoring.md, "Smooth conductors"); every other capture keeps its GGX lobe.
+/// (wave-optics-rendering.md, "Smooth conductors"); every other capture keeps its GGX lobe.
 struct ReferenceBsdf final
 {
     /// Linear RGB reflectance, each channel in [0,1]; conductor evaluation uses Eta/K instead.
@@ -638,7 +638,7 @@ struct ReferenceCaptureDescription final
     /// analyzer, that every camera ray crosses at its own incidence. It is an ideal linear retarder whose
     /// eigenpolarizations are the ordinary and extraordinary waves' and whose retardance at a path's optical wavelength
     /// is that of their order-0 paths (Steinberg, EGSR 2019, Eqs. (2) and (24)); its faces transmit fully and reflect
-    /// nothing, and the indices do not disperse (render-graph-authoring.md, "Birefringent plate"). Recorded in the
+    /// nothing, and the indices do not disperse (wave-optics-rendering.md, "Birefringent plate"). Recorded in the
     /// integral key. True with Scalar polarization, a nonfinite or zero normal or axis, an index below one or a
     /// negative or nonfinite thickness is rejected as InvalidDescription.
     bool HasOpticalPlate = false;
@@ -646,7 +646,7 @@ struct ReferenceCaptureDescription final
     /// the analyzer is a quarter-wave retarder whose fast axis is the projected OpticalAnalyzerAxisWorld, followed by a
     /// linear polarizer turned by chi from it toward cross(propagation, axis), where the propagation points into the
     /// camera. Zero is the linear analyzer, pi/4 a right-circular and -pi/4 a left-circular analyzer. Positive angles
-    /// are right-handed: the field turns clockwise as seen looking toward the source (render-graph-authoring.md,
+    /// are right-handed: the field turns clockwise as seen looking toward the source (wave-optics-rendering.md,
     /// "Circular and elliptical polarization"). Used only with HasOpticalAnalyzer; recorded in the integral key.
     /// Nonfinite values and values outside the range are rejected as InvalidDescription.
     ludus::foundation::float32 OpticalAnalyzerEllipticity = 0;
@@ -693,7 +693,7 @@ struct ReferenceCaptureDescription final
     /// connection, is relayed coherently back through these events to the last rough vertex or the camera. Requires
     /// UniformArea and CpuOracle/GpuCompute; NativeQueries rejects this profile, and GpuCompute reports Unsupported
     /// unless EnableReferenceRendering received the `renderer_reference_optical` kernel. Lattice, projection and range
-    /// limits are documented in render-graph-authoring.md, "Wave tracing". Changing wavelength resets accumulation.
+    /// limits are documented in wave-optics-rendering.md, "Wave tracing". Changing wavelength resets accumulation.
     /// Nonfinite/negative values are rejected. No silent fallback.
     foundation::float32 OpticalWavelengthWorld = 0;
     /// Optional borrowed bounded absorbing medium, validated and copied during Begin/Update; null is

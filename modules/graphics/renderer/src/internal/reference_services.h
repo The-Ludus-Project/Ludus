@@ -731,7 +731,7 @@ Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightS
         return normalized;
     }
     // The distant-coherence model is paraxial: a declared width below the optical wavelength spreads directions by more
-    // than 1 / (2 pi) radians (render-graph-authoring.md, "Distant and environment emission").
+    // than 1 / (2 pi) radians (wave-optics-rendering.md, "Distant and environment emission").
     if (d.OpticalWavelengthWorld > 0)
     {
         const bool isEnvironmentNarrow =

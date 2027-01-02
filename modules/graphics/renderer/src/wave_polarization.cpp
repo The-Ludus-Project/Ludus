@@ -10,7 +10,7 @@
 // Article 132 (2022), https://doi.org/10.1145/3528223.3530119 : the s/p Stokes frames (x = p) and the Fresnel Mueller
 // matrix of their Eq. (29), whose conventions the steinberg-physical-optics template follows and which are reused here.
 //
-// Departures, each declared in render-graph-authoring.md, "Polarimetric wave tracing":
+// Departures, each declared in wave-optics-rendering.md, "Polarimetric wave tracing":
 // - The path carries the adjoint of its camera measurement, a Stokes covector, rather than the Stokes vector of its
 //   light. A scattering event of Mueller matrix M maps the covector c to M^T c, and the measured intensity is c . S of
 //   the emitted Stokes vector S. The scalar throughput keeps each event's unpolarized value, so the covector holds only
@@ -28,7 +28,7 @@
 // - Elliptical polarizers and analyzers (issue #2957) are ideal: the analyzer is a quarter-wave retarder followed by a
 //   linear polarizer, and S3 > 0 is right-handed in the optics convention declared in wave_polarization.slang.
 // - Glass transmittances come from the Fresnel denominators rather than 1 - R, and a polarizer or analyzer whose axis
-//   lies along the propagation measures the average over its orientations; render-graph-authoring.md, "Frame and
+//   lies along the propagation measures the average over its orientations; wave-optics-rendering.md, "Frame and
 //   grazing singularities", records the sweep behind both (issue #2954).
 // The implementation is original; it uses neither paper's code.
 //
@@ -37,7 +37,7 @@
 // https://ssteinberg.xyz/analytic_spectral_integration_of_birefringence_induced_iridescence.pdf : the normal modes of
 // the ordinary and extraordinary waves in a uniaxial plate, whose order-0 paths interfere with the phase difference of
 // their normal components (the paper's H_0, its most significant interference term). ApplyWaveBirefringentPlate keeps
-// only those order-0 paths and unit face transmission, as an ideal retarder; render-graph-authoring.md, "Birefringent
+// only those order-0 paths and unit face transmission, as an ideal retarder; wave-optics-rendering.md, "Birefringent
 // plate", declares the omitted internal reflections and Fresnel coefficients. It does not use the paper's code.
 namespace ludus::graphics::renderer::internal
 {

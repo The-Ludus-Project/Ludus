@@ -4870,7 +4870,7 @@ Samplers 1 (`UniformArea`) and 4 (`SeparateDirectional`) clear flag 128.
 Resampled modes 2 and 3 set it. `scripts/reference-hdr` checks these pairings
 and reports `light_sampling`, `material_profile` and each camera flag.
 
-Flag 256 selects [optical connections](../development/render-graph-authoring.md#trace-scene-optical-connections)
+Flag 256 selects [optical connections](../development/wave-optics-rendering.md)
 with a positive wavelength, sampler 1 and CPU oracle or GPU compute. The
 writer records one choice per row. The [capture description](../../modules/graphics/renderer/include/ludus/graphics/renderer/reference.hpp)
 defines which combinations the renderer supports.
@@ -8393,7 +8393,7 @@ shading frame for the Snell/diffuse directions and the geometric normal for
 side admission and ray offsets. For diffuse direct lighting and continuation,
 the camera uses the shading cosine after geometric admission. The standalone
 BSDF evaluation takes the shading frame, so the path owns geometric admission.
-The [bidirectional optical connection](../development/render-graph-authoring.md#bidirectional-optical-connections)
+The [bidirectional optical connection](../development/wave-optics-rendering.md#bidirectional-optical-connections)
 uses a source ray to the first rough surface, then evaluates the same camera
 scattering integral there. If glass is the first hit, the light-vertex strategy
 has no contribution. Camera paths and optical relays handle those glass events.
@@ -8533,7 +8533,7 @@ but fall `0.012` short at 380 nm. Anomalous dispersion and absorption bands are 
 of scope.
 
 Spectral paths (`ReferenceOpticalSpectrum::Visible` and the wave-tracing template's
-`WT_SPECTRUM` `1`) refract, reflect and [relay](../development/render-graph-authoring.md#spectral-optical-connections)
+`WT_SPECTRUM` `1`) refract, reflect and [relay](../development/wave-optics-rendering.md#spectral-optical-connections)
 at `n(lambda)` of their sampled wavelength (`ReferenceBsdf::WavelengthNanometers` on
 the CPU oracle). RGB transport carries no wavelength and explicitly uses `n_d` for
 every channel: a zero wavelength selects it. RGB captures of a dispersive glass are
@@ -8859,7 +8859,7 @@ sampling.
   optical captures.
 - **Polarization.** A polarimetric capture scatters the path's measurement
   covector through the phase matrix of the event's `WavePhaseModel`, the
-  [declared Mueller matrix](../development/render-graph-authoring.md#phase-matrices-of-volume-events)
+  [declared Mueller matrix](../development/wave-optics-rendering.md#phase-matrices-of-volume-events)
   in the s/p frames of the plane that holds the light's propagation and the path's.
   It then measures the light, with its polarizer, as at a surface vertex.
   `Isotropic` is the `Depolarizing` model, and `Rayleigh` the `Rayleigh` model. The

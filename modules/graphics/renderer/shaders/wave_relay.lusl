@@ -802,7 +802,7 @@ bool TryMakeDistantWaveRelayChain(SceneContext scene,
 }
 /// Field of a distant (directional or environment) light in the unit direction towardLightWorld at receiverWorld,
 /// divided by its unobstructed beam: the connection of `connectionOperator` from the light's virtual source plane
-/// (render-graph-authoring.md, "Distant and environment emission"). Failure preserves the output.
+/// (wave-optics-rendering.md, "Distant and environment emission"). Failure preserves the output.
 WaveQuery EvaluateDistantWaveConnection(SceneContext scene,
                                         float32x3 receiverWorld,
                                         float32x3 towardLightWorld,

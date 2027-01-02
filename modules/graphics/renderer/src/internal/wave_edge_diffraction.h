@@ -188,7 +188,7 @@ struct UtdEdge final
     bool IsUnbounded = false;
 };
 /// The stigmatic connection whose UTD diffraction by an edge matches, paraxially, the astigmatic leg's
-/// (render-graph-authoring.md, "Astigmatic relays"). For a single edge (isSingleEdge) with transverse direction e,
+/// (wave-optics-rendering.md, "Astigmatic relays"). For a single edge (isSingleEdge) with transverse direction e,
 /// normal nu and signed offset c from the axis at depth z, the Fresnel-Kirchhoff integral over the edge's half plane
 /// reduces to one dimension across the edge, with the distance parameter nu^T P^-1 nu, P = Bs^-1 + Br^-1 of the
 /// source's and receiver's apparent-depth matrices, and a stationary point shifted by -c (e^T P nu) / (e^T P e) along

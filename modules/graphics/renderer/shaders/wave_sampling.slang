@@ -3,7 +3,7 @@
 // clang-format off
 // GPU wave-aware light sampling: the binary32 twin of wave_sampling.cpp, which owns the attribution (Steinberg and
 // Pharr 2026, "Wave Tracing", Section 5.2.1), the declared proposal, acceptance rule and bound, and their limits
-// (render-graph-authoring.md, "Wave-aware light sampling"). Included by wave_edge_diffraction.slang, whose UTD walk
+// (wave-optics-rendering.md, "Wave-aware light sampling"). Included by wave_edge_diffraction.slang, whose UTD walk
 // records the terms. The includer provides PI, as scene_shader.slang does.
 #include "math.slang"
 #include "complex.slang"

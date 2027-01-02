@@ -40,9 +40,9 @@
 // Scalar optical connections share this immutable scene and its fixed-mip material coverage.
 // Checked diffraction points on mesh edges, built on the UTD edge helpers above.
 // The virtual detector: the measured field of one coherent source behind the scene's analytic half-planes.
-// Polarimetric wave tracing (wave_polarization.slang; render-graph-authoring.md, "Polarimetric wave tracing") of the
+// Polarimetric wave tracing (wave_polarization.slang; wave-optics-rendering.md, "Polarimetric wave tracing") of the
 // standard BSDF's events.
-// Wave-aware light sampling (wave_sampling.slang; render-graph-authoring.md, "Wave-aware light sampling"): a graph
+// Wave-aware light sampling (wave_sampling.slang; wave-optics-rendering.md, "Wave-aware light sampling"): a graph
 // records a mesh light triangle's single-edge UTD terms through its own solver call on this connection, then builds the
 // triangle's model from them.
 #include "material.h"

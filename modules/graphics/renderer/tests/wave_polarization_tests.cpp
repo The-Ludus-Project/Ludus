@@ -1,5 +1,5 @@
 // Polarimetric wave tracing helpers (src/wave_polarization.cpp) against analytic polarizer and Fresnel references
-// evaluated independently in binary64. render-graph-authoring.md, "Polarimetric wave tracing", declares the
+// evaluated independently in binary64. wave-optics-rendering.md, "Polarimetric wave tracing", declares the
 // representation: a camera path carries the adjoint Stokes covector of its measurement. The Rayleigh phase matrix of
 // volume events is checked against the analytic degree of polarization of single scattering and against the induced
 // dipole of wave_rayleigh_reference.h.
@@ -327,7 +327,7 @@ TEST_CASE("A smooth conductor is a delta mirror with the unpolarized Fresnel ref
           "[renderer][wave-polarization]")
 {
     // Issue #2953: optical captures treat a Conductor below LUDUS_SMOOTH_INTERFACE_ALPHA as a delta mirror
-    // (render-graph-authoring.md, "Smooth conductors"). Its sample is the mirror direction, weighted per channel by
+    // (wave-optics-rendering.md, "Smooth conductors"). Its sample is the mirror direction, weighted per channel by
     // (|r_s|^2 + |r_p|^2) / 2 of an independent binary64 evaluation.
     namespace format = ludus::content::scene_format;
     ludus::graphics::renderer::ReferenceBsdf bsdf;

@@ -15,7 +15,7 @@
 // operator to the silhouette edges found in a beam's interaction region and summing the edge waves, with their
 // mutual interference, coherently.
 //
-// Departures, each declared in render-graph-authoring.md ("Fraunhofer edge diffraction connections"):
+// Departures, each declared in wave-optics-rendering.md ("Fraunhofer edge diffraction connections"):
 // - A connection observes the field at a receiver on the beam axis, inside the beam's central lobe, where the BSDF
 //   paper's clamped diffracted term (its Eqs. 28-30) removes nearly all of the diffraction. This operator instead
 //   adds the edge waves coherently to the ballistic term. That sum is Kirchhoff's boundary-diffraction-wave

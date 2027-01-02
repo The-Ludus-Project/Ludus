@@ -2043,7 +2043,7 @@ seven-seed pilot. Host load varied, including concurrent source checks,
 and completed wall budgets ranged from 0.500 to 0.531 seconds.
 
 This result does not justify a separate integration proposal for the
-[bidirectional slit capture](render-graph-authoring.md#bidirectional-optical-connections).
+[bidirectional slit capture](wave-optics-rendering.md#bidirectional-optical-connections).
 Its optical visibility cost is outside this analytic test. Revisit if a
 saved World profile shows negligible connections dominate its cost and a
 matched replay demonstrates an equal-time gain. The Editor's **Rough pair**

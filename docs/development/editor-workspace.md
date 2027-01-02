@@ -5070,7 +5070,7 @@ default raster graph, which **Force raster** and the **Raster** starter use.
 That graph also draws static surfaces with their surface charts, so Force raster
 shows the bake as the Lit viewport does. Its status reports how many draws use
 surface charts and how many receiver draws use the probe volume
-([Baked lighting: probe GI and surface charts](render-graph-authoring.md#deferred-baked-probe-gi)).
+([Baked lighting: probe GI and surface charts](render-graph-authoring.md#baked-lighting-probe-gi-and-surface-charts)).
 Browser and packaged game hosts continue to use their existing inputs.
 
 #### Compare realtime and baked lighting
@@ -6385,7 +6385,7 @@ For a comparison, add a **Reference pattern (optional)** to see where light
 lands differently. Use a matching linear capture from an independent
 diffraction render. Ludus scales the reference pattern to the predicted
 transmission, then shows differences in the spatial distribution. Right-click
-the heatmap to copy or save it. See the [power budget setup](render-graph-authoring.md#check-a-diffraction-renders-power-budget).
+the heatmap to copy or save it. See the [power budget setup](wave-optics-rendering.md#check-a-diffraction-renders-power-budget).
 
 To audit a single absorbing diffraction mask, choose **Gaussian knife edge**,
 **Gaussian single slit** or **Gaussian double slit** under **Optional settings → Comparison**.

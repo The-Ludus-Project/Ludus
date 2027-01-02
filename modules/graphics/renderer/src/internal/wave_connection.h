@@ -105,7 +105,7 @@ struct WaveMode final
 // To Wave Optics", Computer Graphics Forum 45(2), e70322 (2026), Section 5.1, https://doi.org/10.1111/cgf.70322.
 // Their renderer starts at 10 wavelengths and doubles up to 2^10; this profile starts at
 // LUDUS_WAVE_CONNECTION_BALLISTIC_WAVELENGTHS, grows by LUDUS_WAVE_CONNECTION_BALLISTIC_SCALE and keeps a
-// binary32 rounding guard (render-graph-authoring.md, "Declared scalar connection integral").
+// binary32 rounding guard (wave-optics-rendering.md, "Declared scalar connection integral").
 /// Grow the distance from cone.NearWorld by LUDUS_WAVE_CONNECTION_BALLISTIC_SCALE until the envelope over the
 /// next cone.NearWorld is clear of geometry, up to LUDUS_WAVE_CONNECTION_MAX_BALLISTIC_WAVELENGTHS wavelengths.
 /// shouldTraceBallistic also tests the centre ray across the skipped span and stops when it is blocked.
@@ -159,7 +159,7 @@ struct WaveConnectionChain final
     /// source plane across the first leg's axis, beyond the scene (TryMakeDistantWaveSourceDistance), and its Gaussian
     /// mode of the same reduced length has its waist at the receiver: the narrowest beam that reaches the receiver
     /// from that plane. The UTD operator takes a plane wave along the first leg instead of a point source. See
-    /// render-graph-authoring.md, "Distant and environment emission".
+    /// wave-optics-rendering.md, "Distant and environment emission".
     bool IsDistantSource = false;
 };
 /// The one-leg chain of a straight connection in air from sourceWorld to receiverWorld, of length distanceWorld
@@ -281,7 +281,7 @@ struct WaveSymmetricAxes final
 /// Decompose `value` into WaveSymmetricAxes. An isotropic matrix keeps the first axis (Cosine 1, Sine 0); equal
 /// diagonals with XY != 0 give the diagonal eigenvector, with no atan2 of a zero denominator.
 [[nodiscard]] WaveSymmetricAxes DecomposeWaveSymmetric(const WaveTransverseSymmetric& value) noexcept;
-/// Paraxial astigmatism of a chain's Gaussian mode, carried leg by leg (render-graph-authoring.md, "Astigmatic
+/// Paraxial astigmatism of a chain's Gaussian mode, carried leg by leg (wave-optics-rendering.md, "Astigmatic
 /// relays"). Oblique refraction between different indices magnifies the beam in the plane of incidence by
 /// cos(theta_t) / cos(theta_i); reflections and normal incidence do not. In the first leg's transverse coordinates the
 /// chain is then free propagation over the matrix reduced distance D(s), which grows by (l / n) M^-1 M^-T over a leg
@@ -410,7 +410,7 @@ struct DistantCoherenceDraws final
 /// One direction of a distant source's Gaussian Schell-model ensemble: the unit towardLightWorld tilted along its two
 /// transverse axes (MakeWaveConnectionAxis in wave_connection.slang) by deviationRadians times two independent standard
 /// normal deviates, which the Box-Muller transform makes from `draws`. Returns towardLightWorld unchanged for a zero
-/// deviation. See render-graph-authoring.md, "Distant and environment emission".
+/// deviation. See wave-optics-rendering.md, "Distant and environment emission".
 [[nodiscard]] math::Vector3d SampleDistantCoherenceDirection(math::Vector3d towardLightWorld,
                                                              float64 deviationRadians,
                                                              DistantCoherenceDraws draws) noexcept;

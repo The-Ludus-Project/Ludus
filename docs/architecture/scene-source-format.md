@@ -265,7 +265,7 @@ physical boundary conditions in the reference calculation.
 The light is a point so that it is spatially coherent and the fringes keep their full
 contrast. The wave-tracing template treats an area light as an incoherent source: it
 squares each light sample's field before adding the samples (see
-[fields, phases and wavelengths](../development/render-graph-authoring.md#fields-phases-and-wavelengths)),
+[fields, phases and wavelengths](../development/wave-optics-rendering.md#fields-phases-and-wavelengths)),
 so the fringes from different points on the light shift against each other. They blur
 once the light's image on the receiver, its width times the screen-to-receiver distance
 divided by the light-to-screen distance, approaches the fringe spacing. The 3 cm square
@@ -298,16 +298,16 @@ light the single slit had before cast a 6 cm image against fringes about 10 cm a
 For a quantitative comparison, use receiver irradiance or derive it from raw linear
 wall radiance using the wall's Lambertian factor. Match the source and receiver geometry,
 wavelength and material assumptions to the reference. The cook regression covers geometry
-and lighting inputs. The [scalar paraxial Wave Tracing profile](../development/render-graph-authoring.md#trace-scene-optical-connections)
+and lighting inputs. The [scalar paraxial Wave Tracing profile](../development/wave-optics-rendering.md)
 exercises angular-spectrum propagation in its own tests. Its
-[UTD connection](../development/render-graph-authoring.md#utd-edge-diffraction-connections)
+[UTD connection](../development/wave-optics-rendering.md#utd-edge-diffraction-connections)
 reproduces the knife-edge, wedge and double-slit geometry of these scenes in
 `wave_edge_diffraction_tests.cpp`. Those tests compare it with Fresnel–Kirchhoff references for
 absorbing screens, and with Sommerfeld's half-plane, Kouyoumjian and Pathak's conducting wedge
 and the wedge's exact series on the CPU and GPU, as the
-[analytic validation](../development/render-graph-authoring.md#analytic-validation-of-the-utd-operator)
+[analytic validation](../development/wave-optics-rendering.md#analytic-validation-of-the-utd-operator)
 declares. Its
-[Fraunhofer connection](../development/render-graph-authoring.md#fraunhofer-edge-diffraction-connections)
+[Fraunhofer connection](../development/wave-optics-rendering.md#fraunhofer-edge-diffraction-connections)
 reproduces the knife-edge and double-slit screens in `wave_fraunhofer_diffraction_tests.cpp`,
 against the Kirchhoff area integral of the connection's Gaussian beam.
 
@@ -609,7 +609,7 @@ the member and the range that is accepted.
 | `brdf` | for project BRDF | Versioned reflection program described below. |
 | `program` | for program | Versioned closure program described below. |
 | `weight` | for Mix | Conductor fraction in [0, 1]. The Lambertian lobe uses the complementary weight and `base_color`. |
-| `conductor` | for Mix and coated conductor | Contains `alpha` (isotropic GGX width in [0.0001, 1]), `eta` (three positive real IOR channels), and `k` (three nonnegative extinction channels). Optical constants are at most 10000. A Mix conductor may instead name a measured metal with `index_spectrum` (`"silver"`, `"aluminium"`, `"gold"` or `"copper"`) and only `alpha`; see [spectral conductor indices](../development/render-graph-authoring.md#spectral-conductor-indices). |
+| `conductor` | for Mix and coated conductor | Contains `alpha` (isotropic GGX width in [0.0001, 1]), `eta` (three positive real IOR channels), and `k` (three nonnegative extinction channels). Optical constants are at most 10000. A Mix conductor may instead name a measured metal with `index_spectrum` (`"silver"`, `"aluminium"`, `"gold"` or `"copper"`) and only `alpha`; see [spectral conductor indices](../development/wave-optics-rendering.md#spectral-conductor-indices). |
 | `coat` | for coated conductor | The [coated conductor](#coated-conductor)'s dielectric coat: `alpha`, `eta` and `thickness`. |
 | `emission` | no | Supplies the material’s linear RGB emission. |
 | `emission.radiance` | yes | Constant emitted linear Rec. 709 radiance in W/(sr·m²) per channel; finite and nonnegative. |

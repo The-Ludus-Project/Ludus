@@ -2573,7 +2573,7 @@ name](../../development/render-graph-authoring.md#access-an-ordered-buffer-by-po
 Textures marked **Shader read/write** also appear by port name in
 `resources`. Each texture view exposes `GetDimensions()`,
 `Load(positionPixel)`, and `Store(positionPixel, value)`. See
-[write a texture by port name](../../development/render-graph-authoring.md#write-a-storage-texture-at-an-independent-launch-size).
+[write a texture by port name](../../development/render-graph-authoring.md#write-a-texture-by-port-name-from-a-ray-shader).
 
 A render-graph program's `source` may name a `.lusl` file:
 

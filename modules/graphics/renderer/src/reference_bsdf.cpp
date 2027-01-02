@@ -69,7 +69,7 @@ float32 ComputeReferenceConductorFresnel(float32 cosine, float32 eta, float32 ex
 // https://pbr-book.org/4ed/Reflection_Models/Conductor_BRDF: pbrt-v4's ConductorBxDF reflects specularly when
 // TrowbridgeReitzDistribution::EffectivelySmooth holds (both alphas below 1e-3), with the Fresnel reflectance as the
 // sample's weight. Ludus adopts the threshold (LUDUS_SMOOTH_INTERFACE_ALPHA) for its optical captures only; see "Smooth
-// conductors" in docs/development/render-graph-authoring.md.
+// conductors" in docs/development/wave-optics-rendering.md.
 bool IsReferenceSmoothConductor(const format::MaterialScattering& scattering) noexcept
 {
     return scattering.Model == format::MaterialModel::Conductor &&

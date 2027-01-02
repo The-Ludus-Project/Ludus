@@ -323,7 +323,7 @@ indirect compute pass build the CDF, and each of eight initial candidates is
 drawn with one binary search (slides 25–27). The design follows Jarkko Lempiäinen,
 [*Stochastic Tile-Based Lighting in HypeHype*](https://doi.org/10.1145/3721241.3744991),
 SIGGRAPH 2025 Advances in Real-Time Rendering. Ludus's
-[tiled vbuffer NEE](../development/render-graph-authoring.md#select-emitters-per-screen-tile)
+[tiled vbuffer NEE](../development/render-graph-authoring.md#select-emitters-per-screen-tile-tiled-vbuffer-nee)
 already builds an exact per-tile emitter CDF with support floors, but only its
 own estimator reads it. The per-receiver
 [proposal binding](#bind-restir-dis-initial-candidate-proposal) cannot add

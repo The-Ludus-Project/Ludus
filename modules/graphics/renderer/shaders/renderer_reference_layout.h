@@ -117,7 +117,7 @@
 #define LUDUS_REFERENCE_SUBSURFACE_RADIUS_SLOT 4
 #define LUDUS_REFERENCE_SUBSURFACE_ANGLE_SLOT 5
 #define LUDUS_REFERENCE_SUBSURFACE_HIT_SLOT 6
-// Distant-light coherence (render-graph-authoring.md, "Distant and environment emission"). An optical connection from a
+// Distant-light coherence (wave-optics-rendering.md, "Distant and environment emission"). An optical connection from a
 // directional light or the environment with a positive declared coherence width draws its direction's tilt from the
 // two dimensions at COHERENCE_FIRST + COHERENCE_DIMENSIONS * depth + slot, after every subsurface dimension:
 // next-event estimation from its NEXT_EVENT slot, a light vertex's light segment from its LIGHT_VERTEX slot and an
@@ -129,7 +129,7 @@
 #define LUDUS_REFERENCE_COHERENCE_NEXT_EVENT_SLOT 0
 #define LUDUS_REFERENCE_COHERENCE_LIGHT_VERTEX_SLOT 2
 #define LUDUS_REFERENCE_COHERENCE_RELAY_SLOT 4
-// Wave-aware light sampling (ReferenceOpticalLightSampling::WaveTerms; render-graph-authoring.md, "Wave-aware light
+// Wave-aware light sampling (ReferenceOpticalLightSampling::WaveTerms; wave-optics-rendering.md, "Wave-aware light
 // sampling"): next-event estimation at the vertex of `depth` draws its rejection trials from the
 // LUDUS_WAVE_SAMPLING_DIMENSIONS (wave_sampling_layout.h) dimensions at WAVE_SAMPLING_FIRST + that count * depth, after
 // every coherence dimension. Trial 0 reuses the classical light point's own dimensions.

@@ -2,7 +2,7 @@
 #pragma once
 // clang-format off
 // Complex scalar fields and wavelengths shared by the wave connection operators and by custom render-graph shaders
-// (render-graph-authoring.md, "Write wave shading in a custom graph"). The CPU twins are in wave_edge_diffraction.cpp
+// (wave-optics-rendering.md, "Write wave shading in a custom graph"). The CPU twins are in wave_edge_diffraction.cpp
 // and wave_connection.h.
 // Complex scalar fields are float2 (real, imaginary). Add and scale them with float2 arithmetic; take their power with
 // dot(field, field). Phases follow the exp(-i k r) convention of the connection operators: a longer path delays the

@@ -79,7 +79,7 @@ struct DirectLight final
     /// then average incoherently over directions spread about the sampled one by lambda / (2 pi l) radians per
     /// transverse axis. Zero keeps each direction one coherent beam. The apparent disk (AngularRadiusRadians) already
     /// adds its directions incoherently, so declare the width a delta light lacks, or the coherence its disk does not
-    /// model. See "Distant and environment emission" in docs/development/render-graph-authoring.md.
+    /// model. See "Distant and environment emission" in docs/development/wave-optics-rendering.md.
     ludus::foundation::float32 CoherenceWidthMeters = 0;
     /// Allows automatic shadow-map assignment in raster graphs that support this light kind.
     /// The graph's shadow budget and selection rule still apply. Ray visibility is independent.
