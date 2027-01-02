@@ -616,7 +616,7 @@ tree can cast into the scene. Measure alpha-mask overdraw independently of CPU
 submission. Start with opaque bark and two-sided masked leaves and grass.
 Use common coverage, sidedness and deformed geometry in depth, color, shadow
 and picking. Test front/back normals. Use the existing
-[World feature diagnostics](../development/render-graph-scene-shaders.md#world-features)
+[World feature diagnostics](../development/render-graph-diagnostics.md#world-features)
 for unsupported graph profiles.
 
 Distant coverage loss can supply evidence for

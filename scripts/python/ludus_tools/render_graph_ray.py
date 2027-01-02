@@ -172,7 +172,7 @@ LTC_TABLE_STRIDE = 16
 # Per-job failure summary (LUDUS_GRAPH_FAILURE_BINDING); one uint count per LUDUS_SCENE_FAILURE_* reason.
 FAILURE_SLOT = 14
 FAILURE_STRIDE = 4
-# World-feature tables (renderer_gpu_preview_layout.h; docs/development/render-graph-scene-shaders.md#world-features).
+# World-feature tables (renderer_gpu_preview_layout.h; docs/development/render-graph-diagnostics.md#world-features).
 # Scene compute kernels bind each float4 table only when they call its scene function, so reflection keeping a slot
 # records the graph's support. Native ray stages reserve slot 11 for their function table and define neither slot.
 AERIAL_PERSPECTIVE_SLOT = 11

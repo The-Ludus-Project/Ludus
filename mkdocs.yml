@@ -111,6 +111,7 @@ nav:
       - Execute a triangle ray pipeline: development/render-graph-ray-passes.md
       - Author scene-aware ray shaders: development/render-graph-scene-shaders.md
       - Send World Data to render graphs: development/render-graph-world-data.md
+      - Check scene support and diagnose pixels: development/render-graph-diagnostics.md
       - Trace scene optical connections: development/wave-optics-rendering.md
       - Polarimetric wave tracing: development/polarimetric-wave-tracing.md
       - Use diffraction templates and detectors: development/render-graph-diffraction-templates.md

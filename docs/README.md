@@ -58,6 +58,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Build, run and debug](wiki/guides/build-and-debug.md)
 - [Building Ludus](development/building.md)
 - [Building the browser editor](development/browser-editor.md)
+- [Check scene support and diagnose pixels](development/render-graph-diagnostics.md)
 - [Checked drag and radial contact kernels](development/dynamics-kernels.md)
 - [Choose and use containers](wiki/guides/containers.md)
 - [Churn review pilot: renderer and Editor seams](development/churn-review-pilot.md)

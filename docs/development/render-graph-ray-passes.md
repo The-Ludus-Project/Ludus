@@ -282,7 +282,7 @@ the reference path tracers unchanged.
 ## Resolve proposals by scene role
 
 Use this form in a manifest v2 compute program when the implementation depends
-on the [declared Scene classes](render-graph-scene-shaders.md#declare-scene-domains-per-role). For example,
+on the [declared Scene classes](render-graph-diagnostics.md#declare-scene-domains-per-role). For example,
 admit `Opaque` and `Analytic` receivers and give the program this binding.
 
 ```json

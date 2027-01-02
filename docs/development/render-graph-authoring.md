@@ -19,7 +19,7 @@ Find your task here, then follow its link. Each page covers one kind of work.
 | Start from a ready-made technique | [Built-in templates](#built-in-templates) |
 | Control rendering from a script or C++ | [Author render scripts](#author-render-scripts-in-the-rendering-workspace) and [Write a render callback in C++](#write-a-render-callback-in-c) |
 | Render diffraction and other wave effects | [Trace scene optical connections](wave-optics-rendering.md), [polarized light](polarimetric-wave-tracing.md) and [diffraction templates and detectors](render-graph-diffraction-templates.md) |
-| Find out why a graph fails | [Mapped diagnostics](#mapped-diagnostics) and [Explain failed pixels](render-graph-scene-shaders.md#explain-failed-pixels) |
+| Find out why a graph fails | [Mapped diagnostics](#mapped-diagnostics) and [Explain failed pixels](render-graph-diagnostics.md#explain-failed-pixels) |
 | Work without the Editor | [Create a saved graph and import it](#create-a-saved-graph-and-import-it) and [Build explicit shader packages](#build-explicit-shader-packages-rg1) |
 
 Section names with RG0 to RG4 refer to [implementation stages](#implementation-stages-rg0-to-rg4).
@@ -4655,7 +4655,7 @@ Every node accepts the optional [`enabled` Boolean](render-graph-scene-shaders.m
 
 | Node kind | Additional fields | Inputs / outputs |
 | --- | --- | --- |
-| Scene | Optional [`domains`](render-graph-scene-shaders.md#declare-scene-domains-per-role) | Outputs `scene: Scene`; declares a future scene-snapshot binding |
+| Scene | Optional [`domains`](render-graph-diagnostics.md#declare-scene-domains-per-role) | Outputs `scene: Scene`; declares a future scene-snapshot binding |
 | Camera | `active`, `role` (`Presentation` or `Offscreen`), `target_type` | Input `target` of the specified texture type; output `view: View`. An inactive camera may leave target unbound and needs no route, but cannot drive a raster pass |
 | Target | `type`, `format`, `extent: [width, height]` or `"RenderSize"`, `samples`, `imported`, `initialized`, `presentation` | Optional `size: RenderSize` input; outputs `texture` of the specified texture type; names physical resource version 0 |
 | Buffer | Fixed `bytes`, `bytes_per_pixel` and `extent: "RenderSize"`, or [`shader_struct`](render-graph-ray-passes.md#size-an-ordered-buffer-from-a-shader-struct) | Optional `size: RenderSize` input for per-pixel sizing, plus a shared persistent `buffer: Buffer` output for [ordered ray passes](render-graph-ray-passes.md#order-ray-passes-and-share-persistent-buffers) |
@@ -9320,16 +9320,6 @@ Moved to [Author scene-aware ray shaders](render-graph-scene-shaders.md).
 - <a id="trace-rough-reflections"></a>[Trace rough reflections](render-graph-scene-shaders.md#trace-rough-reflections)
 - <a id="trace-one-diffuse-bounce"></a>[Trace one diffuse bounce](render-graph-scene-shaders.md#trace-one-diffuse-bounce)
 - <a id="select-emissive-triangles-by-power"></a>[Select emissive triangles by power](render-graph-scene-shaders.md#select-emissive-triangles-by-power)
-- <a id="world-features"></a>[World features](render-graph-scene-shaders.md#world-features)
-- <a id="how-support-is-detected"></a>[How support is detected](render-graph-scene-shaders.md#how-support-is-detected)
-- <a id="find-what-a-graph-does-not-render"></a>[Find what a graph does not render](render-graph-scene-shaders.md#find-what-a-graph-does-not-render)
-- <a id="declare-scene-domains-per-role"></a>[Declare scene domains per role](render-graph-scene-shaders.md#declare-scene-domains-per-role)
-- <a id="edit-the-domains"></a>[Edit the domains](render-graph-scene-shaders.md#edit-the-domains)
-- <a id="what-each-pass-serves"></a>[What each pass serves](render-graph-scene-shaders.md#what-each-pass-serves)
-- <a id="see-how-one-object-takes-part"></a>[See how one object takes part](render-graph-scene-shaders.md#see-how-one-object-takes-part)
-- <a id="empty-work"></a>[Empty work](render-graph-scene-shaders.md#empty-work)
-- <a id="limits"></a>[Limits](render-graph-scene-shaders.md#limits)
-- <a id="explain-failed-pixels"></a>[Explain failed pixels](render-graph-scene-shaders.md#explain-failed-pixels)
 - <a id="denoise-ray-output-with-oidn"></a>[Denoise ray output with OIDN](render-graph-scene-shaders.md#denoise-ray-output-with-oidn)
 - <a id="build-and-platform-requirements"></a>[Build and platform requirements](render-graph-scene-shaders.md#build-and-platform-requirements)
 - <a id="tone-map-ray-output-explicitly"></a>[Tone map ray output explicitly](render-graph-scene-shaders.md#tone-map-ray-output-explicitly)
@@ -9339,4 +9329,19 @@ Moved to [Author scene-aware ray shaders](render-graph-scene-shaders.md).
 - <a id="disable-a-node"></a>[Disable a node](render-graph-scene-shaders.md#disable-a-node)
 - <a id="switch-between-exported-routes"></a>[Switch between exported routes](render-graph-scene-shaders.md#switch-between-exported-routes)
 - <a id="create-structured-reservoir-buffers"></a>[Create structured reservoir buffers](render-graph-scene-shaders.md#create-structured-reservoir-buffers)
-- <a id="capture-ray-paths-for-inspection"></a>[Capture ray paths for inspection](render-graph-scene-shaders.md#capture-ray-paths-for-inspection)
+
+### Check scene support and diagnose pixels
+
+Moved to [Check scene support and diagnose pixels](render-graph-diagnostics.md).
+
+- <a id="world-features"></a>[World features](render-graph-diagnostics.md#world-features)
+- <a id="how-support-is-detected"></a>[How support is detected](render-graph-diagnostics.md#how-support-is-detected)
+- <a id="find-what-a-graph-does-not-render"></a>[Find what a graph does not render](render-graph-diagnostics.md#find-what-a-graph-does-not-render)
+- <a id="declare-scene-domains-per-role"></a>[Declare scene domains per role](render-graph-diagnostics.md#declare-scene-domains-per-role)
+- <a id="edit-the-domains"></a>[Edit the domains](render-graph-diagnostics.md#edit-the-domains)
+- <a id="what-each-pass-serves"></a>[What each pass serves](render-graph-diagnostics.md#what-each-pass-serves)
+- <a id="see-how-one-object-takes-part"></a>[See how one object takes part](render-graph-diagnostics.md#see-how-one-object-takes-part)
+- <a id="empty-work"></a>[Empty work](render-graph-diagnostics.md#empty-work)
+- <a id="limits"></a>[Limits](render-graph-diagnostics.md#limits)
+- <a id="explain-failed-pixels"></a>[Explain failed pixels](render-graph-diagnostics.md#explain-failed-pixels)
+- <a id="capture-ray-paths-for-inspection"></a>[Capture ray paths for inspection](render-graph-diagnostics.md#capture-ray-paths-for-inspection)

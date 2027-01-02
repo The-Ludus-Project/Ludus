@@ -68,7 +68,7 @@ requires a different implementation for each boundary representation.
 | --- | --- |
 | [Exclusive triangle traversal slots](../development/render-graph-ray-passes.md#bind-triangle-query-providers) and their component dependencies | [A project direction proposal with paired density evaluation](../development/render-graph-ray-passes.md#bind-a-direction-proposal) in shader manifest v2 |
 | [Scene query v2](../development/render-graph-scene-shaders.md#query-scenes-through-interface-v2) with a finite list of built-in representations | Independently authored providers and reducers over admitted data |
-| [Scene roles](../development/render-graph-scene-shaders.md#declare-scene-domains-per-role) and [empty raster work](../development/render-graph-scene-shaders.md#empty-work) in direct, ordered and merged execution | Effect checks for other operations and custom reducers |
+| [Scene roles](../development/render-graph-diagnostics.md#declare-scene-domains-per-role) and [empty raster work](../development/render-graph-diagnostics.md#empty-work) in direct, ordered and merged execution | Effect checks for other operations and custom reducers |
 | [Matched primary visibility](../development/render-graph-scene-shaders.md#share-primary-interactions-between-hybrid-visibility-and-ray-only-paths) and [separate detector power](../development/render-graph-diffraction-templates.md#measure-a-field-on-a-virtual-detector) | Checked composition of estimates of a common measurement |
 
 A project can implement operations over data it can already read. A new
@@ -416,12 +416,12 @@ intact. Record the reason and saved work for each skipped operation. In the
 Editor expose the dependency path, covered and excluded counts, active
 provider and suggested repair at the affected node, including modal Details.
 Canvas and Properties share validation, undo and save. Preserve the accepted
-draft on error. See the [World feature disclosure](../development/render-graph-scene-shaders.md#world-features).
+draft on error. See the [World feature disclosure](../development/render-graph-diagnostics.md#world-features).
 
 **Implemented** ([#3685](https://github.com/The-Ludus-Project/Ludus/issues/3685)):
 receiver, blocker, surface and boundary intent on the Scene node, checked at
 build time and reported per object at runtime. Its rules and limits are in
-[Declare scene domains per role](../development/render-graph-scene-shaders.md#declare-scene-domains-per-role).
+[Declare scene domains per role](../development/render-graph-diagnostics.md#declare-scene-domains-per-role).
 Intent per primitive, provider or detector remains proposed.
 
 ### Updating a prepared generation
@@ -480,7 +480,7 @@ table can refit instance bounds after a transform edit. A content update
 rebuilds the raster snapshot. Neither a failed reload nor a pending update
 replaces the drawing generation's results. In-flight views keep their own
 packets. Overlays, foliage, light views and ray queries retain independent
-traversal. The [Editor inspector](../development/render-graph-scene-shaders.md#see-how-one-object-takes-part)
+traversal. The [Editor inspector](../development/render-graph-diagnostics.md#see-how-one-object-takes-part)
 looks up the drawing extraction on demand.
 
 #### Reproduce the comparison

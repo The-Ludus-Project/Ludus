@@ -7,8 +7,8 @@
 /// World features: optional parts of a World that a render graph may draw. Ray-capable features map to
 /// engine-owned scene-interface functions. The graph builder records which of those functions the compiled kernels
 /// call, so a graph's support follows its code, not a manifest flag. This header owns every feature's name, function,
-/// editor text and warning code; the "World features" section of docs/development/render-graph-scene-shaders.md shows
-/// the table generated from DescribeWorldFeature.
+/// editor text and warning code; the "World features" section of docs/development/render-graph-diagnostics.md shows the
+/// table generated from DescribeWorldFeature.
 namespace ludus::graphics::renderer
 {
 /// An optional World feature a render graph can draw. Values are stable indices into the editor's table.

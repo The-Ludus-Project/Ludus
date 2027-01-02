@@ -48,7 +48,7 @@ RG3 adds `render-graph cook-runtime`, `schema-diff` and `migrate`, and JSON
 failures carry an authored `location`. See [edit and reload graphs](render-graph-authoring.md#edit-and-reload-graphs-rg3).
 `render-graph ray-path-capture` compiles the editor-only diagnostic capture
 variant of a published generation; see
-[capture ray paths for inspection](render-graph-scene-shaders.md#capture-ray-paths-for-inspection).
+[capture ray paths for inspection](render-graph-diagnostics.md#capture-ray-paths-for-inspection).
 `render-graph capture-profile` compiles the frame capture profile of a published
 generation the same way; see the capture budget under
 [author pipeline nodes](render-graph-authoring.md#author-pipeline-nodes).

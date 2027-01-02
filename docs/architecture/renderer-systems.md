@@ -3350,7 +3350,7 @@ Approximated or Not rendered. `RenderGraphReport::UnrenderedWorldFeatures`
 names the features the World uses and the graph does not draw. The editor
 reports those as a warning, not a rejection. The functions, their limits and the
 editor's table are described under
-[World features](../development/render-graph-scene-shaders.md#world-features).
+[World features](../development/render-graph-diagnostics.md#world-features).
 
 ### Shared atmospheric environment
 

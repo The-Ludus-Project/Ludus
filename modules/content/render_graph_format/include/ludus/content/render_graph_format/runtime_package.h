@@ -163,7 +163,7 @@ inline constexpr foundation::uint32 DEFERRED_SURFACE_CHART_GBUFFER_PACKAGE_VERSI
 inline constexpr foundation::uint32 WORLD_FEATURE_PACKAGE_VERSION = 38;
 /// Scene resource bit: the linked scene ray kernel calls EvaluateEnvironment and reads the renderer's Atmosphere sky
 /// table at LUDUS_GRAPH_ATMOSPHERE_SKY_BINDING, its last binding after the failure summary
-/// (docs/development/render-graph-scene-shaders.md, "World features").
+/// (docs/development/render-graph-diagnostics.md, "World features").
 inline constexpr foundation::uint32 SCENE_RESOURCE_ATMOSPHERE_SKY = 8U;
 /// Scene resource bit: the linked scene ray kernel calls ApplyAerialPerspective and reads the renderer's aerial
 /// perspective table at LUDUS_GRAPH_AERIAL_PERSPECTIVE_BINDING, before the LTC table.

@@ -288,7 +288,7 @@ struct RenderGraphPrograms final
                                                          WorldFeature feature) noexcept;
 /// Why a graph ray invocation failed: the scene interface's reasons, recorded by the shader function
 /// FailSceneQuery (scene_shader_layout.h, LUDUS_SCENE_FAILURE_*). Authored shaders may report their own reasons from
-/// RENDER_GRAPH_FAILURE_AUTHORED_FIRST. See docs/development/render-graph-scene-shaders.md, "Explain failed pixels".
+/// RENDER_GRAPH_FAILURE_AUTHORED_FIRST. See docs/development/render-graph-diagnostics.md, "Explain failed pixels".
 enum class RenderGraphFailureReason : foundation::uint8
 {
     Unspecified,            ///< A shader set queries.HasFailed without a reason.

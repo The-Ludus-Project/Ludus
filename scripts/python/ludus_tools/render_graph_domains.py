@@ -6,7 +6,7 @@ family or its declared query budgets, and check rejects a declaration the passes
 
 Service is a declaration, not proof that a shader calls a query: a budget only bounds the calls. A role whose use the
 declarations cannot establish is Unproved and stays unknown at runtime.
-See docs/development/render-graph-scene-shaders.md#declare-scene-domains-per-role.
+See docs/development/render-graph-diagnostics.md#declare-scene-domains-per-role.
 """
 
 from . import render_graph_forward as forward

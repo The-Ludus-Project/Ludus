@@ -24,7 +24,7 @@ inline constexpr foundation::usize ATMOSPHERE_SKY_TABLE_WORDS =
     LUDUS_ATMOSPHERE_SKY_HEADER_WORDS +
     foundation::usize{LUDUS_ATMOSPHERE_SKY_TABLE_WIDTH} * LUDUS_ATMOSPHERE_SKY_TABLE_HEIGHT;
 
-/// The World-feature tables a graph's ray kernels read for one camera (docs/development/render-graph-scene-shaders.md,
+/// The World-feature tables a graph's ray kernels read for one camera (docs/development/render-graph-diagnostics.md,
 /// "World features"), and the scene inputs the Atmosphere sky changes. Owned by one RenderGraph and reused by its
 /// updates; every view stays valid until the next Resolve or destruction.
 class RenderGraphWorldTables final

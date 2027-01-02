@@ -953,7 +953,7 @@ within this project. Each default names a root and its exact configuration.
    other legal configurations selectable.
 4. Check the selected configuration's existing target, capability and scene
    contracts. Membership alone cannot guarantee a graph draws every World
-   feature. Retain [World feature reporting](../development/render-graph-scene-shaders.md#world-features)
+   feature. Retain [World feature reporting](../development/render-graph-diagnostics.md#world-features)
    and existing configuration rules. Explain an unavailable choice and offer
    eligible alternatives. Never silently choose a different root.
 
@@ -2487,7 +2487,7 @@ author declares additive/compositional participation.
 Report Covered, Unsupported (reason and rejected route), Conflicting, or
 IntentionallyExcluded, and Unknown or Pending where the declarations or the
 stream do not settle it. A Scene
-[declares its classes per role](../development/render-graph-scene-shaders.md#declare-scene-domains-per-role).
+[declares its classes per role](../development/render-graph-diagnostics.md#declare-scene-domains-per-role).
 Ordinary visibility/occlusion culling is an execution
 outcome, not proof of an unsupported layout. Report against graph, scene, view,
 material/schema and capability revisions; streaming/new content invalidates
@@ -3837,7 +3837,7 @@ compute/raster execution. See the [authoring workflow](../development/render-gra
 
 **Status: the renderer, builder and editor slices are implemented** for one pixel
 at 16 samples. Vulkan parity is established by batch CI. The
-[authoring guide](../development/render-graph-scene-shaders.md#capture-ray-paths-for-inspection)
+[authoring guide](../development/render-graph-diagnostics.md#capture-ray-paths-for-inspection)
 documents usage. [Decisions](#ray-path-inspection-decisions) records the answers to
 the review's open questions and how the implementation differs from this design.
 
@@ -3895,7 +3895,7 @@ A capture records each `Trace()` call made by a selected invocation:
 | `SourceId` | World extraction identity of the hit, read from the packed triangle words |
 | Rejected candidates | Count of candidates refused by the alpha test before the commit |
 
-Scene shaders can also [report estimator decisions](../development/render-graph-scene-shaders.md#capture-ray-paths-for-inspection).
+Scene shaders can also [report estimator decisions](../development/render-graph-diagnostics.md#capture-ray-paths-for-inspection).
 The version 2 diagnostic buffer shares the six-word event prefix and the
 22-word record size across rays and decisions. The high bits of the kind word
 identify the active callback. The capture sidecar maps the expanded pass and

@@ -311,7 +311,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(ludus_world_feature_doc_data PRIVATE Ludus::FoundationBase)
     ludus_apply_project_defaults(ludus_world_feature_doc_data)
     set(world_feature_docs_generator "${PROJECT_SOURCE_DIR}/scripts/python/generate_world_feature_docs.py")
-    set(world_feature_guide "${PROJECT_SOURCE_DIR}/docs/development/render-graph-authoring.md")
+    set(world_feature_guide "${PROJECT_SOURCE_DIR}/docs/development/render-graph-diagnostics.md")
     add_custom_target(ludus_generate_world_feature_docs
         COMMAND "${Python3_EXECUTABLE}" "${world_feature_docs_generator}"
             --tool "$<TARGET_FILE:ludus_world_feature_doc_data>" --guide "${world_feature_guide}"

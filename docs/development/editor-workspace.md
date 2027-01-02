@@ -3100,7 +3100,7 @@ budget that the scene's emissive triangles exceed. Graphs cooked before failure
 reasons name nothing; rebuild them. When the status says the reason is
 unspecified, a shader set `queries.HasFailed` directly: build the graph, and the
 Error List shows a warning at each such line. See
-[Explain failed pixels](render-graph-scene-shaders.md#explain-failed-pixels) for the
+[Explain failed pixels](render-graph-diagnostics.md#explain-failed-pixels) for the
 reasons and how a shader names its own.
 
 ### Select and transform objects in the World viewport
@@ -4890,7 +4890,7 @@ pick a directional light in Properties.
 
 Clustered deferred raster configurations draw the whole Atmosphere. A
 ray-traced configuration draws the parts its ray kernels call
-[scene functions](render-graph-scene-shaders.md#world-features) for. Most ray
+[scene functions](render-graph-diagnostics.md#world-features) for. Most ray
 templates show the sky, without the night sky, and light the scene with it and
 the dimmed Sun, but add no haze. A forward configuration still draws the rest
 of the World. Its background is the World environment, and the linked Sun is
