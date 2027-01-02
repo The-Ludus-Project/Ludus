@@ -290,7 +290,7 @@ role list. A field without sharp features can still block light.
 
 ### Light transport
 
-**Today.** Open a [compute ray graph](../development/render-graph-ray-passes.md#use-the-compute-ray-tracing-template),
+**Today.** Open a [compute ray graph](../development/render-graph-templates.md#use-the-compute-ray-tracing-template),
 edit its shading program and [capture ray paths](../development/render-graph-authoring.md#capture-ray-paths-for-inspection)
 for a pixel. Select a sample and bounce to inspect the graph's recorded
 estimator terms, probabilities, weights and termination. The details identify
@@ -331,8 +331,8 @@ parameter programs and label missing optical responses per consumer.
 ### Sampling and estimation
 
 **Today.** Compare light, BSDF and combined outputs in the
-[MIS template](../development/render-graph-ray-passes.md#compare-light-and-bsdf-sampling-with-mis).
-Inspect the [slice proposal](../development/render-graph-ray-passes.md#sample-a-directional-luminaire-with-slice-sampling)
+[MIS template](../development/render-graph-templates.md#compare-light-and-bsdf-sampling-with-mis).
+Inspect the [slice proposal](../development/render-graph-templates.md#sample-a-directional-luminaire-with-slice-sampling)
 for a directional panel. In the [Detector tab](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector),
 replay the fixed knife-edge crossing map, including the null and failed-solver
 controls. The [qualification fixture](../development/render-graph-diffraction-templates.md#qualify-an-incoherent-source-at-a-knife-edge)

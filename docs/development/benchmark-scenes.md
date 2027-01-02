@@ -1762,7 +1762,7 @@ reduced median wall-time RMSE by about 49× relative to BDPT with MIS on this
 fixture. Generating source paths on demand gave the shift mixture slightly
 higher median RMSE than fresh slice in both budgets.
 
-The [rough pair render graph template](render-graph-ray-passes.md#preview-two-rough-reflections-with-slice-sampling)
+The [rough pair render graph template](render-graph-templates.md#preview-two-rough-reflections-with-slice-sampling)
 shares this sampler. The equal-time measurements below use the benchmark's
 workgroup cache, while the authored graph runs two passes through a graph Buffer.
 
@@ -2125,7 +2125,7 @@ This is an analytic-panel diagnostic, with no internal fixture optics.
 
 The generator emits the same receiver vertices as PBRT triangle meshes for
 Ludus import and OBJ meshes referenced by a Mitsuba XML scene. It copies the
-existing [slice-sampling graph](render-graph-ray-passes.md#sample-a-directional-luminaire-with-slice-sampling)
+existing [slice-sampling graph](render-graph-templates.md#sample-a-directional-luminaire-with-slice-sampling)
 without changing its shader implementation. The scene files contain receiver
 geometry only; in Ludus the World's luminaire supplies the panel. The XML alone
 therefore renders black until a luminaire estimator is attached. The panel is not

@@ -925,7 +925,7 @@ intensity is candela; directional intensity is lux. Switch the viewport to
 lighting. Renderer profiles retain their existing light support and limits.
 A **Luminaire** is a 0.7 m analytic LED panel two metres above the origin, facing
 down. Only render graphs that read luminaires, such as the
-[slice-sampling-luminaire template](render-graph-ray-passes.md#sample-a-directional-luminaire-with-slice-sampling),
+[slice-sampling-luminaire template](render-graph-templates.md#sample-a-directional-luminaire-with-slice-sampling),
 are lit by it; **Lit** and reference capture ignore it. Selecting it outlines the
 panel and its emission direction in the viewport.
 
@@ -3745,7 +3745,7 @@ types reject. The shipped descriptor is a complete example.
 | renderable | `mesh`, `texture`: asset; `visible`: boolean; `r`, `g`, `b`: number in [0,1], interpreted as linear tint. Empty texture selects flat color; visible renderables require a mapped mesh. Optionally `coverage`: coverage, which opts the project in to [masked coverage and per-draw values](#masked-coverage-and-per-draw-values). |
 | camera | `projection`: enum with supported values `perspective`, `orthographic`, `infinite`; `fov`, `span`, `near`, `far`: number; `follow`: entity. Empty follow is fixed; nonempty follow resolves a transformed target through C0's immediate orthographic XY recipe with zero offset. |
 | light | `kind`: enum (`point`, `spot`, `directional`); `enabled`: boolean; `r`, `g`, `b`: number in [0,1] linear hue; `intensity`: number in [0,1000000], candela for point/spot or lux for directional; `range`: number in [0.01,1000000] metres; `innerAngle`, `outerAngle`: number in degrees, 0 ≤ inner < outer < 90. |
-| luminaire | `enabled`: boolean; `halfExtent`: number in [0.001,1000] metres; `radianceScale`: number in [0,1000000]; `beamWidth`: number in [0.001,1]; `beamSteering`, `beamSpread`, `beamTwist`: number in [0,2]. See the [slice-sampling-luminaire template](render-graph-ray-passes.md#sample-a-directional-luminaire-with-slice-sampling) for their meaning. |
+| luminaire | `enabled`: boolean; `halfExtent`: number in [0.001,1000] metres; `radianceScale`: number in [0,1000000]; `beamWidth`: number in [0.001,1]; `beamSteering`, `beamSpread`, `beamTwist`: number in [0,2]. See the [slice-sampling-luminaire template](render-graph-templates.md#sample-a-directional-luminaire-with-slice-sampling) for their meaning. |
 | analyticSurface | `shape`: enum (`sphere`, `plane`, `halfPlane`); `enabled`: boolean; `r`, `g`, `b`: number in [0,1] linear base color; `metallic`: number in [0,1]; `roughness`: number in [0.045,1]. |
 
 Renderable/camera/light/luminaire entities must also have the mapped transform
@@ -4284,7 +4284,7 @@ material. The assignment, each edit and the restore are undoable, and **Save
 World** keeps them across reopening and reimport. Slots with equal values share
 one cooked material.
 
-Use the [Forward lit template](render-graph-authoring.md#use-the-forward-lit-template)
+Use the [Forward lit template](render-graph-templates.md#use-the-forward-lit-template)
 in the project's World viewport to see the strand highlights. On the bust,
 set **Strand direction (°)** to 90 to follow the ribbons from root to tip.
 Clustered deferred, ray previews and reference captures use the card's
@@ -5061,7 +5061,7 @@ uses the saved charts and any saved probe atlas when the bake inputs match.
 Edits to the geometry, placements, materials, lights or probe settings return
 affected draws to realtime while the new bake prepares.
 
-The native [Forward lit template](render-graph-authoring.md#use-the-forward-lit-template)
+The native [Forward lit template](render-graph-templates.md#use-the-forward-lit-template)
 can use these charts through its **Baked Lighting** connection. Its preview
 status reports when surface charts are ready and how many draws use them.
 GI Probe Receivers use realtime lighting in this graph. The built-in Lit
@@ -6301,7 +6301,7 @@ comparison uses the same choice.
 The list also offers every colour output of every library configuration in the
 graph package, written `PointLineMis.lurender.json#PointLineMis.lineSampling`.
 Choose one to capture a slow reference template offline, such as
-[Salesin & Jarosz](render-graph-authoring.md), without making it the viewport's
+[Salesin & Jarosz](render-graph-templates.md#combine-point-and-line-samples), without making it the viewport's
 graph: the viewport keeps drawing its fast output. The window builds a separate
 capture package for that output from the viewport's current generation, the same
 saved sources the viewport draws, with a generated root that feeds the library its

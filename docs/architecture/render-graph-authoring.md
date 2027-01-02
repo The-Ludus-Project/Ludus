@@ -4128,7 +4128,7 @@ snapshots and resources. Changed revision domains stage replacements; unchanged
 meshes/textures can be reacquired without upload. Domain promises never substitute
 for exact-content identity when admitting a new asset. General raster scene buffers,
 GPU light assignment, arbitrary material interfaces and cross-device caches remain
-separate extensions. See the [canonical workflow](../development/render-graph-authoring.md#use-the-forward-lit-template)
+separate extensions. See the [canonical workflow](../development/render-graph-templates.md#use-the-forward-lit-template)
 for limits, shader editing and installed-SDK usage.
 
 The forward surface-chart profile makes the optional `SceneBakedLighting`

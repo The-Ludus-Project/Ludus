@@ -28,7 +28,7 @@ configuration. It has `scene`, `view` and `color` inputs, a required `color` out
 and optional `geometric` and `coherence` outputs.
 
 A primary-hits pass records each pixel's surface in a 32-byte hit record, as in the
-[MIS template](render-graph-ray-passes.md#compare-light-and-bsdf-sampling-with-mis). Three passes then shade it
+[MIS template](render-graph-templates.md#compare-light-and-bsdf-sampling-with-mis). Three passes then shade it
 with the same random numbers:
 
 | Pipeline node | Function in `main_shaders/shade.slang` | Image | Output |
@@ -198,7 +198,7 @@ Quick Add also offer the `SteinbergPhysicalOptics` configuration. It has `scene`
 `coherence` outputs.
 
 A primary-hits pass records each pixel's surface in a 32-byte hit record, as in the
-[MIS template](render-graph-ray-passes.md#compare-light-and-bsdf-sampling-with-mis). Three passes then trace
+[MIS template](render-graph-templates.md#compare-light-and-bsdf-sampling-with-mis). Three passes then trace
 the same camera paths with the same random numbers:
 
 | Pipeline node | Function in `main_shaders/shade.slang` | Image | Output |

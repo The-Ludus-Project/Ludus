@@ -98,6 +98,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Use deterministic randomness](wiki/guides/randomness.md)
 - [Use diffraction templates and detectors](development/render-graph-diffraction-templates.md)
 - [Use high-resolution time](wiki/guides/time.md)
+- [Use path tracing and light sampling templates](development/render-graph-templates.md)
 - [Use the ReSTIR templates](development/render-graph-restir-templates.md)
 - [Village and route construction kit](development/village-construction-kit.md)
 - [Vulkan and Wayland](development/vulkan-wayland.md)

@@ -323,7 +323,7 @@ indirect compute pass build the CDF, and each of eight initial candidates is
 drawn with one binary search (slides 25–27). The design follows Jarkko Lempiäinen,
 [*Stochastic Tile-Based Lighting in HypeHype*](https://doi.org/10.1145/3721241.3744991),
 SIGGRAPH 2025 Advances in Real-Time Rendering. Ludus's
-[tiled vbuffer NEE](../development/render-graph-ray-passes.md#select-emitters-per-screen-tile-tiled-vbuffer-nee)
+[tiled vbuffer NEE](../development/render-graph-templates.md#select-emitters-per-screen-tile-tiled-vbuffer-nee)
 already builds an exact per-tile emitter CDF with support floors, but only its
 own estimator reads it. The per-receiver
 [proposal binding](#bind-restir-dis-initial-candidate-proposal) cannot add
@@ -336,7 +336,7 @@ the conditional triangle-area density.
 
 Other ideas from the talk already have owners. Its LTC importance sampling
 of rectangular lights (slides 28–29) follows the Peters paper behind the
-[polygonal-light comparison template](../development/render-graph-ray-passes.md#compare-brdf-importance-sampling-for-polygonal-lights).
+[polygonal-light comparison template](../development/render-graph-templates.md#compare-brdf-importance-sampling-for-polygonal-lights).
 For ReSTIR, the same proposal can be supplied as a project provider through
 the binding. Its directional-light visibility guide (slides 30–31) reprojects
 last frame's visibility and averages it across a wave. It belongs to stochastic
@@ -390,7 +390,7 @@ spatial passes consume the reservoir under their own reuse contracts.
 
 ## Project-authored proposals
 
-The [Veach–Guibas MIS template](../development/render-graph-ray-passes.md#compare-light-and-bsdf-sampling-with-mis)
+The [Veach–Guibas MIS template](../development/render-graph-templates.md#compare-light-and-bsdf-sampling-with-mis)
 ships a binding in `main_shaders/continuation_proposal.slang`. Its LUSL
 integrator imports the binding through `extern slang`. Add a project shader
 include that implements `DirectionProposal` and point the
@@ -482,7 +482,7 @@ providers recovered the Lambertian control of 0.375 scene-linear radiance at
 the center of a diffuse wall under a constant environment. This control
 exercises the cancellation of the sampled cosine with the matching PDF.
 
-The [renderer test suite](../development/render-graph-ray-passes.md#compare-light-and-bsdf-sampling-with-mis)
+The [renderer test suite](../development/render-graph-templates.md#compare-light-and-bsdf-sampling-with-mis)
 has an opt-in `[.continuation-proposal-benchmark]` case. The table records
 the 96 × 64 glossy Cornell-style room with a ceiling emitter and a gray
 environment. The reference is the stock MIS output at 1,024 samples per

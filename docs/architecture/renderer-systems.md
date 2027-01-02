@@ -958,7 +958,7 @@ GPU performance or production bake quality.
 
 ### Authored forward graph integration
 
-The [forward-lit graph template](../development/render-graph-authoring.md#use-the-forward-lit-template)
+The [forward-lit graph template](../development/render-graph-templates.md#use-the-forward-lit-template)
 uses the existing authored material program, light selection and environment
 preparation. Its private scene resource owner retains shared immutable mesh/texture
 incarnations across instances, passes and replacements. Material and light edits
@@ -2563,7 +2563,7 @@ and base colour, roughness, textures and the alpha mask keep their usual meaning
 Author it in a [scene source](scene-source-format.md#hair-card) or from code.
 
 The forward raster profile with authored inputs shades a hair card as follows.
-Select the [Forward lit template](../development/render-graph-authoring.md#use-the-forward-lit-template)
+Select the [Forward lit template](../development/render-graph-templates.md#use-the-forward-lit-template)
 in the World viewport to use this profile.
 
 - **Strand frame.** The authored tangent sets the frame. Without one, the
@@ -2885,7 +2885,7 @@ remain separate work.
 
 ## Lighting and the default pass sequence
 
-The [ForwardLit graph](../development/render-graph-authoring.md#use-the-forward-lit-template)
+The [ForwardLit graph](../development/render-graph-templates.md#use-the-forward-lit-template)
 passes the same scene light list to each material. L4 retains the eight lowest
 source IDs from up to 128 analytic lights and reports the number omitted in
 `GetReport().Resources.DroppedLights`. A nearby point light can therefore be

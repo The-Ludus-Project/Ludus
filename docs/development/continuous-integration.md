@@ -730,7 +730,7 @@ errors fail the job. Its `mcmc-vulkan-parity` artifact records the tested commit
 adapter details, emitted SPIR-V/compiler manifest and complete CPU/parity/HDR-capture logs. Mesa software-device
 evidence validates Vulkan execution; it does not establish hardware-GPU performance.
 The estimator profile and numerical tolerance belong to the
-[template contract](render-graph-authoring.md#use-the-rao-blackwellized-mh-template).
+[template contract](render-graph-templates.md#use-the-rao-blackwellized-mh-template).
 
 The focused dispatch skips the other native jobs and the aggregate gate. Its
 skipped aggregate uses a separate check name, so it cannot replace the required

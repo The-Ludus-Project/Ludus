@@ -244,7 +244,7 @@ workload needs them today, as the following cases show:
 
 - The light-transformer encoder deliberately has no subgroup-width requirement.
 - The tiled-NEE prefix loop accounted for at most 4.9% of a many-emitter frame
-  ([profile](../development/render-graph-ray-passes.md#profile-tile-preparation)).
+  ([profile](../development/render-graph-templates.md#profile-tile-preparation)).
 - Ray-path capture's per-record atomic append is diagnostic-only.
 
 [Issue 3226](https://github.com/The-Ludus-Project/Ludus/issues/3226) tracks

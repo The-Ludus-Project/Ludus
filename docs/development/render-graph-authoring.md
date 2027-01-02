@@ -29,13 +29,16 @@ You don't need them to edit a graph.
 
 | Technique | Section |
 | --- | --- |
-| Compute path tracing | [Compute ray-tracing template](render-graph-ray-passes.md#use-the-compute-ray-tracing-template) |
-| Many lights | [ReSTIR DI](render-graph-restir-templates.md#use-the-built-in-restir-di-template) and [projected solid angle sampling](render-graph-ray-passes.md#resample-many-area-lights-with-projected-solid-angle-sampling) |
+| Compute path tracing | [Compute ray-tracing template](render-graph-templates.md#use-the-compute-ray-tracing-template) |
+| Many lights | [ReSTIR DI](render-graph-restir-templates.md#use-the-built-in-restir-di-template) and [projected solid angle sampling](render-graph-templates.md#resample-many-area-lights-with-projected-solid-angle-sampling) |
 | Indirect light | [ReSTIR GI](render-graph-restir-templates.md#use-the-built-in-restir-gi-template) and [Guided ReSTIR FG+](render-graph-restir-templates.md#use-the-built-in-guided-restir-fg-template) |
-| Light and material sampling | [Compare light and BSDF sampling with MIS](render-graph-ray-passes.md#compare-light-and-bsdf-sampling-with-mis) |
-| Forward lighting | [Forward-lit template](#use-the-forward-lit-template) |
+| Light and material sampling | [Compare light and BSDF sampling with MIS](render-graph-templates.md#compare-light-and-bsdf-sampling-with-mis) |
+| Forward lighting | [Forward-lit template](render-graph-templates.md#use-the-forward-lit-template) |
 
-More templates are described under [Execute a triangle ray pipeline](render-graph-ray-passes.md).
+More templates are described in
+[Use path tracing and light sampling templates](render-graph-templates.md),
+[Use the ReSTIR templates](render-graph-restir-templates.md) and
+[Use diffraction templates and detectors](render-graph-diffraction-templates.md).
 
 ## Edit a graph and shader beside World
 
@@ -1007,307 +1010,6 @@ unknown IDs, incompatible forwarding, duplicate targets and values outside the
 allowlist. Resolution copies the selected instance before graph lowering; library
 records and source bytes remain unchanged.
 
-## Sample one more vertex with a geometry hierarchy
-
-Create **One-more-vertex NEE — hierarchical geometry sampling** in the editor's
-New Render Graph dialog, or insert the same configuration through the canvas's
-Add Configuration Template menu. Both routes copy the editable shaders into the
-project. The CLI uses the same sources:
-
-```bash
-ludus render-graph new graphs/Indirect --template one-more-vertex-nee \
-  --output offscreen --renderer-static --profiles metal
-```
-
-Use `--profiles spirv` for Vulkan. Every pass selects `ComputeBvh`; native ray
-tracing is unnecessary. The graph renders the selected World's current geometry,
-materials, emitters and camera. It exports **output** (balance MIS),
-**geometrySamplingOutput** (geometry sampling alone) and **bsdfSamplingOutput**
-(BSDF continuation followed by NEE). All three estimate the same bounded integral:
-visible surface emission, direct mesh-emitter lighting and indirect mesh-emitter
-lighting through exactly one additional scattering surface. Primary misses are
-black. Reflection is one-sided: incoming and outgoing directions must lie above
-the authored geometric normal. Emission retains its authored sidedness. Longer paths, environment/analytic illumination, particle-tracer sensor
-connections, transmission, participating media and coated-diffuse internal walks
-are outside this profile. Unsupported lighting and encountered coatings report a
-failed pixel with a repair instruction; they never select a different integrator.
-
-Thanks to Jorge Garcia-Pueyo, Nestor Monzon, Adrian Jarabo and Adolfo Muñoz,
-[*One-more-vertex Next-Event Estimation with Hierarchical Geometry Sampling*,
-Computer Graphics Forum, EGSR 2026](https://doi.org/10.1111/cgf.70539),
-sections 4–5, equations (2), (8–9), (14), (17), (19–21) and Table 1.
-This is an independent implementation of the paper's surface-path construction.
-The authors' implementation is linked from their
-[project page](https://graphics.unizar.es/projects/OneMoreVertex26/).
-
-The **prepare** pass reuses the renderer's spatial SAH BVH and aggregates each
-node's triangle area, centroid, full second moment, geometric-normal first moment,
-base color, metallic fraction, roughness and specularity. Moments use coordinates
-relative to the scene-bounds centre. Statistics are cached by scene generation;
-a camera or seed change reuses them, while a material or geometry generation
-change rebuilds them. A new/resized buffer is zero-initialized. Preparation writes
-its valid header last, and the ordered Buffer edge publishes it to shading.
-There is no CPU transport or per-bounce readback. The first GPU invocation performs
-the bottom-up preparation serially, once per scene generation; this is a setup
-cost, and large dynamic scenes require further performance work.
-
-At each shading vertex, the sampler first chooses a mesh emitter uniformly and
-then a point by area within that emitter. A stochastic root-to-leaf walk chooses
-children from endpoint-dependent importance weights. It samples triangles in a
-leaf proportional to area, then points uniformly on the selected triangle. The
-area density is the product of every branch probability divided by the leaf's
-area. The cached triangle-to-leaf map evaluates that same density for a BSDF hit.
-The competing BSDF proposal is converted to area measure with
-`pdfSolidAngle * abs(dot(normalGeometric, directionToReceiver)) / distanceSquared`.
-The emitter density is shared by both strategies and cancels in the MIS weights.
-Direct paths are added once, separately from these two-scattering paths.
-
-The importance proxy follows equation (21) with spatial Gaussian points, diffuse
-normal statistics and a harmonically convolved vMF specular lobe. Deliberate
-implementation differences affect variance, not the evaluated transport integral:
-
-- Seven spatial points use a Cholesky covariance square root instead of principal
-  eigenvectors. Singular planar/linear distributions are supported. If raw-moment
-  cancellation prevents correlated factorization, the proxy uses the diagonal
-  covariance. Exact transport uses real triangles; density evaluation reuses the same branch weights as sampling.
-- The diffuse normal integral uses twelve deterministic vMF quadrature samples
-  instead of the authors' fitted polynomial. Normal concentration uses a bounded
-  rational inverse of the mean-resultant mapping. Near-aligned normals cap at
-  concentration 10,000. Typed conductor importance uses metallic/color statistics;
-  actual transport evaluates the conductor's complex-IOR BSDF.
-- Material statistics sample each triangle at its centroid; actual shading,
-  normal maps, emission maps and visibility use the sampled endpoint. Sampled
-  intermediate/emitter endpoints test alpha coverage themselves; uncovered samples
-  remain zero events without retries. The proxy
-  omits visibility, as the paper does. Both connection segments receive actual
-  shadow tests; a BSDF-traced first segment is already visible.
-- Leaves use a bounded area scan instead of an alias table. The renderer's leaves
-  contain at most four triangles. A small additive weight and bounded nonzero
-  branch probabilities preserve support when a proxy is dark or poorly fitted.
-
-Graph settings are available in Properties and the canvas's **Graph Settings**
-menu, with the same undo/save behavior:
-
-| Setting | Meaning |
-| --- | --- |
-| `OMV_DEFENSIVE_WEIGHT` | Positive minimum importance per square world unit; default `1e-6` |
-| `OMV_FAR_SOLID_ANGLE` | Use one mean point when the bounding sphere is below this solid angle at both endpoints; default `0.1` sr, zero disables the shortcut |
-| `OMV_OUTPUT_COMPONENT` | `0` total, `1` visible emission, `2` direct, `3` two-scattering indirect; applies to all three exports before accumulation and tone mapping |
-
-The MIS pass traces both proposals once and publishes geometry-only and BSDF-only
-comparison values to a second, automatically sized Buffer (64 bytes per pixel).
-The comparison passes validate scene generation, sample, extent and producer
-failure before returning those records. They issue no further rays.
-
-The library's **hierarchy** Buffer defaults to 64 MiB. Required bytes are
-`16 + 128 * nodeCount + 16 * triangleCount`, covering its generation header,
-eight 16-byte statistic words per BVH node and triangle-to-leaf map. Insufficient
-capacity rejects preparation and shading explicitly. Increase that Buffer's
-**Bytes** through node Details or Properties, within device storage limits, or
-reduce scene geometry. Rebuild to prepare new statistics. No triangles are
-silently dropped. The shader interface budgets two surface and four visibility
-queries per invocation: camera, BSDF continuation, direct shadow, two geometry
-connection segments and the BSDF continuation's NEE shadow.
-
-The renderer's `[one-more-vertex-nee]` regression compares raw linear GPU outputs
-for all three estimators against an independently executable CPU HGS oracle on
-matched Cornell-box inputs (diffuse, legacy metallic/roughness and rough conductor),
-with two seeds, including fixed-mip color/surface/emission maps and alpha masks
-on the second seed, 24×16 pixels and 128 samples per
-pixel. Emission/direct/indirect/total means use absolute `0.025` plus relative
-`8%` channel tolerance. PDF integration checks normalization. These are statistical
-fixture tolerances; they do not establish the paper's convergence speedups or
-qualification on every backend. No denoising or temporal reuse enters comparison.
-Local validation passed on 2026-11-02 with Apple M5, macOS 26.6, Metal and pinned
-Clang 23.1.3. The GPU-free `ludus_one_more_vertex_oracle_tests` additionally checks
-sparse-reflector variance (geometry sampling below one quarter of BSDF variance)
-and that uncovered sampled reflectors remain null events with fixed-mip maps;
-its sampling/Gaussian sources pass ASan/UBSan. Vulkan execution remains a batch
-qualification task; this local evidence does not qualify that backend.
-
-## Use the Rao-Blackwellized MH template
-
-Choose **Rao-Blackwellized MH and Jump Restore light transport** in the new-graph picker or the
-canvas **Apply Configuration Template** menu. The CLI equivalent is:
-
-```bash
-ludus render-graph new graphs/Metropolis --template rao-blackwell-mh --output offscreen \
-  --renderer-static --profiles metal
-```
-
-Use `spirv` for Vulkan. The `RaoBlackwellMh` library accepts `scene`, `view` and
-`color`. Its main `color` output is the paper's practical RB estimator; optional
-`standard` and `wasteRecycling` outputs expose the corresponding MH baselines.
-The optional `jumpRestore` output adds Jump Restore RB beside these three MH
-outputs in the default configuration. New-graph and CLI packages also include a
-**JumpRestore** root configuration; select it on the canvas configuration control
-to compare JR RB, standard and waste recycling through its `color`,
-`standard` and `wasteRecycling` library outputs. Every route uses Accumulate and
-ToneMap. The default admits four ray passes; the JR comparison admits three, within
-the engine's four-pass limit. Both configurations share four callback sets: MH
-advance, JR advance, standard resolve and waste-recycling resolve. Canvas import applies the four-pass
-configuration to the chosen library. Its root
-RenderSize defaults to half the drawable width and height to bound chain/film
-memory; edit that node to change resolution. Buffer and device budgets still apply. It uses
-compute BVH traversal, without hardware ray tracing. Shader sources and Graph
-settings are editable project files; canvas and Properties use the existing
-transactional template importer, undo and Save.
-
-This is a bounded **per-pixel primary-sample-space MH** implementation, not the
-paper's multiplexed bidirectional MLT implementation. One independent chain per
-pixel mutates two camera-jitter dimensions and three BSDF dimensions per scattering
-vertex. A state-independent mixture chooses a uniform large step or a symmetric
-uniform small step wrapped around the unit cube. Symmetry gives acceptance
-`min(1, p(proposed) / p(current))`. Defaults are a 0.3 large-step probability,
-0.05 small-step radius, 128 discarded burn-in proposals and three scattering events.
-Frame captures run the requested collection count after burn-in: requesting 64
-samples with the default 128-step burn-in schedules 192 invocations. The capture
-shows warm-up progress separately. Each of the four compute programs binds
-`capture_warmup_setting` to the existing `MH_BURN_IN` graph setting, so editing it
-changes both the shader and its capture budget. Other programs in the same package
-keep their own budgets. See the [capture contract](../architecture/render-graph-frame-capture.md#estimator-warm-up)
-for raw counts, old imported templates and package compatibility.
-
-Depth is editable from one to three; initialization plus the first proposal use at
-most eight surface queries. Every subsequent invocation evaluates one proposal,
-keeping unfinished chains and RB state holding weights across frames.
-
-The path integrand is jittered-camera RGB radiance with a finite scattering depth,
-BSDF continuation sampling, emissive triangles and the environment. It includes
-legacy metallic/roughness, typed diffuse and isotropic conductor reflection,
-retained material maps and masked geometry through the existing scene interface.
-It has no next-event estimation, roulette, denoising or cross-pixel film splats.
-Analytic lights cannot be reached by this sampler and produce an explicit failure
-with a repair: choose a light-sampling graph, or author mesh emission/environment.
-Coated diffuse also fails explicitly because its stochastic internal walk needs
-additional primary dimensions; choose a renderer supporting coatings or explicitly
-change the material. These failures never silently remove authored lighting or
-select another renderer. Tiny emitters can mix slowly; this baseline does not
-promise a variance improvement for every scene.
-
-The target is `p(u) = MH_TARGET_FLOOR + luminance(L(u))`, using Rec. 709 luminance.
-The finite positive floor gives black paths support. Accumulation estimates the
-unit-cube integral using `sum(w * L/p) / sum(w/p)`, so it needs no separate bootstrap
-brightness estimate. Standard MH adds the current state with `w = 1` each iteration.
-Waste recycling adds current and proposed states with `w = 1-alpha` and `w = alpha`.
-The RB branch uses Holl, Singh and Seidel's section 5.4 / Algorithm 5.2 recurrence:
-`P *= 1-alpha; holding += P`, starting both at one. It includes the accepting
-proposal, adds the previous state's holding weight only at acceptance and then
-resets the tour. An unfinished tour remains pending at a capture stop; it is not
-flushed with an invented weight. No extra proposals are evaluated for RB.
-
-Jump Restore follows section 6 / Algorithms 6.1–6.2 with a uniform global
-kernel and unit-rate small-step MH local dynamics. Its killing rate is
-`k(u) = JR_RESTORATION_SCALE / p(u)`; the positive scale defaults to 1 and is
-editable from 0.0001 to 10000. It absorbs the unknown target normalization as in
-Appendix C. Unlike the MH mixture probability, the event choice depends on the
-current target. A restoration occurs with probability `k/(1+k)`, draws a new
-uniform primary state and accepts it without an MH test. Otherwise a wrapped small
-step uses ordinary MH acceptance. One event is processed per invocation, with at
-most one new path evaluation after initialization. Independent addressed tickets
-select the event and holding time, an equivalent simulation of the two competing
-exponential clocks. Scopes 3/4 separate JR initialization/events from MH scopes 1/2;
-the acceptance, event-choice and holding-time dimensions are independent of the
-primary cube.
-
-Standard JR weights the pre-event state by `dt ~ Exp(1+k)`. On a local event,
-waste recycling splits that time between current/proposed states using `1-alpha`
-and `alpha`; on a restoration it assigns the time only to the pre-event state.
-The RB branch accumulates the same rejection-product holding weight as MH on
-local proposals. At an accepted local move **or a restoration**, it adds
-`holding/(1+k)` for the pre-event state and resets the pending weight. A restoration
-does not add a fictitious local rejection or drop the last state. This uses the
-conditional mean of the competing-clock minimum; it is not an IID equal-weight
-average. The restore branch in Algorithm 6.2 line 34 prints the local-clock time;
-we use the actual minimum clock time as specified by Algorithm 6.1 and section 6.2.
-All six estimator variants use the existing ratio `sum(w L/p)/sum(w/p)`. The optional
-completed-tour normalization estimator from Appendix C is not used. Burn-in
-counts events rather than elapsed clock time, and captures stop at their event
-budget, retaining unfinished RB weights for continuation. These finite ratios and
-the practical RB truncation retain their documented bias; equal event budgets do
-not imply equal elapsed process time or equal GPU cost.
-
-**Bias and interpretation:** a finite self-normalized ratio is biased even for
-standard MH. The paper's practical RB truncation introduces additional bias; the
-authors describe it as an inexact method. Appendix B, Theorem B.1 gives the
-expected shortfall of each holding weight as `(1-rho)/(1-r2)`, where `rho` is
-the state's mean acceptance probability and `r2` the mean squared rejection
-probability of its proposals. It depends on the state, not on the capture
-length, so unlike the ratio's finite-sample bias it need not vanish as the
-capture grows. The shortfall is largest at states that rarely
-accept a move. Under the `min(1, p(proposed) / p(current))` test, these are
-paths much brighter than their proposals, so RB can darken isolated bright
-features. A wider **MH_SMALL_STEP_RADIUS** makes such states more common. When
-the RB `color` output stays darker than `standard` as the capture lengthens,
-trust `standard`. Finite depth truncates the transport
-integral as well. Do not call these captures unbiased reference images. Keep the
-independent CPU/GPU reference tracer as a correctness comparison. MALA, H²MC and multiplexed bidirectional transport are not implemented here.
-
-Each process has two render-size Buffers holding 208 bytes per pixel: a 112-byte chain record with
-primary samples, cached contribution/target, unfinished tour and validity metadata,
-and 96 bytes for three compensated RGB numerator/scalar denominator accumulators.
-The MH and Jump Restore chains are independent. The default uses four Buffers
-(416 bytes per pixel) and four passes; the JR comparison uses two Buffers and three
-passes. Within each process the owner pass updates all three estimators. The standard
-and waste-recycling passes only resolve their own films, reusing the same resolver
-callbacks for MH and JR. Preserve the buffer version edges from owner to consumers;
-a missing owner invocation fails stored-record validation. Ordered buffer versions establish visibility without atomics. Keep the
-three routes in each process's Accumulate limits equal when rendering them together. Generation,
-extent, seed, layout version and the next expected invocation index validate
-history. Invocation zero resets history after camera/scene replacement, including
-cases where the graph's persistent buffer survives. Resize stages replacement
-storage through the existing graph publication boundary. A failed proposal does
-not publish its record or weighted sums.
-
-`ResolveGraphRadiance` tells the renderer that a callback returns an already
-resolved persistent estimate. Accumulate uses its sample limit to count completed
-**MH iterations / Jump Restore events**, including burn-in and pending state weights, and publishes the latest
-ratio. It never averages ratios from successive iterations. The existing raw HDR
-capture sum/count encoding is preserved: the stored numerator is the resolved
-image times the completed invocation count, not the estimator's weight sum. Divide
-by that count to recover the image. Effective sample counts are lower and correlated;
-these iteration counts must not be interpreted as IID samples. Captures that stop
-within burn-in are black. Display exposure and tone mapping apply after resolution.
-
-The CPU chain and BSDF path oracle are independently executable in the renderer;
-FoundationMath owns the checked MH recurrence and compensated weighted accumulator
-and their shader counterparts. `ludus_metropolis_tests` checks domains, failures,
-burn-in, reflection/emission and multi-seed analytic integrals. The native compute
-`[metropolis]` parity test runs the template's actual chain/path shaders over a
-matched emissive scenes with diffuse, conductor and legacy metallic/roughness surfaces
-for both processes,
-comparing emission/direct/indirect path AOVs and
-raw linear RGB for all estimators with
-an absolute 0.001 tolerance after 512 iterations and 32 burn-in steps. These checks
-are evidence for this profile, not qualification of every backend or material.
-
-The [November 2, 2026 Vulkan check](https://github.com/The-Ludus-Project/Ludus/actions/runs/41469615159)
-on Ubuntu 24.04 / Mesa 25.2.8 llvmpipe (LLVM 20.1.2, Vulkan 1.4.318) did **not**
-meet that per-pixel tolerance. In the ordinary MH legacy metallic/roughness case,
-pixel 44 had red-channel errors of 0.00207 for waste recycling and 0.00121 for RB.
-The Jump Restore cases passed. The CPU suite and both cooked configurations'
-165 HDR-capture assertions passed; no Vulkan validation-layer errors were reported.
-This software-device result does not establish Vulkan reference parity or
-hardware-GPU qualification. The
-[focused validation mode](continuous-integration.md#run-focused-mcmc-vulkan-parity)
-preserves the exact source revision, adapter and shader artifacts for reproduction.
-
-The diagnostic kernel also records bit-exact primary-mutation probes and names
-the material/process on failure. Its completed mutation probes passed; primary
-mutation contraction has not been established as the cause of the image errors.
-CPU mutation arithmetic disables contraction.
-Source-level `precise` alone is not evidence that the pinned Slang 2026.1.2 emitted
-SPIR-V contraction controls; an inspected module contained no `NoContraction`
-decorations. Slang tracks the
-[per-variable qualifier limitation](https://github.com/shader-slang/slang/issues/12198).
-Precision control must be verified in emitted artifacts and both backend suites
-before claiming a correction. The transport tolerance remains unchanged.
-
-Thanks to Sascha Holl, Gurprit Singh and Hans-Peter Seidel,
-[Rao-Blackwellized Markov chain Monte Carlo Light Transport](https://arxiv.org/abs/2605.09117),
-arXiv:2605.09117v1 preprint, May 2026, section 5.4, Algorithm 5.2 and
-Appendix B (bias of the truncated holding time).
-
 ## Author scene-aware ray shaders
 
 The optional scene interface extends the portable triangle profile above with
@@ -1431,7 +1133,7 @@ when other configurations need it. A compute-invoked pass can read the table
 in a configuration that also has hardware RT passes. Compile Shaders rejects a
 hardware RT shader only if its compiled code reads the table. The shared flag
 is a Boolean that exposes the helpers. The
-[RIS and projected-solid-angle template](render-graph-ray-passes.md#resample-many-area-lights-with-projected-solid-angle-sampling)
+[RIS and projected-solid-angle template](render-graph-templates.md#resample-many-area-lights-with-projected-solid-angle-sampling)
 declares it.
 
 Scene-aware programs use these manifest input/output names and signatures.
@@ -1616,9 +1318,9 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | GetLightInfo | Checked typed record for directional, point, spot, mesh or aggregate environment source |
 | IsSceneAnalyticLight | True for a directional, point or spot light. The catalog lists them first, so an analytic-light loop may stop at the first light this rejects |
 | GetDistantCoherenceWidth | Declared spatial coherence width in metres of a directional light (`DirectLight::CoherenceWidthMeters`) or, for `GetEnvironmentLightIndex`, of the environment (`SceneShaderInputs::EnvironmentCoherenceWidthMeters`); zero for other sources, for a source without a declared width, and without the lights scene data. See [distant and environment emission](wave-optics-rendering.md#distant-and-environment-emission) |
-| GetLuminaireCount / GetLuminaireInfo | The World's [panel luminaires](render-graph-ray-passes.md#sample-a-directional-luminaire-with-slice-sampling) in source-identity order: center, half extent, orthonormal tangent/bitangent/normal frame and beam profile. The current catalog excludes panels while their directional beam proposal is specialized; zero without the lights scene data |
+| GetLuminaireCount / GetLuminaireInfo | The World's [panel luminaires](render-graph-templates.md#sample-a-directional-luminaire-with-slice-sampling) in source-identity order: center, half extent, orthonormal tangent/bitangent/normal frame and beam profile. The current catalog excludes panels while their directional beam proposal is specialized; zero without the lights scene data |
 | GetEmitter / GetEmitterTriangle / GetTriangle | Emitter range/area and checked world geometry for custom proposals |
-| GetGeometryHierarchyNodeCount / GetGeometryHierarchyNode / GetGeometryHierarchyTriangle | Immutable preorder BVH topology, world bounds and checked leaf-order triangle indices; see [geometry sampling](#sample-one-more-vertex-with-a-geometry-hierarchy) |
+| GetGeometryHierarchyNodeCount / GetGeometryHierarchyNode / GetGeometryHierarchyTriangle | Immutable preorder BVH topology, world bounds and checked leaf-order triangle indices; see [geometry sampling](render-graph-templates.md#sample-one-more-vertex-with-a-geometry-hierarchy) |
 | GetEmitterBounds | Precomputed emitter bounding sphere, geometric-normal cone and emission sidedness, for one weight per emitter without a triangle loop |
 | IsSurfaceCovered | Fixed-mip sampled-endpoint alpha coverage, using the same inclusive cutoff as closest-hit traversal, with no ray query; keep uncovered area samples as zero events |
 | GetSurfaceHit | Surface endpoint from triangle/barycentrics, without tracing; IncomingRay and DistanceWorld are zero |
@@ -2364,7 +2066,7 @@ the [reusable cell sampler](render-graph-restir-templates.md#use-stochastic-pair
 [primary hit records and shading points](#share-primary-hit-records-between-passes),
 [scene query interface v2](#query-scenes-through-interface-v2),
 FoundationMath's [ray-triangle intersection](../modules/foundation/math.md#ray-triangle-intersection),
-the [emitter chords](render-graph-ray-passes.md#sample-lights-along-lines) of line sampling and the default
+the [emitter chords](render-graph-templates.md#sample-lights-along-lines) of line sampling and the default
 `ScenePayload` (`scene_payload.slang`, see
 [Select the interface in the manifest](#select-the-interface-in-the-manifest)).
 Search them, and the [Shader API panel](render-graph-ray-passes.md#author-scene-compute-passes), before
@@ -2425,7 +2127,7 @@ once: which parts of it does a receiver see past opaque scene triangles? It is t
 line query of Niels Billen and Philip Dutré,
 [*Line Sampling for Direct Illumination*, Computer Graphics Forum 35(4), EGSR 2016](https://doi.org/10/f84z2h),
 section 4, which intersects the shadow triangle spanned by the receiver and the
-segment with each occluder. The [line-sampling template](render-graph-ray-passes.md#sample-lights-along-lines)
+segment with each occluder. The [line-sampling template](render-graph-templates.md#sample-lights-along-lines)
 uses it on chords of emissive triangles.
 
 ```slang
@@ -2507,7 +2209,7 @@ Set the scene interface's `line_traversal` to `"TriangleLoop"` to scan every pac
 triangle instead, for example to compare on a scene of your own.
 
 Measured on an Apple M5 (macOS 26.6) at 96×64 pixels, with one line query per pixel
-in the [line-sampling template](render-graph-ray-passes.md#sample-lights-along-lines)'s shading pass and
+in the [line-sampling template](render-graph-templates.md#sample-lights-along-lines)'s shading pass and
 `ComputeBvh` rays in both runs, the first 500,000 triangles of Intel's Sponza took
 2.2 ms per frame with the BVH and 427-452 ms with the scan, with byte-identical
 images. On the 14-triangle Cornell-style room the BVH pass was 13-28% slower than
@@ -2525,7 +2227,7 @@ Deferred Shading*, JCGT 2(2), 2013](https://jcgt.org/published/0002/02/04/).
 
 In an open graph, right-click the canvas or a configuration in **Outline**
 and choose **Apply Configuration Template...**, then **Visibility buffer + depth**, **Opaque material resolve**,
-**Visibility + secondary rays — barebones**, **Visibility + secondary rays** or [**Tiled vbuffer NEE**](render-graph-ray-passes.md#select-emitters-per-screen-tile-tiled-vbuffer-nee).
+**Visibility + secondary rays — barebones**, **Visibility + secondary rays** or [**Tiled vbuffer NEE**](render-graph-templates.md#select-emitters-per-screen-tile-tiled-vbuffer-nee).
 Enter a new configuration name or select an
 existing empty one. In a library asset, this fills that configuration. On the root
 canvas, it creates a library asset and inserts a Subgraph node into the selected
@@ -2537,7 +2239,7 @@ parent configuration. Existing nonempty configurations are preserved.
 | Opaque material resolve | `scene: Scene`, `view: View`, `color: ColorTexture` | Shaded `color: ColorTexture`, optional `visibility: ColorTexture` and `depth: DepthTexture` |
 | Visibility + secondary rays — barebones or Visibility + secondary rays | `scene: Scene`, `view: View`, `color: ColorTexture` | `color: ColorTexture`, optional `visibility: ColorTexture` and `depth: DepthTexture` |
 | Tiled vbuffer NEE — many-light direct lighting | `scene: Scene`, `view: View`, `color: ColorTexture` | `color: ColorTexture`, optional `visibility: ColorTexture` and `depth: DepthTexture` |
-| [Compute ray tracing — primary hits + direct lighting](render-graph-ray-passes.md#use-the-compute-ray-tracing-template) | `scene: Scene`, `view: View`, `color: ColorTexture` | `color: ColorTexture` |
+| [Compute ray tracing — primary hits + direct lighting](render-graph-templates.md#use-the-compute-ray-tracing-template) | `scene: Scene`, `view: View`, `color: ColorTexture` | `color: ColorTexture` |
 
 Connect the first template's two attachment inputs to matching single-sample
 RGBA8/Depth32Float targets. For **Opaque material resolve** and the ray templates, connect a separate shaded color target.
@@ -2575,7 +2277,7 @@ additional fields are accepted, with full payload validation at build time. An
 unsupported ray interface version or incompatible payload reports the specific
 repair and preserves the draft. Changed copies of the template's sources, programs or
 varying schema move the import, including its shared raster producer, to a
-[numbered copy](render-graph-ray-passes.md#when-template-names-are-already-in-use). The same canonical libraries back the New Render Graph starters and are
+[numbered copy](render-graph-templates.md#when-template-names-are-already-in-use). The same canonical libraries back the New Render Graph starters and are
 included in installed SDK packages.
 
 Choose a starter in **New Render Graph → Template**. The editor copies the
@@ -2593,7 +2295,7 @@ node editor to resize them together.
 | **Hybrid shadows — ray-traced analytic light shadows** (`hybrid-shadows`) | The same raster producer feeds one ray pass that lights the first surface with the World's directional, point and spot lights, each shadowed by a ray, then ToneMap. Exports visibility and depth for inspection. Requires native Metal or Vulkan ray tracing. See [Shadow analytic lights with rays](#shadow-analytic-lights-with-rays). |
 | **Hybrid reflections — roughness-aware ray-traced reflections** (`hybrid-reflections`) | The same raster producer feeds one ray pass that lights the first surface like Hybrid shadows and traces one reflection ray per pixel from its GGX specular lobe, then Accumulate and ToneMap. Exports visibility and depth for inspection. Requires native Metal or Vulkan ray tracing. See [Trace rough reflections](#trace-rough-reflections). |
 | **Hybrid indirect diffuse — one diffuse bounce** (`hybrid-indirect-diffuse`) | Raster first hits feed one native ray pass for direct light and one diffuse bounce. Accumulate reconstructs the scene-linear signal before tone mapping. Exports visibility and depth. See [Trace one diffuse bounce](#trace-one-diffuse-bounce). |
-| **Tiled vbuffer NEE — many-light direct lighting** (`tiled-vbuffer-nee`) | The same raster producer feeds three ray passes that build one emitter-selection table per 16 × 16 tile and shade direct mesh-emitter lighting with MIS, then Accumulate. Exports visibility and depth for inspection. Requires native Metal or Vulkan ray tracing. See [Select emitters per screen tile](render-graph-ray-passes.md#select-emitters-per-screen-tile-tiled-vbuffer-nee). |
+| **Tiled vbuffer NEE — many-light direct lighting** (`tiled-vbuffer-nee`) | The same raster producer feeds three ray passes that build one emitter-selection table per 16 × 16 tile and shade direct mesh-emitter lighting with MIS, then Accumulate. Exports visibility and depth for inspection. Requires native Metal or Vulkan ray tracing. See [Select emitters per screen tile](render-graph-templates.md#select-emitters-per-screen-tile-tiled-vbuffer-nee). |
 
 To start tracing from each visible point, choose **Visibility + secondary rays — barebones**.
 Select **Final output** to see world-space geometric normals mapped to RGB, with black
@@ -2689,7 +2391,7 @@ pixel are ray shadowed. Any further contributing light is added unshadowed,
 like the default graph's point and spot lights. Each light is counted once.
 Lights do not use the raster **Raster Shadows** flag; every analytic light is a
 ray-shadow candidate. Mesh emitters and the environment light no surface here,
-so the template does not double light what [tiled vbuffer NEE](render-graph-ray-passes.md#select-emitters-per-screen-tile-tiled-vbuffer-nee)
+so the template does not double light what [tiled vbuffer NEE](render-graph-templates.md#select-emitters-per-screen-tile-tiled-vbuffer-nee)
 or ReSTIR DI estimate. Misses show the environment. Glass shows only its emission
 because no analytic light reaches its delta lobes.
 
@@ -3134,7 +2836,7 @@ Each contribution is assigned once. Analytic lights reach the first surface only
 through its shadow rays, and emission, the environment and the light at the hit
 reach it only through the specular lobe. The diffuse lobe traces no ray, so mesh
 emitters and the environment light neither it nor the reflected surface: those are
-[tiled vbuffer NEE](render-graph-ray-passes.md#select-emitters-per-screen-tile-tiled-vbuffer-nee) and the later indirect-diffuse
+[tiled vbuffer NEE](render-graph-templates.md#select-emitters-per-screen-tile-tiled-vbuffer-nee) and the later indirect-diffuse
 effect. Materials without a specular lobe (see `HasStandardSpecularLobe`) get no
 reflection; glass shows only its emission, as in Hybrid shadows.
 
@@ -4165,7 +3867,7 @@ and later segments are dropped. A capture of the engine's prebuilt default
 renderer is unavailable because it has no build package in the project: Build &
 Preview the project's graph first.
 
-**Inspect a contribution.** Create a [Veach & Guibas MIS graph](render-graph-ray-passes.md#compare-light-and-bsdf-sampling-with-mis)
+**Inspect a contribution.** Create a [Veach & Guibas MIS graph](render-graph-templates.md#compare-light-and-bsdf-sampling-with-mis)
 in a fresh project, assign it to a World with a lit mesh and an emissive mesh,
 and choose **Build & Preview**. Capture all ray passes over a receiver pixel.
 In the same sample compare `shade`, `shadeLight` and `shadeBsdf`.
@@ -10171,7 +9873,7 @@ double-click or context menu uses that spot.
 | --- | --- |
 | Type in the search field | Matches names, purposes and common terms, such as `hdr` for ToneMap or `fsr` for the FSR upscalers; the category list shows how many matches each category has |
 | Up/Down, Enter or a click | Choose a result. A node is added at the opening position in one undoable edit; an Upscale preset places its Upscale node there and arranges its helpers automatically |
-| Choose a snippet | Opens **Apply Configuration Template** with that snippet selected, so you still name the configuration and confirm any budget increase. Snippets: ReSTIR DI, Tiled vbuffer NEE, [Compute ray tracing](render-graph-ray-passes.md#use-the-compute-ray-tracing-template), [Simple triangle loop](render-graph-ray-passes.md#use-the-simple-triangle-loop-template), Visibility buffer + depth, Opaque material resolve and Visibility + secondary rays |
+| Choose a snippet | Opens **Apply Configuration Template** with that snippet selected, so you still name the configuration and confirm any budget increase. Snippets: ReSTIR DI, Tiled vbuffer NEE, [Compute ray tracing](render-graph-templates.md#use-the-compute-ray-tracing-template), [Simple triangle loop](render-graph-templates.md#use-the-simple-triangle-loop-template), Visibility buffer + depth, Opaque material resolve and Visibility + secondary rays |
 | Choose a graph | Inserts a Subgraph reference to its default configuration at the opening position, in one undoable edit; change the referenced configuration afterward through the canvas node fields or Properties |
 | Tab / Shift+Tab | Switch between All, Snippets, Nodes and Graphs |
 | Click a category | Show only that category |
@@ -12443,373 +12145,6 @@ no universal frame-time bound is claimed. The test reports service/pipeline timi
 separately from source compilation and refuses a skipped GPU case. Linux, browser
 and physical-device qualification remain distinct from any local macOS result.
 
-## Use the forward-lit template
-
-Choose **New Render Graph → Template → Forward lit**, or create an editable package:
-
-```bash
-ludus render-graph new graphs/Forward --template forward-lit --output offscreen \
-  --renderer-static --profiles metal wgsl
-```
-
-Use `spirv wgsl` for Vulkan. The package's shared RenderSize uses the current view
-extent. Its Graphics Pipeline consumes the complete Scene bundle and produces
-linear RGBA8 color with conventional Depth32 depth. It requires portable raster,
-sixteen vertex attributes and the renderer-authored material binding/uniform limits;
-it does not require ray tracing. Unsupported profiles reject preparation explicitly.
-
-The technique opts into `"scene_interface": {"version": 1, "profile": "ForwardLit"}`.
-The two editable shader functions use the renderer-authored `Input`/`Varying` types:
-`VSMain` calls `VertexMain`, and `PSMain` calls `FragmentMain`. The builder captures
-those engine functions and dependencies through the installed renderer recipe
-manifest, with cache identities and stale-input checks. This initial profile has
-one opaque ColorAndDepth technique with one pipeline recipe. Additional resource declarations or changes
-to its engine binding/vertex ABI require a separately qualified profile.
-
-Submit meshes, instances and `SceneShaderInputs` through `RenderGraph::Update`.
-The existing editor World extraction already supplies these inputs. Material
-slots and per-instance overrides resolve before drawing; each nonempty slot becomes
-an explicit draw. Mesh normals are required. Base-color, packed normal/roughness/
-metallic and emission maps use the existing authored material evaluation. Constant
-and HDR environments reuse Renderer lighting/environment preparation. Fixed source
-mip zero is used for these scene maps; this does not introduce texture streaming.
-Base texture alpha and the material cutoff control masked coverage in the
-color and depth attachments. The forward profile evaluates the authored strand
-direction for [hair cards](../architecture/renderer-systems.md#raster-hair-cards).
-Unassigned slots use the neutral material. Invalid references, error
-materials, transparent coverage and missing normals reject the candidate.
-The previous drawable scene remains available while a replacement is pending or fails.
-
-The template connects **Baked Lighting** from **Scene** to its forward raster
-subgraph. Disconnect the wire and rebuild to preview realtime diffuse only.
-With the wire connected, the native editor supplies the World's ready
-[always-on surface charts](editor-workspace.md#baking-always-on-lights).
-Forward scene preparation checks each placement and chooses a separately
-compiled chart fragment for matching draws. A chart samples incoming diffuse
-irradiance and replaces realtime diffuse for the covered lights. The material
-still supplies albedo and live specular. Ordinary draws use the realtime
-fragment, which has no chart texture binding. The first profile requires all
-forward raster passes in a configuration to agree on the bake connection. A
-depth-only prepass has no lighting and is exempt. The `ClusteredForward`
-profile does not accept the connection.
-
-The SDK accepts the same typed chart inputs through `SceneShaderInputs`.
-Callers supply charts matching the submitted scene revision and item order.
-The editor owns its on-disk chart format. The engine's default deferred graph
-reads the same charts through its own G-buffer fragment
-([Baked lighting: probe GI and surface charts](#baked-lighting-probe-gi-and-surface-charts)).
-
-Direct lighting uses L4's declared selection: validate at most 128 unique sources,
-then retain the eight smallest source identities. `GetReport().Resources.DroppedLights`
-reports omitted sources. Emission is visible on the emitting surface; this profile
-does not generate area-light proxies, indirect illumination or shadow maps.
-Linear RGBA8 clips values above one. Consumers own tone mapping/output encoding;
-ordinary raster navigation remains independent of path tracing.
-
-A private graph/device-local scene resource owner shares exact mesh/texture
-incarnations across instances, passes and replacements. It compares complete copied
-content and texture descriptors, including row-normalized texels; caller addresses
-and fingerprints never establish equality. Current and pending scenes pin their
-assets independently. Idle cached assets may be evicted under pressure; Renderer
-and RHI retain outstanding submitted uses after logical release. The cache admits
-128 MiB of CPU identity-copy payload across current, pending and idle assets;
-one preparation key can additionally use up to 128 MiB of scratch. Metadata,
-material preparation and HDR preprocessing are separate allocations. HDR preparation
-has a 384 MiB CPU budget per retained generation, enough for a 4096×2048
-latitude/longitude source, its sampling distribution and temporary encoding.
-The caller's borrowed/copy-in pixel array and pending/retained generations are
-additional storage. Device GPU/upload limits remain
-independently enforced by RHI. Count/byte exhaustion rejects replacement.
-
-For camera-only updates, retain the existing `contentRevision` promise, or provide
-a fully nonzero `RenderGraphSceneRevisions` record for geometry, instances, materials,
-lights and environment. Unchanged domain identities and coverage policy permit
-camera-only preparation. All-zero domains preserve the legacy behavior; partial
-records reject. Changing a domain stages a new generation and still permits exact
-mesh/texture reuse. Domain identities are caller promises, not change detection.
-`GetReport().Resources` exposes cumulative created/reused mesh/texture counts;
-these are logical cache acquisitions, not driver allocation or GPU completion metrics.
-
-The installed [forward consumer](../../tests/sdk_consumer/forward_lit.cpp) cooks
-this same canonical template, renders a scene and replaces its material while
-checking mesh reuse. The template is owned by
-[Renderer's source package](../../modules/graphics/renderer/render_graphs/forward_lit/main.lurender.json).
-
-## Prepare point features and neighborhoods
-
-The engine provides native SDK preparation APIs for point-based/neural rendering.
-The portable Light Transformer encoder, query decoder and executable template are
-available below. The existing authored scene-compute limits described above
-remain in force; encoder dispatches use a prepared compute prefix. General preprocessing uses
-[prepared RHI workloads](fullscreen-rendering.md#prepared-buffer-only-workloads-and-caches)
-and shares their device, dependency and completion ledger.
-
-`<ludus/graphics/renderer/surface_points.hpp>` exposes
-`PrepareSurfacePointCloud(scene, sampling, output)`. Supply a complete static
-`RenderGraphSceneDescription` with the material interface and explicit point-count,
-attempt and logical memory budgets. Preparation reuses ordinary scene admission,
-transforms, material assignment, texture filtering, vertex color, normal mapping,
-emission and alpha coverage. It samples triangles by transformed area and samples
-uniform barycentrics, rejecting masked holes within `MaximumAttempts`. Equal inputs
-and seed replay the same points without camera/time dependence. It does not trace
-transport, prune occluded surfaces, normalize for a specific model or generate
-analytic/environment light samples. Those sources remain separate authored inputs.
-
-The output contains World positions/normals and linear albedo/emission, source
-identities and source generation. `ProposalAreaWorld` is triangle area before
-mask rejection, not the normalization of accepted masked samples. Fully masked
-geometry can exhaust any attempt budget. On failure the previous cloud survives;
-reduce Count, raise the exhausted budget, or repair geometry/coverage as appropriate.
-The memory budget covers candidate logical scene/output/sampling storage, excluding
-old caller-owned output, allocator capacity slack and driver memory.
-
-Build `FoundationGeometry::PointSearchTree` over embedding anchor positions, then
-cook `renderer_point_neighbors` with `ludus_compile_renderer_shaders`.
-`PreparePointNeighborWorkload` uploads that tree plus query positions and prepares
-a buffer-only compute workload. Its result allocation is
-`POINT_NEIGHBOR_RESULT_BUFFER`, containing query-major `PointNeighbor` records:
-original anchor indices and squared World distances. Query counts need not be
-multiples of the workgroup width. The preparation helper validates uploaded counts against every bound range;
-the kernel bounds dispatch IDs and traversal against those trusted counts and uses `ABSENT_POINT_NODE` on malformed tree/query failures; a model decoder must
-reject that sentinel before gathering embeddings. The CPU tree is qualified
-against exhaustive distance sorting; GPU regression compares the portable recipe
-against the CPU query. Physical backend qualification is reported separately.
-
-### Decode trained Light Transformer queries
-
-`<ludus/graphics/renderer/light_transformer.hpp>` implements the released model's
-128-dimensional, six-block query decoder. Cook `renderer_light_transformer_decoder`
-with the installed `ludus_compile_renderer_shaders` helper. The decoder, the encoder and the
-encoded-query recipes are LUSL (`renderer_light_transformer_*.lusl`, sharing
-`renderer_light_transformer_decoder.luslh`); the renderer binds each by its generated slot table. The implementation uses
-ordinary float32 compute and point-tree queries on Metal and Vulkan. It includes
-both query MLPs, inference BatchNorm folding, LayerNorm, vector attention over the
-32 closest anchors, residual/feed-forward blocks and Softplus. Value projection
-consumes the **projected keys**, matching the released network. Keys are processed
-in two tiles so the declared group-shared arrays fit the Vulkan minimum 16 KiB;
-128 invocations cooperate on each query. Metadata/tree and feature packets keep
-the shader within four storage-buffer bindings. Dispatch uses a two-dimensional group
-grid when the query count exceeds the device's X dispatch limit.
-
-Adapt an externally supplied checkpoint with the optional offline tool:
-
-```sh
-python scripts/export-light-transformer /path/to/checkpoint.ckpt \
-  --decoder-output /path/to/model.decoder.lltd
-```
-
-The tool requires PyTorch 2.6+ and NumPy 2+ in its own environment. The SDK installs
-it at `lib/cmake/Ludus/render_graph/export-light-transformer.py`, with its shared
-layout beside the renderer shader recipes. Neither package enters the engine
-runtime. The adapter accepts a tensor-only state dictionary or a `model` dictionary,
-with a consistent optional `module.` prefix. It checks every consumed tensor's
-shape, finite values and running variance, and rejects unexpected decoder tensors.
-It always uses restricted `weights_only` loading. Only the published checkpoint's
-verified SHA-256 enables its narrowly enumerated NumPy optimizer-metadata types;
-other checkpoints must load through the ordinary restricted tensor path. An export
-failure preserves an existing destination file.
-
-The decoder asset is little-endian. Its eight uint32 header words contain magic
-`0x44544c4c`, version `1`, the exact packed scalar count, then five reserved zero
-words. The payload contains finite IEEE binary32 parameters in the shared
-`light_transformer_layout.h` order: folded query affines; for each block, attention
-and feed-forward LayerNorm scale/bias, Q/K/V matrices, position MLP, attention MLP,
-attention output affine and feed-forward MLP; finally the RGB output affine.
-Affine weights use `[output,input]` row order followed by biases, except bias-free
-Q/K/V. This layout is an inference asset, not a Python checkpoint or optimizer dump.
-
-Read it with `ReadLightTransformerDecoderWeights`, then call
-`PrepareLightTransformerDecoder` with the parameters, `LightTransformerAnchor`
-records and `LightTransformerQuery` records. Positions must already use the
-**same model coordinate system** as the encoder. Normals must be nonzero and
-finite and are normalized during preparation; albedo is linear RGB in `[0,1]`.
-Anchor latents must be genuine, finite encoder outputs; raw scene features or
-zero-filled latent arrays do not implement the paper. Equal-distance neighbors
-use original anchor index order, making the adapter's tie convention explicit.
-
-Preparation validates storage/dispatch limits before allocating query scratch,
-consumes source borrows synchronously and preserves an empty workload on failure.
-Run its ordered graph through the RHI. `LIGHT_TRANSFORMER_RESULT_BUFFER` contains
-query-major float4 predictions (raw network RGB, reserved W zero). For the
-diffuse irradiance model, reconstruct outgoing radiance as
-`emission + albedo * prediction / PI`. No GPU readback is required to consume that buffer through subsequent GPU
-work. This standalone helper uploads CPU-provided latents and query records. The
-encoder and template below keep scene latents on the GPU.
-
-The regression fixture uses an independent PyTorch calculation, synthetic
-parameters and stable distance sorting, with absolute tolerance `1e-5` plus
-relative tolerance `1e-4` on raw RGB. A local checkpoint qualification uses the
-same fixture generator's `--checkpoint` option and supplies its output through
-`LUDUS_LIGHT_TRANSFORMER_TEST_FIXTURE`. No released weights or upstream scene data
-are stored in those fixtures. Decoder agreement on supplied latents does not establish full-scene GI quality
-or interactive performance. No CUDA, vendor-specific tensor API, training runtime
-or upstream weights are bundled.
-
-`RenderGraph::GetPersistentBuffer` borrows a stable graph-owned Buffer allocation
-and capacity for prepared compute producers/consumers. Use it as a workload
-buffer's `External` input, keeping the graph alive. A wired authored scene-compute
-pass can consume GPU-produced data through named Buffer ports. Calls during pending
-scene/attachment replacement, open recording or unfinished graph production return
-`NotReady`. Reacquire and rebuild external bindings after pixel-buffer resize or
-graph replacement. Submit external work through the RHI and build the consuming
-graph after that accepted write so its imported revisions/dependencies are current.
-The caller coordinates these generations; the borrowed handle grants no ownership
-and never authorizes writes into a pending cache candidate's active generation.
-
-The point-feature motivation follows Bing Xu, Mukund Varma T, Cheng Wang,
-Tzu-Mao Li, Lifan Wu, Bartlomiej Wronski, Ravi Ramamoorthi and Marco Salvi,
-*A Generalizable Light Transport 3D Embedding for Global Illumination*, SIGGRAPH
-2026, section 3.2 ([paper](https://arxiv.org/abs/2510.18189)). The implementation follows the released inference architecture; the numerical
-and scene limitations below are explicit parts of this adapter.
-
-### Encode a trained scene and use the Light Transformer template
-
-Create an editable native template with the CLI or choose **Light Transformer**
-from the editor graph canvas template menu:
-
-```sh
-ludus render-graph new /path/to/graph --template light-transformer \
-  --output offscreen --profiles metal spirv
-python scripts/export-light-transformer /path/to/checkpoint.ckpt \
-  --model-directory /path/to/graph/light_transformer \
-  --world-units-per-model-unit <fixed-training-scale>
-```
-
-Use the same fixed scale as the checkpoint's training dataset, in World units per
-model unit. Paper appendix A.3 translates each scene by its minimum and divides
-by a **dataset-wide constant**. Ludus never fits each scene independently to a
-unit cube. The consulted release does not provide an authoritative numerical
-value for that constant; the template leaves it unset rather than inventing one.
-A scene extending beyond that fixed extent fails with a repair diagnostic.
-
-Export validates both networks before writing. It writes versioned little-endian
-`encoder.llte` and `decoder.lltd`, then `model.json` with asset SHA-256 identities,
-scale, seed, surface point count, GPU buffer budget, independent CPU surface
-preparation budget and sampling attempt limit. Keep all three files together.
-The editor verifies those identities before staging a candidate; a partial export
-cannot silently pair different models. These external assets are not authored
-shader sources and are not bundled with Ludus or downloaded at preview time.
-The editable template includes only a setup placeholder. Preserve the model
-subdirectory when moving the graph package. An installed SDK consumer supplies
-`LightTransformerModelDescription` to `RenderGraph::Initialize` or activation
-`Stage` when `RenderGraphPackage::HasLightTransformer()` is true.
-
-`<ludus/graphics/renderer/light_transformer_encoder.hpp>` exposes the standalone
-encoder. Cook the `renderer_light_transformer_encoder` recipe and call
-`PrepareLightTransformerEncoder` with finite model-space position, normal, albedo
-and emission records. The CPU prepares farthest-point samples, exact neighbors,
-sparse voxel pairs, serialization orders and pooling maps. Both scene MLPs,
-neighbor encoders, sparse convolutions, all 22 Point Transformer V3 blocks,
-hierarchical pooling/unpooling and final feature gathering execute on the GPU.
-Every kernel shares one prepared program; only descriptors and dispatch records
-vary. Weight chunks stay below Vulkan's minimum storage-buffer range guarantee.
-The algorithm uses binary32 compute, four storage bindings and bounded shared
-memory, with no subgroup-width or floating-point atomic requirement.
-
-Sparse preparation counts the points in each occupied neighboring voxel before
-allocating pair storage. The encoder checks the total logical bytes for aligned
-weight chunks, dispatch records, topology and the activation arena against
-`maximum_buffer_bytes`. If the estimate exceeds that budget, the native Editor
-shows both byte counts and keeps the presented frame. Reduce `scene_points` and
-preview again. CPU scratch for sorting and row counts is measured independently
-of this GPU budget. Within budget, the encoder writes the original point index
-and kernel offset directly into the final topology buffer in stable order.
-
-Run `ludus_light_transformer_render_tests "[occupancy]"` for the matched-count
-append and two-pass comparison. It reports monotonic elapsed times, container
-allocations and peak live array capacity for one sparse table. The measurements
-exclude the input coordinates, allocator metadata, and other encoder stages.
-The full encoder test reports host-observed GPU submission-to-completion time.
-To exercise the public encoder against an installed native SDK, configure
-`tests/sdk_consumer/light_transformer` with the SDK and Catch2 on the CMake
-prefix path, build, and run CTest in that build directory. The consumer checks
-the generated weights against the independent CPU oracle and checks preservation
-of the caller’s encoding after budget rejection.
-
-The following macOS arm64 Development measurements use 256 anchors and seven
-runs per fixture. Times are medians in microseconds on a shared build host.
-Spread places one anchor every four voxels, concentrated places all anchors in
-one voxel, and adjacent distributes them equally among four consecutive voxels.
-
-| Occupancy | Kernel width | Pairs | Topology bytes | Peak CPU bytes, append / two-pass | Append µs | Count µs | Fill µs |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Spread | 3 | 256 | 3,076 | 8,196 / 7,172 | 306 | 274 | 244 |
-| Spread | 5 | 256 | 3,076 | 8,196 / 7,172 | 1,245 | 1,402 | 1,516 |
-| Concentrated | 3 | 65,536 | 525,316 | 791,556 / 529,412 | 596 | 27 | 81 |
-| Concentrated | 5 | 65,536 | 525,316 | 791,556 / 529,412 | 1,035 | 25 | 31 |
-| Adjacent | 3 | 40,960 | 328,708 | 791,556 / 332,804 | 425 | 29 | 26 |
-| Adjacent | 5 | 57,344 | 459,780 | 791,556 / 463,876 | 1,237 | 41 | 47 |
-
-Each two-pass fixture allocated twice during counting and once during fill.
-Appending allocated eight times for spread input and sixteen times for either
-clustered input. Reusing counts gives exact allocation and checked admission.
-The second neighborhood lookup costs time on spread input. For clustered input,
-copying identical rows within each voxel reduces fill time. All six fixtures
-matched the previous row starts and pair words byte for byte. A 5,000-anchor
-single-voxel count described 25,000,000 pairs in 550 µs using 100,004 bytes of
-array storage, before allocating any of the 200,000,000 pair bytes.
-
-`LightTransformerEncoding::Workload` buffer 3 contains a packet prefix with its
-World-to-model transform, point-search tree, positions and 128-channel GPU latents.
-`PacketBytes` excludes scratch. Optional decoder parameters make that packet
-self-contained for the template. Run the encoder before its consumers.
-`PrepareLightTransformerEncodedQueries` prepares cooperative batched decoding
-against that packet; `PrepareLightTransformerPacketQueries` accepts a packet
-borrowed from a completed graph frame. Neither helper reads latents back.
-
-The template samples the selected World's material-aware surfaces deterministically
-(20,000 points by default, twice reduced by FPS to 5,000 anchors), encodes them
-on its first accepted frame and after scene changes, and reuses the packet for
-camera-only updates. The encoder and visible-surface decoder share one ordered
-GPU graph and resource dependency ledger. The decoder traces the authored World,
-queries its visible surfaces and reconstructs diffuse outgoing radiance with
-mesh emission. Pending or failed candidates preserve the last drawable image.
-The template's declared 8 MiB embedding buffer admits its maximum packet; smaller
-authored capacities fail with the required byte count and a concrete repair.
-
-This first template admits typed diffuse materials with zero metallic response,
-complete material assignments, mesh emission, and no analytic lights or environment
-illumination. Unsupported inputs fail explicitly. It evaluates per-pixel queries
-at one eighth the viewport width and height by default; edit the graph's render
-size for other quality/cost tradeoffs. Serial surface decoding prioritizes the
-existing graph callback ABI and portability. Interactive performance and trained
-full-scene image quality have not been qualified.
-
-One invocation evaluates a pixel's whole six-block query, because a scene
-callback may run in divergent control flow, where workgroup barriers are unsafe.
-The query bounds its memory latency rather than its arithmetic. It reads the
-weight base once, keeps activations in four-channel words and issues the weight
-loads of four input words for four output channels before accumulating them.
-Every output channel keeps the model's bias-first, input-ordered binary32 sum.
-On Intel UHD 620 with Mesa 26.2, one query takes about 130 ms of GPU time. That
-GPU preempts compute only between dispatches, and i915 resets the context when a
-dispatch outlives its preemption timeout (640 ms on the measured machine).
-Interactive preview submits the whole surface in one dispatch, so surfaces
-above roughly 4,000 queries can still reach that limit there.
-[#3815](https://github.com/The-Ludus-Project/Ludus/issues/3815) tracks bounding
-interactive dispatches.
-
-The numerical policy is deterministic fixed Morton/Hilbert and transposed orders,
-no inference dropout, stable original-index distance ties and binary32 attention.
-The upstream implementation shuffles orders and uses half-precision FlashAttention.
-Duplicate sparse voxels sum all indexed point contributions; upstream sparse
-runtime duplicate-index behavior is not a bitwise contract of this adapter.
-The released FPS near-origin exclusion is retained. These choices may change
-predictions relative to an upstream CUDA execution.
-
-The default CPU PyTorch oracle fixture has procedurally generated weights and
-exercises all encoder stages without shipping trained assets. A local released
-checkpoint comparison on Metal passed all 128 latent channels at 32 anchors with
-absolute tolerance `5e-4` plus relative tolerance `5e-4`; it compares an independent
-CPU inference calculation using the declared ordering/precision policy, not the
-vendor sparse/FlashAttention runtime. A larger 4,100-input/1,025-anchor trained
-comparison also passed every channel with the same tolerance, including a partial
-1,024-point attention patch. Hilbert codes were separately checked
-against the authors' serialization. End-to-end regressions compare template
-surface output against cooperative packet decoding and retain the old scene after
-failed replacements. Metal execution and SPIR-V compilation are distinct evidence;
-Vulkan device execution must be qualified on the corresponding native batch runner.
-
 ## Moved sections
 
 These sections have their own pages. Old links to this page still arrive here.
@@ -12908,18 +12243,6 @@ Moved to [Execute a triangle ray pipeline](render-graph-ray-passes.md).
 - <a id="read-a-color-texture-from-an-earlier-pass"></a>[Read a color texture from an earlier pass](render-graph-ray-passes.md#read-a-color-texture-from-an-earlier-pass)
 - <a id="write-a-texture-by-port-name-from-a-ray-shader"></a><a id="write-a-storage-texture-at-an-independent-launch-size"></a>[Write a texture by port name from a ray shader](render-graph-ray-passes.md#write-a-texture-by-port-name-from-a-ray-shader)
 - <a id="trace-rays-in-a-buffer-only-scene-dispatch"></a>[Trace rays in a buffer-only scene dispatch](render-graph-ray-passes.md#trace-rays-in-a-buffer-only-scene-dispatch)
-- <a id="select-emitters-per-screen-tile-tiled-vbuffer-nee"></a><a id="select-emitters-per-screen-tile"></a>[Select emitters per screen tile (tiled vbuffer NEE)](render-graph-ray-passes.md#select-emitters-per-screen-tile-tiled-vbuffer-nee)
-- <a id="profile-tile-preparation"></a>[Profile tile preparation](render-graph-ray-passes.md#profile-tile-preparation)
-- <a id="when-template-names-are-already-in-use"></a>[When template names are already in use](render-graph-ray-passes.md#when-template-names-are-already-in-use)
-- <a id="use-the-simple-triangle-loop-template"></a>[Use the simple triangle-loop template](render-graph-ray-passes.md#use-the-simple-triangle-loop-template)
-- <a id="use-the-compute-ray-tracing-template"></a>[Use the compute ray-tracing template](render-graph-ray-passes.md#use-the-compute-ray-tracing-template)
-- <a id="compare-light-and-bsdf-sampling-with-mis"></a>[Compare light and BSDF sampling with MIS](render-graph-ray-passes.md#compare-light-and-bsdf-sampling-with-mis)
-- <a id="resample-many-area-lights-with-projected-solid-angle-sampling"></a>[Resample many area lights with projected solid angle sampling](render-graph-ray-passes.md#resample-many-area-lights-with-projected-solid-angle-sampling)
-- <a id="compare-brdf-importance-sampling-for-polygonal-lights"></a>[Compare BRDF importance sampling for polygonal lights](render-graph-ray-passes.md#compare-brdf-importance-sampling-for-polygonal-lights)
-- <a id="sample-a-directional-luminaire-with-slice-sampling"></a>[Sample a directional luminaire with slice sampling](render-graph-ray-passes.md#sample-a-directional-luminaire-with-slice-sampling)
-- <a id="preview-two-rough-reflections-with-slice-sampling"></a>[Preview two rough reflections with slice sampling](render-graph-ray-passes.md#preview-two-rough-reflections-with-slice-sampling)
-- <a id="sample-lights-along-lines"></a>[Sample lights along lines](render-graph-ray-passes.md#sample-lights-along-lines)
-- <a id="combine-point-and-line-samples"></a>[Combine point and line samples](render-graph-ray-passes.md#combine-point-and-line-samples)
 
 ### Send World Data to render graphs
 
@@ -12956,3 +12279,26 @@ Moved to [Use the ReSTIR templates](render-graph-restir-templates.md).
 - <a id="glossy-camera-parity-and-physical-receiver-edge"></a>[Glossy camera parity and physical receiver edge](render-graph-restir-templates.md#glossy-camera-parity-and-physical-receiver-edge)
 - <a id="use-the-built-in-restir-gi-template"></a>[Use the built-in ReSTIR GI template](render-graph-restir-templates.md#use-the-built-in-restir-gi-template)
 - <a id="use-the-conditional-restir-template"></a>[Use the conditional ReSTIR template](render-graph-restir-templates.md#use-the-conditional-restir-template)
+
+### Use path tracing and light sampling templates
+
+Moved to [Use path tracing and light sampling templates](render-graph-templates.md).
+
+- <a id="select-emitters-per-screen-tile-tiled-vbuffer-nee"></a><a id="select-emitters-per-screen-tile"></a>[Select emitters per screen tile (tiled vbuffer NEE)](render-graph-templates.md#select-emitters-per-screen-tile-tiled-vbuffer-nee)
+- <a id="profile-tile-preparation"></a>[Profile tile preparation](render-graph-templates.md#profile-tile-preparation)
+- <a id="when-template-names-are-already-in-use"></a>[When template names are already in use](render-graph-templates.md#when-template-names-are-already-in-use)
+- <a id="use-the-simple-triangle-loop-template"></a>[Use the simple triangle-loop template](render-graph-templates.md#use-the-simple-triangle-loop-template)
+- <a id="use-the-compute-ray-tracing-template"></a>[Use the compute ray-tracing template](render-graph-templates.md#use-the-compute-ray-tracing-template)
+- <a id="compare-light-and-bsdf-sampling-with-mis"></a>[Compare light and BSDF sampling with MIS](render-graph-templates.md#compare-light-and-bsdf-sampling-with-mis)
+- <a id="resample-many-area-lights-with-projected-solid-angle-sampling"></a>[Resample many area lights with projected solid angle sampling](render-graph-templates.md#resample-many-area-lights-with-projected-solid-angle-sampling)
+- <a id="compare-brdf-importance-sampling-for-polygonal-lights"></a>[Compare BRDF importance sampling for polygonal lights](render-graph-templates.md#compare-brdf-importance-sampling-for-polygonal-lights)
+- <a id="sample-a-directional-luminaire-with-slice-sampling"></a>[Sample a directional luminaire with slice sampling](render-graph-templates.md#sample-a-directional-luminaire-with-slice-sampling)
+- <a id="preview-two-rough-reflections-with-slice-sampling"></a>[Preview two rough reflections with slice sampling](render-graph-templates.md#preview-two-rough-reflections-with-slice-sampling)
+- <a id="sample-lights-along-lines"></a>[Sample lights along lines](render-graph-templates.md#sample-lights-along-lines)
+- <a id="combine-point-and-line-samples"></a>[Combine point and line samples](render-graph-templates.md#combine-point-and-line-samples)
+- <a id="sample-one-more-vertex-with-a-geometry-hierarchy"></a>[Sample one more vertex with a geometry hierarchy](render-graph-templates.md#sample-one-more-vertex-with-a-geometry-hierarchy)
+- <a id="use-the-rao-blackwellized-mh-template"></a>[Use the Rao-Blackwellized MH template](render-graph-templates.md#use-the-rao-blackwellized-mh-template)
+- <a id="use-the-forward-lit-template"></a>[Use the forward-lit template](render-graph-templates.md#use-the-forward-lit-template)
+- <a id="prepare-point-features-and-neighborhoods"></a>[Prepare point features and neighborhoods](render-graph-templates.md#prepare-point-features-and-neighborhoods)
+- <a id="decode-trained-light-transformer-queries"></a>[Decode trained Light Transformer queries](render-graph-templates.md#decode-trained-light-transformer-queries)
+- <a id="encode-a-trained-scene-and-use-the-light-transformer-template"></a>[Encode a trained scene and use the Light Transformer template](render-graph-templates.md#encode-a-trained-scene-and-use-the-light-transformer-template)

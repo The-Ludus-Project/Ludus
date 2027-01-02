@@ -597,7 +597,7 @@ one bounded field, a rounded box, that keeps its occlusion role while its edges
 are excluded or reported as unsupported. See
 [Trace bounded distance fields](../development/render-graph-authoring.md#trace-bounded-distance-fields).
 
-For [slice sampling](../development/render-graph-ray-passes.md#sample-a-directional-luminaire-with-slice-sampling),
+For [slice sampling](../development/render-graph-templates.md#sample-a-directional-luminaire-with-slice-sampling),
 first choose the random variable and measure. Sampling the emitter point
 for an incoherent extended source can leave all coherent edge terms inside
 one deterministic connection. Sampling one edge and squaring its weighted

@@ -19,7 +19,7 @@
 // visibility estimate v) and section 6.1 (the receiver's shading normal clipped to the hemisphere of the outgoing
 // direction by FoundationMath's ClipShadingNormalToOutgoingHemisphere, which shade.slang applies before
 // MakeReceiverLightingFrame). Implemented from the paper's text.
-// Departures, all named in docs/development/render-graph-authoring.md:
+// Departures, all named in docs/development/render-graph-templates.md:
 // - As the review specifies, the coefficients are reduced to BT.709 luminance, one scalar weight per technique, where
 //   Peters weights each color channel.
 // - Section 6.1 gives no margin for the clipped shading normal. Ludus keeps it SHADING_NORMAL_MINIMUM_OUTGOING_COSINE

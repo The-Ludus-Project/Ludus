@@ -47,7 +47,7 @@ shared as is: ReSTIR's passes keep their ordinary bindings. An incompatible payl
 or other insufficient admission budget reports a repair and preserves the draft; a program capacity error
 gives the required count and `budgets.programs` limit. Sources, programs or settings
 that already use the template's names never block it: see
-[When template names are already in use](render-graph-ray-passes.md#when-template-names-are-already-in-use).
+[When template names are already in use](render-graph-templates.md#when-template-names-are-already-in-use).
 Undo restores the previous budgets along with the graph and shader edits.
 Settings are shared by this package's ReSTIR
 configurations. A manifest holds up to 128 settings, enough for every built-in
@@ -798,7 +798,7 @@ the sample point, plus `RESTIR_GI_PATH_BOUNCES` further BSDF-sampled vertices, e
 with next-event estimation combined by the power heuristic (section 4.1, Figure 5).
 Emission at the sample point and sample rays that reach the environment are left
 out, because the shade pass estimates direct lighting at the visible point with
-light and BSDF sampling, as the [MIS template](render-graph-ray-passes.md#compare-light-and-bsdf-sampling-with-mis)
+light and BSDF sampling, as the [MIS template](render-graph-templates.md#compare-light-and-bsdf-sampling-with-mis)
 does. Resampling follows the paper:
 
 - **Target function.** The luminance of `L_o` (Equation 10), or of

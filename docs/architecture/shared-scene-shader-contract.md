@@ -850,7 +850,7 @@ queries or arbitrary raster storage bindings executable. The same World extracti
 feeds native rays and raster materials, while their physical preparation remains
 profile-specific. The engine default uses the portable clustered deferred profile, with an
 explicit optional depth prepass; see [default clustered deferred lighting](../development/render-graph-authoring.md#default-clustered-deferred-lighting).
-The original eight-light profile remains available; see the [forward-lit workflow and limits](../development/render-graph-authoring.md#use-the-forward-lit-template).
+The original eight-light profile remains available; see the [forward-lit workflow and limits](../development/render-graph-templates.md#use-the-forward-lit-template).
 
 A private forward scene generation owns material incarnations and pins shared
 immutable mesh/texture resources. Graph coverage and publication remain in RenderGraph;

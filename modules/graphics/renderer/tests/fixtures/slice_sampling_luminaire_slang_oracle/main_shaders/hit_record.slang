@@ -15,7 +15,7 @@
 // included with the scene interface). A reader rejects a record of another sample.
 //
 // Random dimensions: every pass draws from explicit addresses through the RayLaunch overloads, never from the automatic
-// stream, so the three outputs see the same random values. The table is docs/development/render-graph-ray-passes.md,
+// stream, so the three outputs see the same random values. The table is docs/development/render-graph-templates.md,
 // "Sample a directional luminaire with slice sampling": 0 and 1 jitter the camera ray, 2 chooses the defensive
 // mixture's component, 3 and 4 are the slice seed, 5 chooses its root, 6 and 7 are the panel-area sample and 8 chooses
 // one of several World luminaires. The single-strategy outputs read only their strategy's dimensions, so they share
