@@ -107,6 +107,7 @@ nav:
       - Graphics debugging architecture and plan: architecture/graphics-debugging.md
       - Save, validate and build render graphs: development/render-graph-authoring.md
       - Execute a triangle ray pipeline: development/render-graph-ray-passes.md
+      - Send World Data to render graphs: development/render-graph-world-data.md
       - Trace scene optical connections: development/wave-optics-rendering.md
       - Polarimetric wave tracing: development/polarimetric-wave-tracing.md
       - Use diffraction templates and detectors: development/render-graph-diffraction-templates.md

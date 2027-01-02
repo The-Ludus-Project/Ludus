@@ -705,7 +705,7 @@ Keep the existing finite scenes available throughout.
 | Viewer | Inspection camera, exposure and displayed quantity | A view of an existing result |
 
 Start with one coherent point light, one wavelength, a thin absorbing mask
-and a passive planar detector. The [World optical queries](../development/render-graph-ray-passes.md#resolve-world-optical-geometry)
+and a passive planar detector. The [World optical queries](../development/render-graph-world-data.md#resolve-world-optical-geometry)
 use the detector control in metres. A source or graph wavelength of zero
 inherits it. Reject a conflicting explicit wavelength before measuring. The
 measured wavelength applies to the incident field and every path and stays

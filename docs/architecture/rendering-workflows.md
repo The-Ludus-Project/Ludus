@@ -130,7 +130,7 @@ struct KnifeEdgeData
 ```
 
 Right-click the **edges** Buffer on the graph canvas and choose **Map World Data**.
-Name the declaration `KnifeEdges`. The [World Data window](../development/render-graph-ray-passes.md#map-world-fields-in-the-editor)
+Name the declaration `KnifeEdges`. The [World Data window](../development/render-graph-world-data.md#map-world-fields-in-the-editor)
 also creates inputs for new graphs.
 
 | Tab | Action | Check before applying |
@@ -493,7 +493,7 @@ construction active. Four independent opaque half-planes close the openings.
 
 ### Send the double slit from CSG to LUSL
 
-The [boundary provider](../development/render-graph-ray-passes.md#enumerate-the-boundaries-of-a-screen)
+The [boundary provider](../development/render-graph-world-data.md#enumerate-the-boundaries-of-a-screen)
 supplies one record per surviving line to the Virtual detector graph.
 Use two outputs of the same evaluated screen. The scene provider tests
 the opaque region. The named buffer supplies diffraction candidates.
@@ -830,7 +830,7 @@ probes follow the actual light-to-detector segment.
 - Replace the plane with the 200 × 140 mm plate. Check eight sides and
   eight distinct corners, opposite outer winding and a clear (330, 0)
   probe. Compare the [annotated contours](../development/editor-workspace.md#cut-a-rectangle-in-a-screen).
-- Repeat with the [installed consumer](../development/render-graph-ray-passes.md#publish-finite-segments-and-corners).
+- Repeat with the [installed consumer](../development/render-graph-world-data.md#publish-finite-segments-and-corners).
   It replays the frozen hole after rotating the live cutter and checks
   both views. A failed replacement must retain the last complete pair.
 

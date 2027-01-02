@@ -91,6 +91,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Read and publish files through the filesystem](wiki/guides/filesystem.md)
 - [Runtime profiling](development/runtime-profiling.md)
 - [Save, validate and build render graphs](development/render-graph-authoring.md)
+- [Send World Data to render graphs](development/render-graph-world-data.md)
 - [Simulate rigid bodies](wiki/guides/rigid-bodies.md)
 - [Trace scene optical connections](development/wave-optics-rendering.md)
 - [Troubleshooting](wiki/guides/troubleshooting.md)

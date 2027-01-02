@@ -1665,7 +1665,7 @@ Even a disabled surface must have a valid construction. A rejected edit or
 reload leaves the accepted World and its mask intact.
 
 To send the remaining edges to a shader,
-[enumerate the boundaries of the screen](render-graph-ray-passes.md#enumerate-the-boundaries-of-a-screen)
+[enumerate the boundaries of the screen](render-graph-world-data.md#enumerate-the-boundaries-of-a-screen)
 in World Data.
 
 #### Cut a rectangle in a screen
