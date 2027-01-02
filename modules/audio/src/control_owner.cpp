@@ -102,6 +102,11 @@ void AudioSystem::Impl::ApplyOneCommand(const QueuedCommand& cmd) noexcept
                     v.StreamSlotIndex = cmd.StreamSlotIndex;
                     v.AdmissionEpoch = cmd.AdmissionEpoch;
                     v.PreparedPeakScore = cmd.Peak;
+                    // Snapshots publish this slot before its first mix, so drop the previous voice's timeline.
+                    v.LateStart = false;
+                    v.Lateness = 0;
+                    v.CursorFrame = 0;
+                    v.CursorFraction = 0.0;
                     v.FadeGain = 0;
                     v.FadeTarget = 1;
                     v.PlayDrained = false;

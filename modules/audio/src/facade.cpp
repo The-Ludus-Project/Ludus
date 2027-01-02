@@ -963,6 +963,12 @@ Status AudioSystem::PlayStream(StreamHandle stream,
     v.Gain = gain;
     v.Rate = 1;
     v.Looping = instance.Data->Looping;
+    // The slot can hold the timeline of the voice that used it before.
+    v.StartFrame = 0;
+    v.LateStart = false;
+    v.Lateness = 0;
+    v.CursorFrame = 0;
+    v.CursorFraction = 0.0;
     v.AdmissionEpoch = s.StopAllEpoch;
     v.PlayDrained = false;
     v.FadeGain = 0;

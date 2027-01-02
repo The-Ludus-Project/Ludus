@@ -90,6 +90,59 @@ TEST_CASE("Native device renders resident and streaming voices and joins on shut
     }
 }
 
+TEST_CASE("Native device reports no progress for a reused voice slot before mixing it", "[audio][.device]")
+{
+    using namespace ludus::foundation;
+    AudioSystem system;
+    SystemConfig config;
+    config.SystemMode = Mode::Device;
+    config.LogicalVoiceCapacity = 1;
+    config.MixedVoiceCapacity = 1;
+    const Status initialized = system.Initialize(config);
+    if (initialized == Status::DeviceError && std::getenv("LUDUS_TEST_AUDIO_DEVICE") == nullptr)
+    {
+        SKIP("Set LUDUS_TEST_AUDIO_DEVICE on a host with a native output device");
+    }
+    REQUIRE(initialized == Status::Ok);
+    const Array<uint8> wave = test::MakeSineWav(system.GetSampleRate(), 2, system.GetSampleRate(), 440, 0.05);
+    StreamDescriptor descriptor;
+    descriptor.Looping = true;
+    constexpr uint32 PASS_COUNT = 8;
+    constexpr uint32 POLL_LIMIT = 20000;
+    for (uint32 pass = 0; pass < PASS_COUNT; ++pass)
+    {
+        StreamHandle stream;
+        VoiceHandle voice;
+        REQUIRE(system.PrepareStream(wave, descriptor, stream) == Status::Ok);
+        Status admitted = Status::VoiceCapacity;
+        for (uint32 i = 0; i < POLL_LIMIT && admitted == Status::VoiceCapacity; ++i)
+        {
+            system.Service();
+            admitted = system.PlayStream(stream, 0, PRIORITY_MAX, 0, voice);
+            threading::SleepFor(timing::Microseconds(100));
+        }
+        REQUIRE(admitted == Status::Ok);
+        VoiceInfo info;
+        uint32 early = 0;
+        for (uint32 i = 0; i < POLL_LIMIT && (info.State != VoiceState::Mixed || info.CursorFrame < 4096); ++i)
+        {
+            system.Service();
+            REQUIRE(system.GetVoiceInfo(voice, info) == Status::Ok);
+            if ((info.State == VoiceState::Pending || info.State == VoiceState::Scheduled) && info.CursorFrame != 0)
+            {
+                ++early;
+            }
+            threading::SleepFor(timing::Microseconds(100));
+        }
+        CAPTURE(pass);
+        CHECK(info.CursorFrame >= 4096);
+        CHECK(early == 0);
+        REQUIRE(system.RetireStream(stream) == Status::Ok);
+        REQUIRE(system.Stop(voice) == Status::Ok);
+    }
+    REQUIRE(system.BeginShutdown() == Status::Ok);
+}
+
 TEST_CASE("Native callback acknowledges a streamed group transition", "[audio][music][.device]")
 {
     using namespace ludus::foundation;

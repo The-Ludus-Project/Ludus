@@ -114,6 +114,54 @@ TEST_CASE("Streaming instances refill concurrently, replay and retire independen
     PlayParams params;
     REQUIRE(system.PlayClip(params, replay) == Status::NotReady);
 }
+TEST_CASE("A stream in a reused voice slot reports no progress before it is mixed",
+          "[audio][stream][native-audio-worker]")
+{
+    AudioSystem system;
+    SystemConfig config;
+    config.SystemMode = Mode::Offline;
+    config.LogicalVoiceCapacity = 1;
+    config.MixedVoiceCapacity = 1;
+    REQUIRE(system.Initialize(config) == Status::Ok);
+    const Array<uint8> wav = test::MakeSineWav(48000, 2, 48000, 440, 0.4);
+    StreamDescriptor descriptor;
+    descriptor.Looping = true;
+    StreamHandle previousStream;
+    VoiceHandle previous;
+    REQUIRE(system.PrepareStream(wav, descriptor, previousStream) == Status::Ok);
+    REQUIRE(system.PlayStream(previousStream, 0, 6, 0.2F, previous) == Status::Ok);
+    float32 output[1024];
+    VoiceInfo info;
+    for (uint32 i = 0; i < 200 && info.CursorFrame < 2048; ++i)
+    {
+        REQUIRE(system.RenderOffline(output, ChannelLayout::Stereo, BufferLayout::Interleaved, 512) == Status::Ok);
+        system.Service();
+        REQUIRE(system.GetVoiceInfo(previous, info) == Status::Ok);
+        threading::SleepFor(timing::Milliseconds(1));
+    }
+    REQUIRE(info.CursorFrame >= 2048);
+    REQUIRE(system.RetireStream(previousStream) == Status::Ok);
+    REQUIRE(system.Stop(previous) == Status::Ok);
+
+    StreamHandle stream;
+    VoiceHandle voice;
+    REQUIRE(system.PrepareStream(wav, descriptor, stream) == Status::Ok);
+    Status admitted = Status::VoiceCapacity;
+    for (uint32 i = 0; i < 200 && admitted == Status::VoiceCapacity; ++i)
+    {
+        REQUIRE(system.RenderOffline(output, ChannelLayout::Stereo, BufferLayout::Interleaved, 512) == Status::Ok);
+        system.Service();
+        admitted = system.PlayStream(stream, 0, 6, 0.2F, voice);
+    }
+    REQUIRE(admitted == Status::Ok);
+    REQUIRE(voice.Slot == previous.Slot);
+    REQUIRE(system.GetVoiceInfo(voice, info) == Status::Ok);
+    CHECK(info.State == VoiceState::Pending);
+    CHECK(info.CursorFrame == 0);
+    CHECK(info.StartFrame == 0);
+    system.StopAll();
+    REQUIRE(system.BeginShutdown() == Status::Ok);
+}
 TEST_CASE("A WAV with a forged format chunk size is rejected instead of hanging the decoder", "[audio][source]")
 {
     // A decoder that loops here never returns, so the regression is the CTest deadline.
