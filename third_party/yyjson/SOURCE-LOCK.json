@@ -1,11 +1,11 @@
 {
   "name": "yyjson",
-  "version": "0.10.0",
+  "version": "0.13.0",
   "license": "MIT",
-  "release_url": "https://github.com/ibireme/yyjson/releases/tag/0.10.0",
+  "release_url": "https://github.com/ibireme/yyjson/releases/tag/0.13.0",
   "files": {
-    "yyjson.h": "adce02aef5dfd868f7c0b632bd23bc0e79fa710b70d93bfe334c2bd15b21a41d",
-    "yyjson.c": "98489c068ab65298320710e5be4c1090af1b5676e41301a3525b2e732641aace"
+    "yyjson.h": "ef803cda5c06b8962face6dfa39c3284b3bcf3e73f4d7317664690cc779679ca",
+    "yyjson.c": "d2d58ef0a3b2267862dc363832c4f3185fd375aea933d5d3419d1a940d6ece2e"
   },
   "notes": "Vendored release sources. CMake verifies exact bytes without network access. Content provides a fixed-pool reader, rejects duplicates/unknown schemas, and exposes no parser types. Engine compilation stays exception-free."
 }

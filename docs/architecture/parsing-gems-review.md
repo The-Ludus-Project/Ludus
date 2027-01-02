@@ -264,7 +264,7 @@ measured Ludus gains:
   duplicate rejection and domain numeric policy are explicit stricter rules.
 - [yyjson API](https://ibireme.github.io/yyjson/doc/doxygen/html/api.html):
   configurable allocators, pool-backed documents, and parsing options. For
-  actual compatibility use the bundled [0.10.0 header](../../third_party/yyjson/yyjson.h)
+  actual compatibility use the bundled [0.13.0 header](../../third_party/yyjson/yyjson.h)
   and [hash-verified build](../../third_party/yyjson/CMakeLists.txt); upstream
   latest documentation does not override the repository pin.
 - [simdjson On-Demand](https://simdjson.org/api/4.6.4/md_doc_2basics.html):

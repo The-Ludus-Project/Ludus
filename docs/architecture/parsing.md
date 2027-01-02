@@ -34,7 +34,7 @@ changes, and rejected alternatives from the requested Gems reading.
 ## Decisions
 
 1. Share a small parsing foundation, not a universal language framework.
-2. Keep the bundled yyjson 0.10.0 backend for current JSON content. Preserve
+2. Keep the bundled yyjson 0.13.0 backend for current JSON content. Preserve
    strict schemas and public Content APIs during incremental migration.
 3. Separate syntax recognition, typed decoding, reference resolution, and
    resource preparation. Only a fully validated candidate can be published.
@@ -63,7 +63,7 @@ changes, and rejected alternatives from the requested Gems reading.
 | Existing code | Observed behavior | Design implication |
 | --- | --- | --- |
 | [Content JSON](../../modules/content/src/json.cpp) and [public facade](../../modules/content/include/ludus/content/json.h) | yyjson DOM with a fallibly allocated pool, 1 MiB input cap, postparse depth and duplicate-key checks, canonical bounded writer | Reuse the dependency and behavior; improve diagnostics and limits before optimizing |
-| [yyjson build](../../third_party/yyjson/CMakeLists.txt) | Bundled 0.10.0 C11 source verified by SHA-256; static SDK dependency | A backend extraction must preserve the pin, hashes, license, and installed static link closure |
+| [yyjson build](../../third_party/yyjson/CMakeLists.txt) | Bundled 0.13.0 C11 source verified by SHA-256; static SDK dependency | A backend extraction must preserve the pin, hashes, license, and installed static link closure |
 | [Catalog](../../modules/content/src/catalog.cpp) and [audio definitions](../../modules/audio/content/src/definitions.cpp) | Domain readers build typed values above JSON | Keep validation in those domains; Parsing must not understand audio or resource identity |
 | [Game-host protocol](../../modules/runtime/game_host/src/protocol_codec.cpp) | Private closed JSON subset, bounded framing, scalar fields and flat records | Preserve wire grammar and error semantics; extraction is a separate compatibility change |
 | [Diagnostic control codec](../../modules/foundation/base/src/diagnostic_control_codec.cpp) | Independent bounded infrastructure codec in Base | Keep it independent: Base cannot acquire a dependency on higher parsing modules |
@@ -933,11 +933,24 @@ keys do not count as values. Hard ceilings of depth 64 and 256 members per
 object bound recursion and quadratic duplicate comparison. The default Content
 profile retains its depth 32 and 32-member acceptance limits.
 
-Syntax/encoding errors have byte offsets. DOM validation errors use
+Syntax/encoding errors have byte offsets. An invalid string escape reports the
+backslash that starts it. DOM validation errors use
 UNKNOWN_BYTE_OFFSET because yyjson supplies no source span map. No approximate
 field offset is reported as exact. Domain field diagnostics remain in Content
 and Audio. No source snapshot, lexer, AST, editor recovery, cancellation,
 streaming reader, exact-number mode, or cooker has been introduced by P1.
+
+The backend moved from yyjson 0.10.0 to 0.13.0 for the
+[large-input advisory](https://github.com/ibireme/yyjson/security/advisories/GHSA-f4vc-345x-4mvm),
+which callers that raise both byte budgets could reach. A comparison of the two
+releases through this adapter's read and write options found the same accepted
+documents, decoded values, workspace sizes and number spelling. Only the
+reported position of an invalid escape changed: 0.10.0 pointed after the
+backslash. To roll back, restore the 0.10.0 files with SHA-256
+`98489c068ab65298320710e5be4c1090af1b5676e41301a3525b2e732641aace` (`yyjson.c`)
+and `adce02aef5dfd868f7c0b632bd23bc0e79fa710b70d93bfe334c2bd15b21a41d`
+(`yyjson.h`), and their version in the build, source lock, SDK dependency and
+notices.
 
 The Content facade keeps its public method signatures and opaque JsonValue
 member, strict document grammar, field limits, schema readers, unsigned-integer

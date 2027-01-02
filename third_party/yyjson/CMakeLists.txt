@@ -1,12 +1,12 @@
 enable_language(C)
 foreach(pair IN ITEMS
-    "yyjson.c;98489c068ab65298320710e5be4c1090af1b5676e41301a3525b2e732641aace"
-    "yyjson.h;adce02aef5dfd868f7c0b632bd23bc0e79fa710b70d93bfe334c2bd15b21a41d")
+    "yyjson.c;d2d58ef0a3b2267862dc363832c4f3185fd375aea933d5d3419d1a940d6ece2e"
+    "yyjson.h;ef803cda5c06b8962face6dfa39c3284b3bcf3e73f4d7317664690cc779679ca")
     list(GET pair 0 name)
     list(GET pair 1 expected)
     file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${name}" actual)
     if(NOT actual STREQUAL expected)
-        message(FATAL_ERROR "yyjson 0.10.0 source hash mismatch: ${name}")
+        message(FATAL_ERROR "yyjson 0.13.0 source hash mismatch: ${name}")
     endif()
 endforeach()
 add_library(ludus_yyjson STATIC yyjson.c)
