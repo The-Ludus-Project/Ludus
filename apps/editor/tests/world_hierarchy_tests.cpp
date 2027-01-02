@@ -653,6 +653,78 @@ TEST_CASE("The World hierarchy shows an empty World and a large nested one", "[e
     world.Workspace.close();
 }
 
+TEST_CASE("An unmatched Add Component search explains itself and Return keeps the menu open",
+          "[editor][world][inspector][empty-search]")
+{
+    const QString captures = qEnvironmentVariable("LUDUS_EDITOR_LAYOUT_CAPTURE");
+    InstallEditorStyle();
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument document;
+    REQUIRE(document.LoadSchema(schema, error) == true);
+    REQUIRE(document.New(error) == true);
+    QString rig;
+    REQUIRE(document.CreateEntity(ludus::platform::GetSystemEntropySource(), error, QStringLiteral("Rig"), rig) ==
+            true);
+    OpenedWorld world;
+    OpenWorld(world, document.Encode(), QStringLiteral("components.world.json"));
+    WorldWorkspace& workspace = world.Workspace;
+    // A dotted tag sits in a submenu, whose entries the search also covers.
+    REQUIRE(workspace.CreateProjectTag(QStringLiteral("Optics.KnifeEdge"), error) == true);
+    workspace.resize(WINDOW_SIZES[1].Width, WINDOW_SIZES[1].Height);
+    workspace.show();
+    REQUIRE(workspace.SelectEntity(rig) == true);
+    QMenu* menuOrNull = workspace.findChild<QMenu*>(QStringLiteral("worldComponentMenu"));
+    REQUIRE(menuOrNull != nullptr);
+    menuOrNull->popup(workspace.mapToGlobal(QPoint()));
+    REQUIRE(menuOrNull->isVisible() == true);
+    QLineEdit* searchOrNull = menuOrNull->findChild<QLineEdit*>(QStringLiteral("worldComponentSearch"));
+    const QLabel* noMatchesOrNull = menuOrNull->findChild<QLabel*>(QStringLiteral("worldComponentNoMatches"));
+    REQUIRE(searchOrNull != nullptr);
+    REQUIRE(noMatchesOrNull != nullptr);
+    CHECK(noMatchesOrNull->isVisible() == false);
+    const QSize whole = menuOrNull->size();
+
+    searchOrNull->setText(QStringLiteral("<b>&absent</b>"));
+    QApplication::processEvents();
+    CHECK(noMatchesOrNull->isVisible() == true);
+    CHECK(noMatchesOrNull->textFormat() == Qt::PlainText);
+    CHECK(noMatchesOrNull->text() ==
+          QStringLiteral("No components match “<b>&absent</b>”. Clear the search to show every component."));
+    CHECK(noMatchesOrNull->height() >= noMatchesOrNull->heightForWidth(noMatchesOrNull->width()));
+    Capture(captures, QStringLiteral("component-menu-unmatched"), *menuOrNull);
+    // Neither Return adds a component or closes the menu.
+    const QByteArray before = workspace.Document().Encode();
+    QTest::keyClick(searchOrNull, Qt::Key_Return);
+    QTest::keyClick(searchOrNull, Qt::Key_Return);
+    CHECK(menuOrNull->isVisible() == true);
+    CHECK(searchOrNull->hasFocus() == true);
+    CHECK(workspace.Document().Encode() == before);
+
+    for (const QString& match : {QStringLiteral("light"), QStringLiteral(" knifeedge ")})
+    {
+        INFO(match.toStdString());
+        searchOrNull->setText(match);
+        CHECK(noMatchesOrNull->isVisible() == false);
+        searchOrNull->setText(QStringLiteral("absent"));
+        CHECK(noMatchesOrNull->isVisible() == true);
+    }
+    searchOrNull->clear();
+    QApplication::processEvents();
+    CHECK(noMatchesOrNull->isVisible() == false);
+    CHECK(menuOrNull->size() == whole);
+
+    // Opening the menu again starts from an empty search.
+    searchOrNull->setText(QStringLiteral("absent"));
+    menuOrNull->close();
+    menuOrNull->popup(workspace.mapToGlobal(QPoint()));
+    CHECK(searchOrNull->text().isEmpty() == true);
+    CHECK(noMatchesOrNull->isVisible() == false);
+    menuOrNull->close();
+    workspace.StopPreview();
+}
+
 TEST_CASE("Searching a project tag lists and selects the entities that carry it",
           "[editor][world][world-query][hierarchy]")
 {

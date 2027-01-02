@@ -1,6 +1,7 @@
 #include "internal/render_graph_provider_library_window.h"
 
 #include "design_tokens.h"
+#include "internal/empty_search_notice.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -102,7 +103,9 @@ bool ConfirmSharedChange(QWidget& inoutParent,
 
 RenderGraphProviderLibraryWindow::RenderGraphProviderLibraryWindow(QWidget* parentOrNull)
     : QWidget(parentOrNull), mCallerChoice(new QComboBox(this)), mFilter(new QLineEdit(this)),
-      mSummary(new QLabel(this)), mTree(new QTreeWidget(this)), mDetails(new QPlainTextEdit(this)),
+      mSummary(new QLabel(this)),
+      mNoMatches(new EmptySearchNotice(QStringLiteral("providers"), QStringLiteral("provider"), this)),
+      mTree(new QTreeWidget(this)), mDetails(new QPlainTextEdit(this)),
       mBind(new QPushButton(QStringLiteral("&Bind"), this)),
       mCreateDraft(new QPushButton(QStringLiteral("Create Project &Draft…"), this)),
       mSetDefault(new QPushButton(QStringLiteral("Set Slot De&fault…"), this)),
@@ -138,6 +141,8 @@ RenderGraphProviderLibraryWindow::RenderGraphProviderLibraryWindow(QWidget* pare
     mSummary->setTextFormat(Qt::PlainText);
     mSummary->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(mSummary);
+    mNoMatches->setObjectName(QStringLiteral("renderGraphProviderNoMatches"));
+    layout->addWidget(mNoMatches);
     QSplitter* splitter = new QSplitter(Qt::Vertical, this);
     mTree->setObjectName(QStringLiteral("renderGraphProviderTree"));
     mTree->setColumnCount(COLUMN_COUNT);
@@ -453,6 +458,7 @@ void RenderGraphProviderLibraryWindow::populateRows()
 void RenderGraphProviderLibraryWindow::applyFilter()
 {
     const QString filter = mFilter->text().trimmed();
+    bool hasMatch = false;
     for (QTreeWidgetItemIterator item(mTree); *item != nullptr; ++item)
     {
         const int32 index = (*item)->data(ID_COLUMN, ROW_ROLE).toInt();
@@ -460,9 +466,14 @@ void RenderGraphProviderLibraryWindow::applyFilter()
         {
             continue;
         }
-        (*item)->setHidden(filter.isEmpty() == false &&
-                           DescribeQueryProvider(mRows.at(index)).contains(filter, Qt::CaseInsensitive) == false);
+        const bool isMatch = filter.isEmpty() == true ||
+                             DescribeQueryProvider(mRows.at(index)).contains(filter, Qt::CaseInsensitive) == true;
+        hasMatch = hasMatch == true || isMatch == true;
+        (*item)->setHidden(isMatch == false);
     }
+    // The group rows stay, so the notice alone says that the search matched nothing. Without providers the summary
+    // explains the empty list.
+    mNoMatches->SetResult(filter, mRows.isEmpty() == true || hasMatch == true);
 }
 
 bool RenderGraphProviderLibraryWindow::SelectProvider(const QString& id, const QString& slot)

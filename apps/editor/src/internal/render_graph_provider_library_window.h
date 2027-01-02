@@ -22,6 +22,8 @@ QT_END_NAMESPACE
 
 namespace ludus::editor
 {
+class EmptySearchNotice;
+
 /// What the Algorithm Library needs from the workspace that owns the render-graph package (#3695). Every edit goes
 /// through the workspace's document, so history, Save and validation stay in one owner. GUI thread only.
 class RenderGraphProviderLibraryHost
@@ -147,6 +149,7 @@ private:
     QComboBox* mCallerChoice;
     QLineEdit* mFilter;
     QLabel* mSummary;
+    EmptySearchNotice* mNoMatches;
     QTreeWidget* mTree;
     QPlainTextEdit* mDetails;
     QPushButton* mBind;

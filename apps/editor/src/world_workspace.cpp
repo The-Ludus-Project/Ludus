@@ -49,6 +49,7 @@
 #include "internal/editor_files.h"
 #include "internal/editor_icons.h"
 #include "internal/editor_identity.h"
+#include "internal/empty_search_notice.h"
 #include "internal/level_workspace.h"
 #include "internal/material_inspection.h"
 #include "internal/material_scattering_check.h"
@@ -117,6 +118,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
@@ -257,6 +259,30 @@ private:
     const char* mName;
 };
 #endif
+
+/// The search field of the Add Component menu. A line edit passes Return on to its menu, which then activates the
+/// search row and closes: keep an unmatched search open so it can be corrected.
+class ComponentSearchField final : public QLineEdit
+{
+public:
+    /// The notice must outlive every key press in the field: both belong to the menu.
+    ComponentSearchField(const EmptySearchNotice& notice, QWidget* parent) : QLineEdit(parent), mNotice(notice) {}
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        const bool isReturn = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter;
+        if (isReturn == true && mNotice.isHidden() == false)
+        {
+            event->accept();
+            return;
+        }
+        QLineEdit::keyPressEvent(event);
+    }
+
+private:
+    const EmptySearchNotice& mNotice;
+};
 
 /// Room in a recovery envelope for its header line and SHA-256 hex digest line.
 constexpr foundation::int64 MAX_RECOVERY_HEADER_BYTES = 256;
@@ -6408,7 +6434,10 @@ void WorldWorkspace::finishComponentMenu()
         return;
     }
     // A long list gets a search field on top: typing narrows the components by name.
-    QLineEdit* search = new QLineEdit(mComponentMenu);
+    EmptySearchNotice* notice =
+        new EmptySearchNotice(QStringLiteral("components"), QStringLiteral("component"), mComponentMenu);
+    notice->setObjectName(QStringLiteral("worldComponentNoMatches"));
+    QLineEdit* search = new ComponentSearchField(*notice, mComponentMenu);
     search->setObjectName(QStringLiteral("worldComponentSearch"));
     search->setPlaceholderText(QStringLiteral("Search components"));
     search->setAccessibleName(QStringLiteral("Search components"));
@@ -6416,22 +6445,35 @@ void WorldWorkspace::finishComponentMenu()
     QWidgetAction* searchAction = new QWidgetAction(mComponentMenu);
     searchAction->setDefaultWidget(search);
     mComponentMenu->insertAction(choices.first(), searchAction);
+    notice->setContentsMargins(design::SPACING_SMALL,
+                               design::SPACING_EXTRA_SMALL,
+                               design::SPACING_SMALL,
+                               design::SPACING_EXTRA_SMALL);
+    QWidgetAction* noticeAction = new QWidgetAction(mComponentMenu);
+    noticeAction->setDefaultWidget(notice);
+    noticeAction->setVisible(false);
+    mComponentMenu->insertAction(choices.first(), noticeAction);
     mComponentMenu->insertSeparator(choices.first());
-    connect(search, &QLineEdit::textChanged, mComponentMenu, [choices](const QString& text) {
+    connect(search, &QLineEdit::textChanged, mComponentMenu, [choices, notice, noticeAction](const QString& text) {
+        const QString query = text.trimmed();
+        bool hasMatch = false;
         for (QAction* choice : choices)
         {
-            bool isMatch = choice->text().contains(text, Qt::CaseInsensitive);
+            bool isMatch = choice->text().contains(query, Qt::CaseInsensitive);
             if (choice->menu() != nullptr)
             {
                 for (QAction* child : choice->menu()->actions())
                 {
-                    const bool hasTag = child->data().toString().contains(text, Qt::CaseInsensitive);
+                    const bool hasTag = child->data().toString().contains(query, Qt::CaseInsensitive);
                     child->setVisible(hasTag);
                     isMatch = isMatch == true || hasTag == true;
                 }
             }
             choice->setVisible(isMatch);
+            hasMatch = hasMatch == true || isMatch == true;
         }
+        notice->SetResult(query, hasMatch);
+        noticeAction->setVisible(query.isEmpty() == false && hasMatch == false);
     });
     connect(mComponentMenu, &QMenu::aboutToShow, search, [search]() {
         search->clear();

@@ -270,6 +270,82 @@ TEST_CASE("Navigation chooser filters without previewing and Escape preserves so
     CHECK(editor.textCursor() == before);
 }
 
+TEST_CASE("An unmatched navigation search explains itself and Return keeps the chooser open",
+          "[editor][code-navigation][empty-search]")
+{
+    CodeEditor editor;
+    editor.setPlainText(QStringLiteral("source"));
+    editor.show();
+    CodeNavigation& navigation = editor.GetNavigation();
+    const QTextCursor before = editor.textCursor();
+    QSignalSpy chosen(&navigation, &CodeNavigation::ResultChosen);
+    QSignalSpy requested(&navigation, &CodeNavigation::FileRequested);
+    SECTION("Symbols")
+    {
+        navigation.ShowResults({{QStringLiteral("Evaluate Material"), {}, {}, 0, 0, false},
+                                {QStringLiteral("Trace Scene"), {}, {}, 0, 0, false}},
+                               QStringLiteral("Choose a symbol"));
+    }
+    SECTION("Quick Open Source")
+    {
+        navigation.BeginSource(QStringLiteral("package"),
+                               QStringLiteral("trace.slang"),
+                               {QStringLiteral("material.slang"), QStringLiteral("trace.slang")});
+        navigation.EndSource();
+        for (QAction* action : navigation.GetActions())
+        {
+            if (action->text() == QStringLiteral("Quick Open Source"))
+            {
+                action->trigger();
+            }
+        }
+    }
+    REQUIRE(navigation.IsChoosing() == true);
+    QLineEdit* filterOrNull = editor.findChild<QLineEdit*>(QStringLiteral("codeNavigationFilter"));
+    QListWidget* resultsOrNull = editor.findChild<QListWidget*>(QStringLiteral("codeNavigationResults"));
+    const QLabel* messageOrNull = editor.findChild<QLabel*>(QStringLiteral("codeNavigationMessage"));
+    const QLabel* noMatchesOrNull = editor.findChild<QLabel*>(QStringLiteral("codeNavigationNoMatches"));
+    REQUIRE(filterOrNull != nullptr);
+    REQUIRE(resultsOrNull != nullptr);
+    REQUIRE(messageOrNull != nullptr);
+    REQUIRE(noMatchesOrNull != nullptr);
+    const QString message = messageOrNull->text();
+    CHECK(noMatchesOrNull->isVisible() == false);
+
+    // The search is quoted as typed, never read as markup or as another placeholder.
+    QTest::keyClicks(filterOrNull, QStringLiteral("<b>%1</b>"));
+    CHECK(resultsOrNull->count() == 0);
+    CHECK(noMatchesOrNull->isVisible() == true);
+    CHECK(noMatchesOrNull->textFormat() == Qt::PlainText);
+    CHECK(noMatchesOrNull->text() ==
+          QStringLiteral("No results match “<b>%1</b>”. Clear the search to show every result."));
+    CHECK(messageOrNull->isVisible() == true);
+    CHECK(messageOrNull->text() == message);
+    QTest::keyClick(filterOrNull, Qt::Key_Return);
+    CHECK(navigation.IsChoosing() == true);
+    CHECK(filterOrNull->hasFocus() == true);
+    CHECK(chosen.isEmpty() == true);
+    CHECK(requested.isEmpty() == true);
+    CHECK(editor.textCursor() == before);
+
+    filterOrNull->setText(QStringLiteral("material"));
+    CHECK(resultsOrNull->count() == 1);
+    CHECK(noMatchesOrNull->isVisible() == false);
+    filterOrNull->setText(QStringLiteral("absent"));
+    CHECK(noMatchesOrNull->isVisible() == true);
+    filterOrNull->clear();
+    CHECK(resultsOrNull->count() == 2);
+    CHECK(noMatchesOrNull->isVisible() == false);
+
+    // A failure replaces the results, so its own message explains the empty list.
+    filterOrNull->setText(QStringLiteral("absent"));
+    navigation.ReportFailure(QStringLiteral("The source could not be opened."));
+    CHECK(noMatchesOrNull->isVisible() == false);
+    CHECK(messageOrNull->isVisible() == true);
+    filterOrNull->clear();
+    CHECK(noMatchesOrNull->isVisible() == false);
+}
+
 TEST_CASE("Ctrl+click on a Slang name requests its definition without selecting or editing",
           "[editor][code-navigation]")
 {

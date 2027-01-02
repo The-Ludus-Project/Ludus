@@ -423,6 +423,12 @@ A search or filter that hides every row says so beside the list, quotes the
 search text and names the way back. An empty list otherwise reads as missing
 project data. Keep any other notice about the list, such as a truncated scan,
 visible at the same time.
+`EmptySearchNotice` in `apps/editor/src/internal/empty_search_notice.h` shows
+this line for a searchable list, and hides it when the list has no rows to
+search. Return on an unmatched search leaves the list open with the focus in the
+search field.
+
+![Five unmatched searches, each with the notice between the search field and the list: a navigation picker, the Document Outline, the Add Component menu, the Shader Explorer with its package summary still shown, and the Algorithm Library](../assets/editor/unmatched-searches.png)
 
 ### Heuristic pass before an author session
 

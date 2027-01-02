@@ -759,6 +759,7 @@ add_library(ludus_editor_code STATIC
     src/internal/code_syntax_service.h src/code_syntax_service.cpp
     src/internal/code_diagnostic_callout.h src/code_diagnostic_callout.cpp
     src/internal/breadcrumb_text.h src/breadcrumb_text.cpp
+    src/internal/empty_search_notice.h src/empty_search_notice.cpp
     src/internal/code_structure_view.h src/code_structure_view.cpp
     src/internal/code_document.h src/internal/code_edit_scope.h
     src/internal/code_text.h src/code_text.cpp

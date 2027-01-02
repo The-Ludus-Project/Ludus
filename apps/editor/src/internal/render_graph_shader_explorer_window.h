@@ -20,6 +20,8 @@ QT_END_NAMESPACE
 
 namespace ludus::editor
 {
+class EmptySearchNotice;
+
 /// What Shader Explorer needs from the workspace that owns the render-graph package
 /// (rendering workspace RW2). GUI thread only.
 class RenderGraphShaderExplorerHost
@@ -105,6 +107,7 @@ private:
     [[nodiscard]] const RenderGraphShaderExplorerStage* currentStageOrNull() const;
     QLineEdit* mFilter;
     QLabel* mSummary;
+    EmptySearchNotice* mNoMatches;
     QLabel* mStatus;
     QPushButton* mOpen;
     QPushButton* mShowNode;
