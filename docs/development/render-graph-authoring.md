@@ -12831,6 +12831,106 @@ The test captures the baseline, combined and indirect views, switches the
 selected light off and back on, restores the baseline and orbits the camera.
 It writes eight PNG files to that directory.
 
+#### Measured limits of the live probe field
+
+`ludus_dynamic_diffuse_tests` compares the field with the RT1 CPU oracle and GPU
+reference in two rooms joined by one doorway
+([#2386](https://github.com/The-Ludus-Project/Ludus/issues/2386)). A 5 cm wall
+divides them, a 40 cd point light stands in one room, and a sliding door holds
+three poses. The rooms make the 24 × 6 × 16 probes exactly 0.4 m apart. The test
+reads 36 receivers on the floor and both wall faces, 2.5 cm to 2.1 m from the
+wall's center. Every value is one-bounce indirect radiance from a white Lambert
+receiver, before exposure. The static control is a one-bounce
+[probe bake](#baked-lighting-probe-gi-and-surface-charts) of the open door at the same
+probe positions.
+
+Means in nits over the 18 receivers of each room, on llvmpipe:
+
+| Door | Lit room, RT1 | Lit room, live | Dark room, RT1 | Dark room, live | Dark room, live without visibility | Dark room, open-door bake |
+| --- | --- | --- | --- | --- | --- | --- |
+| Open | 1.084 | 1.105 | 0.122 | 0.099 | 0.129 | 0.084 |
+| Half closed | 1.127 | 1.157 | 0.036 | 0.028 | 0.077 | 0.084 |
+| Closed | 1.146 | 1.181 | 0 | 0.0006 | 0.052 | 0.084 |
+
+- **Spill through the wall.** With the door closed, the brightest dark receiver
+  reads 0.0065 nits, 0.6% of the lit room's mean. The same probes read without
+  their distance moments give 0.33 nits there, and the open-door bake keeps
+  0.54 nits where the doorway was.
+- **Bounce through the doorway.** The dark room keeps 81% of the RT1 mean with the
+  door open and 76% with it half closed. Single receivers near the opening are
+  less accurate: 45 cm from the half-closed door, the field reads 0.10 nits
+  against 0.25.
+- **Lit room.** The mean is within 4% of RT1. Single receivers differ by up to 25%.
+- **Stale lighting.** A scene revision refreshes the whole field before its first
+  draw, so no frame shows the previous door pose. A superseded candidate leaves the
+  committed field unchanged byte for byte.
+
+Each refresh traces 294,912 probe rays, plus a shadow ray for each light that a hit
+needs. The CPU and GPU references agree within 0.00001 nits. These numbers check
+correctness only. Ludus enables Vulkan ray queries only on physical adapters, so the
+comparison cases skip on llvmpipe; this run used a local override that reported
+llvmpipe as a physical adapter.
+
+#### Compare probe refreshes at one ray budget
+
+The same test spreads one refresh over eight frames in two ways. Both trace 36,864
+probe rays per frame, 128 in every block of 2 × 2 × 2 probes:
+
+- **Few rays.** All 2,304 probes trace 16 of their 128 directions. Later frames
+  average in the remaining directions.
+- **Rotating subset.** One probe of each block, 288 in all, traces its 128
+  directions. The other probes keep the lighting of the previous scene revision.
+
+Only the test uses these schedules. The viewport trial and SDK views still refresh
+the whole field before the first draw.
+
+The door moves from open to closed. Values are in nits after each displayed frame.
+The error is the mean absolute difference from RT1 over the 18 lit-room receivers,
+whose RT1 mean is 1.146. The dark room should read zero; it averaged 0.099 before
+the move.
+
+| Frame | Few rays: lit error | Few rays: dark mean | Few rays: dark maximum | Rotating: lit error | Rotating: dark mean | Rotating: dark maximum |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0.376 | 0.0031 | 0.047 | 0.082 | 0.0423 | 0.261 |
+| 2 | 0.330 | 0.0008 | 0.014 | 0.068 | 0.0102 | 0.036 |
+| 4 | 0.198 | 0.0002 | 0.002 | 0.068 | 0.0088 | 0.036 |
+| 6 | 0.176 | 0.0003 | 0.004 | 0.071 | 0.0019 | 0.016 |
+| 8 | 0.071 | 0.0006 | 0.006 | 0.071 | 0.0006 | 0.006 |
+
+- **Old light.** With few rays, no probe keeps the old lighting after the first
+  frame. The brightest dark receiver falls below 1% of the lit room's mean for good
+  at frame 4, because early frames also estimate visibility from few rays. With
+  rotation it does so at frame 7.
+- **Noise.** With few rays, the lit room's error starts at 33% of its mean and falls
+  to 6% at frame 8, although the door barely changes that room. Rotation stays
+  between 6% and 7%.
+- **Opening the door.** The dark room's error ends at 0.026 nits under both
+  schedules. It starts at 0.085 with few rays and 0.059 with rotation.
+- **End state.** Rotation ends with the same bytes as a whole-field refresh. The few
+  rays match its room means within 0.01%.
+- **Interrupted refreshes.** A revision that arrives mid-refresh starts a new
+  eight-frame cycle in the same field. A candidate writes nothing until it is
+  committed. When the scene bounds change, the probes move, so a rotating refresh
+  starts an empty field with few rays instead.
+- **Memory.** A whole-field candidate holds a second 4,718,640-byte field while the
+  committed one stays drawable. A budgeted candidate continues in the committed
+  field and adds 2,048 bytes for its schedule. Acceleration structures are excluded.
+
+Neither schedule is better on both counts: few rays remove old light sooner, and
+rotation keeps the rest of the scene steady. Camera motion and cuts do not affect
+either one, because the field is in world space.
+
+Frame costs are not measured yet. On a GPU with inline ray queries and timestamps,
+run the opt-in case, which reports the refresh pass's median and 95th percentile for
+each schedule. llvmpipe's timestamps do not cover the traced work.
+
+```bash
+out/build/linux-clang-development/modules/graphics/renderer/ludus_dynamic_diffuse_tests "[.benchmark]"
+```
+
+Composite time, total frame time and the installed-SDK replay also remain in
+[#2386](https://github.com/The-Ludus-Project/Ludus/issues/2386).
+
 ### Try screen-space diffuse GI
 
 In the native World viewport, select the **Default** render graph and turn on

@@ -1,0 +1,23 @@
+// Test-only (issue 2386): the production DDGI receiver lookup at chosen world positions, with and without the probes'
+// distance moments. LookupRecord in dynamic_diffuse_tests.cpp is the host layout.
+#include "foundation_math.luslh"
+#include "probe_volume_lookup.luslh"
+
+static const uint32 WORDS_PER_RECEIVER = 4;
+static const uint32 NORMAL_WORD = 1;
+static const uint32 WEIGHTED_WORD = 2;
+static const uint32 UNWEIGHTED_WORD = 3;
+
+RWStructuredBuffer<float32x4> receivers;
+
+[stage(compute), threads(1, 1, 1)]
+void ComputeMain(in uint32x3 dispatchThreadId : DispatchThreadId)
+{
+    uint32 baseWord = dispatchThreadId.x * WORDS_PER_RECEIVER;
+    float32x3 positionWorld = receivers[baseWord].xyz;
+    float32x3 normalWorld = receivers[baseWord + NORMAL_WORD].xyz;
+    receivers[baseWord + WEIGHTED_WORD] =
+        float32x4(ReadDynamicDiffuse(positionWorld, normalWorld, ProbeLookupVisibility::DistanceMoments), 0);
+    receivers[baseWord + UNWEIGHTED_WORD] =
+        float32x4(ReadDynamicDiffuse(positionWorld, normalWorld, ProbeLookupVisibility::Ignored), 0);
+}

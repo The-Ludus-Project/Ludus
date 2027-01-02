@@ -8,6 +8,7 @@
 #include "../shaders/probe_volume_layout.h"
 #if defined(LUDUS_RENDERER_SCREEN_SPACE_GI)
 #    include "renderer_dynamic_diffuse.h"
+#    include "renderer_dynamic_diffuse_budget.h"
 #endif
 
 namespace ludus::graphics::renderer::internal
@@ -22,12 +23,43 @@ constexpr uint32 COUNT_Z = 16;
 constexpr uint32 PROBE_COUNT = COUNT_X * COUNT_Y * COUNT_Z;
 constexpr usize FIELD_BYTES =
     (LUDUS_DDGI_GRID_WORDS + PROBE_COUNT * LUDUS_DDGI_BINS * LUDUS_DDGI_BIN_WORDS) * sizeof(math::Vector4);
+constexpr uint32 BLOCK_COUNT = PROBE_COUNT / LUDUS_DDGI_CYCLE_FRAMES;
+static_assert(DynamicDiffuse::CYCLE_FRAMES == LUDUS_DDGI_CYCLE_FRAMES);
+static_assert(LUDUS_DDGI_BLOCK_EDGE * LUDUS_DDGI_BLOCK_EDGE * LUDUS_DDGI_BLOCK_EDGE == LUDUS_DDGI_CYCLE_FRAMES);
+static_assert(COUNT_X % LUDUS_DDGI_BLOCK_EDGE == 0 && COUNT_Y % LUDUS_DDGI_BLOCK_EDGE == 0 &&
+              COUNT_Z % LUDUS_DDGI_BLOCK_EDGE == 0);
+/// Byte distance between two frames' schedule entries: Vulkan's largest permitted storage offset alignment.
+constexpr usize SCHEDULE_STRIDE_BYTES = 256;
+/// Frame index and mode.
+constexpr usize SCHEDULE_ENTRY_BYTES = 2 * sizeof(uint32);
 constexpr usize RAY_BUDGET_BYTES = usize{128} * 1024 * 1024;
 bool IsAccepted(Status status) noexcept
 {
     return status == Status::Ready || status == Status::Pending;
 }
 #if defined(LUDUS_RENDERER_SCREEN_SPACE_GI)
+/// ProbeRefreshMode in renderer_dynamic_diffuse.lusl.
+enum class ProbeRefreshMode : uint32
+{
+    FewRays = 0,
+    RotatingSubset = 1,
+};
+
+Status CreateSchedule(rhi::DeviceHandle device, ProbeRefreshMode mode, rhi::BufferHandle& outSchedule) noexcept
+{
+    constexpr usize STRIDE_WORDS = SCHEDULE_STRIDE_BYTES / sizeof(uint32);
+    StaticArray<uint32, STRIDE_WORDS * DynamicDiffuse::CYCLE_FRAMES> words{};
+    for (uint32 frame = 0; frame < DynamicDiffuse::CYCLE_FRAMES; ++frame)
+    {
+        words[frame * STRIDE_WORDS] = frame;
+        words[frame * STRIDE_WORDS + 1] = static_cast<uint32>(mode);
+    }
+    return rhi::CreateBuffer(device,
+                             {rhi::BufferRole::Storage, sizeof(words)},
+                             {reinterpret_cast<const uint8*>(words.GetData()), sizeof(words)},
+                             outSchedule);
+}
+
 constexpr usize CORNERS = 3;
 constexpr usize MAX_TRIANGLES = 262144;
 constexpr usize MAX_WORDS = 4194304;
@@ -228,18 +260,27 @@ DynamicDiffuse::~DynamicDiffuse() noexcept
     if (mIsActive == true)
     {
         static_cast<void>(rhi::DiscardOrderedGraph(mDevice, mGraph));
-        static_cast<void>(rhi::Destroy(mDevice, mBindings));
+        for (rhi::BindingSetHandle& bindings : mBindings)
+        {
+            static_cast<void>(rhi::Destroy(mDevice, bindings));
+        }
         static_cast<void>(rhi::Destroy(mDevice, mPipeline));
         static_cast<void>(rhi::Destroy(mDevice, mLayout));
         static_cast<void>(rhi::Destroy(mDevice, mShader));
         static_cast<void>(rhi::Destroy(mDevice, mScene));
         static_cast<void>(rhi::Destroy(mDevice, mGeometry));
         static_cast<void>(rhi::Destroy(mDevice, mInputs));
-        static_cast<void>(rhi::Destroy(mDevice, mField));
+        static_cast<void>(rhi::Destroy(mDevice, mSchedule));
+        if (mIsFieldOwner == true)
+        {
+            static_cast<void>(rhi::Destroy(mDevice, mField));
+        }
     }
 }
 Status DynamicDiffuse::Prepare([[maybe_unused]] rhi::DeviceHandle device,
-                               [[maybe_unused]] const RenderGraphSceneDescription& scene) noexcept
+                               [[maybe_unused]] const RenderGraphSceneDescription& scene,
+                               [[maybe_unused]] ProbeRefresh refresh,
+                               [[maybe_unused]] const DynamicDiffuse* previousOrNull) noexcept
 {
 #if defined(LUDUS_RENDERER_SCREEN_SPACE_GI)
     rhi::RayCapabilities capabilities{};
@@ -257,6 +298,16 @@ Status DynamicDiffuse::Prepare([[maybe_unused]] rhi::DeviceHandle device,
     }
     mDevice = device;
     mIsActive = true;
+    static_assert(GRID_WORDS == LUDUS_DDGI_GRID_WORDS);
+    for (usize i = 0; i < mGrid.GetSize(); ++i)
+    {
+        const math::Vector4& word = data.Words[i];
+        mGrid[i] = {word.X, word.Y, word.Z};
+    }
+    const bool canContinue = refresh != ProbeRefresh::WholeField && previousOrNull != nullptr &&
+                             previousOrNull->mIsFieldOwner == true && previousOrNull->mGrid == mGrid;
+    mRefresh = refresh == ProbeRefresh::RotatingSubset && canContinue == false ? ProbeRefresh::FewRays : refresh;
+    mFrameCount = refresh == ProbeRefresh::WholeField ? 1 : CYCLE_FRAMES;
     const rhi::RayGeometryDescription geometry
     {
         .Positions = data.Positions.GetData(),
@@ -276,7 +327,11 @@ Status DynamicDiffuse::Prepare([[maybe_unused]] rhi::DeviceHandle device,
                                    {reinterpret_cast<const uint8*>(data.Words.GetData()), mInputBytes},
                                    mInputs);
     }
-    if (IsAccepted(status) == true)
+    if (canContinue == true)
+    {
+        mField = previousOrNull->mField;
+    }
+    else if (IsAccepted(status) == true)
     {
         Array<uint8> initial;
         if (initial.TryResize(FIELD_BYTES, 0) == false)
@@ -287,8 +342,18 @@ Status DynamicDiffuse::Prepare([[maybe_unused]] rhi::DeviceHandle device,
                                    {rhi::BufferRole::Storage, FIELD_BYTES},
                                    {initial.GetData(), FIELD_BYTES},
                                    mField);
+        mIsFieldOwner = IsAccepted(status);
     }
-    const rhi::RasterShaderDescription shader = shaders::renderer_dynamic_diffuse::Compute();
+    if (IsAccepted(status) == true && mRefresh != ProbeRefresh::WholeField)
+    {
+        status = CreateSchedule(device,
+                                mRefresh == ProbeRefresh::RotatingSubset ? ProbeRefreshMode::RotatingSubset
+                                                                         : ProbeRefreshMode::FewRays,
+                                mSchedule);
+    }
+    const rhi::RasterShaderDescription shader = mRefresh == ProbeRefresh::WholeField
+                                                    ? shaders::renderer_dynamic_diffuse::Compute()
+                                                    : shaders::renderer_dynamic_diffuse_budget::Compute();
     if (IsAccepted(status) == true)
     {
         status = rhi::CreateRasterShader(device, shader, mShader);
@@ -306,7 +371,7 @@ Status DynamicDiffuse::Prepare([[maybe_unused]] rhi::DeviceHandle device,
 
 Status DynamicDiffuse::Poll() noexcept
 {
-    if (mIsActive == false || mIsCompiled == true)
+    if (mIsActive == false || mIsPrepared == true)
     {
         return Status::Ready;
     }
@@ -340,12 +405,15 @@ Status DynamicDiffuse::Poll() noexcept
                 return status;
             }
         }
-        const rhi::RasterBindingResource bindings[]{
-            { .Binding = LUDUS_DDGI_QUERY_SLOT, .Scene = mScene },
-            { .Binding = LUDUS_DDGI_INPUT_SLOT, .Buffer = mInputs, .Size = mInputBytes },
-            { .Binding = LUDUS_DDGI_OUTPUT_SLOT, .Buffer = mField, .Size = FIELD_BYTES },
-        };
-        Status status = rhi::CreateBindingSet(mDevice, mLayout, bindings, mBindings);
+        if (mRefresh != ProbeRefresh::WholeField)
+        {
+            const Status schedule = rhi::GetStatus(mDevice, mSchedule);
+            if (schedule != Status::Ready)
+            {
+                return schedule;
+            }
+        }
+        Status status = createBindings();
         if (IsAccepted(status) == false)
         {
             return status;
@@ -357,14 +425,77 @@ Status DynamicDiffuse::Poll() noexcept
         }
         mHasPipeline = true;
     }
-    for (Status status : {rhi::GetStatus(mDevice, mBindings), rhi::GetStatus(mDevice, mPipeline)})
+    for (uint32 frame = 0; frame < mFrameCount; ++frame)
     {
+        const Status status = rhi::GetStatus(mDevice, mBindings[frame]);
         if (status != Status::Ready)
         {
             return status;
         }
     }
-    return compile();
+    Status status = rhi::GetStatus(mDevice, mPipeline);
+    if (status == Status::Ready && mRefresh == ProbeRefresh::WholeField)
+    {
+        status = compile();
+    }
+    mIsPrepared = status == Status::Ready;
+    return status;
+}
+
+Status DynamicDiffuse::createBindings() noexcept
+{
+    constexpr usize WHOLE_FIELD_BINDINGS = 3;
+    for (uint32 frame = 0; frame < mFrameCount; ++frame)
+    {
+        const StaticArray<rhi::RasterBindingResource, WHOLE_FIELD_BINDINGS + 1> resources{{
+            rhi::RasterBindingResource{ .Binding = LUDUS_DDGI_QUERY_SLOT, .Scene = mScene },
+            rhi::RasterBindingResource{ .Binding = LUDUS_DDGI_INPUT_SLOT, .Buffer = mInputs, .Size = mInputBytes },
+            rhi::RasterBindingResource{ .Binding = LUDUS_DDGI_OUTPUT_SLOT, .Buffer = mField, .Size = FIELD_BYTES },
+            rhi::RasterBindingResource
+            {
+                .Binding = LUDUS_DDGI_SCHEDULE_SLOT,
+                .Buffer = mSchedule,
+                .Offset = frame * SCHEDULE_STRIDE_BYTES,
+                .Size = SCHEDULE_ENTRY_BYTES,
+            },
+        }};
+        const usize count = mRefresh == ProbeRefresh::WholeField ? WHOLE_FIELD_BINDINGS : resources.GetSize();
+        const Status status = rhi::CreateBindingSet(mDevice, mLayout, {resources.GetData(), count}, mBindings[frame]);
+        if (IsAccepted(status) == false)
+        {
+            return status;
+        }
+    }
+    return Status::Ready;
+}
+
+Status DynamicDiffuse::TakeField(DynamicDiffuse& inoutPrevious) noexcept
+{
+    if (mIsActive == false || mIsFieldOwner == true)
+    {
+        return Status::Ready;
+    }
+    if (inoutPrevious.mIsFieldOwner == false || inoutPrevious.mField != mField)
+    {
+        return Status::InvalidState;
+    }
+    inoutPrevious.mIsFieldOwner = false;
+    mIsFieldOwner = true;
+    return Status::Ready;
+}
+
+Status DynamicDiffuse::PrepareFrame() noexcept
+{
+    if (mIsActive == false || mHasFrame == true || IsRefreshing() == false)
+    {
+        return Status::Ready;
+    }
+    if (mIsPrepared == false)
+    {
+        return Status::NotReady;
+    }
+    // A frame encoded through a borrowed field would change what the committed revision draws.
+    return mIsFieldOwner == true ? compile() : Status::InvalidState;
 }
 
 Status DynamicDiffuse::compile() noexcept
@@ -373,6 +504,9 @@ Status DynamicDiffuse::compile() noexcept
     rhi::GraphVersion inputs;
     rhi::GraphVersion field;
     rhi::GraphVersion written;
+    rhi::GraphVersion schedule;
+    const bool isWholeField = mRefresh == ProbeRefresh::WholeField;
+    static_cast<void>(rhi::DiscardOrderedGraph(mDevice, mGraph));
     Status status = rhi::CreateOrderedGraph(mDevice, mGraph);
     if (status == Status::Ready)
     {
@@ -386,6 +520,10 @@ Status DynamicDiffuse::compile() noexcept
     {
         status = rhi::ImportGraphBuffer(mDevice, mGraph, mField, field);
     }
+    if (status == Status::Ready && isWholeField == false)
+    {
+        status = rhi::ImportGraphBuffer(mDevice, mGraph, mSchedule, schedule);
+    }
     if (status == Status::Ready)
     {
         status = rhi::NextGraphVersion(mDevice, mGraph, field, written);
@@ -396,12 +534,24 @@ Status DynamicDiffuse::compile() noexcept
             {scene, rhi::GraphAccessMode::AccelerationStructureRead, 0, 0, rhi::RasterVisibility::Compute},
             {inputs, rhi::GraphAccessMode::StorageRead, 0, mInputBytes, rhi::RasterVisibility::Compute},
             {written, rhi::GraphAccessMode::StorageReadWrite, 0, FIELD_BYTES, rhi::RasterVisibility::Compute},
+            {schedule,
+             rhi::GraphAccessMode::StorageRead,
+             mFrame * SCHEDULE_STRIDE_BYTES,
+             SCHEDULE_ENTRY_BYTES,
+             rhi::RasterVisibility::Compute},
         };
-        const rhi::ComputeDispatch dispatch{mPipeline, mBindings, {PROBE_COUNT, 1, 1}};
+        const rhi::ComputeDispatch dispatch
+        {
+            .Pipeline = mPipeline,
+            .Bindings = mBindings[mFrame],
+            .Groups = {isWholeField == true ? PROBE_COUNT : BLOCK_COUNT, 1, 1},
+        };
         rhi::GraphPassDescription pass;
         pass.Name = "Deferred/DDGI Refresh";
         pass.Uses = uses;
-        pass.UseCount = sizeof(uses) / sizeof(uses[0]);
+        constexpr usize USE_COUNT = sizeof(uses) / sizeof(uses[0]);
+        // The schedule comes last because a whole-field refresh has none.
+        pass.UseCount = isWholeField == true ? USE_COUNT - 1 : USE_COUNT;
         pass.Dispatch = &dispatch;
         status = rhi::AddGraphPass(mDevice, mGraph, pass);
     }
@@ -414,19 +564,32 @@ Status DynamicDiffuse::compile() noexcept
         rhi::GraphReport report;
         status = rhi::CompileOrderedGraph(mDevice, mGraph, report);
     }
-    mIsCompiled = status == Status::Ready;
+    mHasFrame = status == Status::Ready;
     return status;
 }
 
 Status DynamicDiffuse::Encode(rhi::SurfaceHandle surface) noexcept
 {
-    if (mIsActive == false || mHasEncoded == true)
+    if (mIsActive == false || IsRefreshing() == false)
     {
         return Status::Ready;
     }
+    if (mHasFrame == false)
+    {
+        return Status::NotReady;
+    }
     const Status status = rhi::EncodeOrderedGraph(mDevice, surface, mGraph);
-    mHasEncoded = status == Status::Ready;
+    if (status == Status::Ready)
+    {
+        mHasFrame = false;
+        ++mFrame;
+    }
     return status;
+}
+
+bool DynamicDiffuse::IsRefreshing() const noexcept
+{
+    return mIsActive == true && mFrame < mFrameCount;
 }
 
 rhi::RasterBindingResource DynamicDiffuse::GetField() const noexcept

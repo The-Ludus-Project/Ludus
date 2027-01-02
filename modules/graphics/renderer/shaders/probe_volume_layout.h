@@ -29,3 +29,9 @@
 #define LUDUS_DDGI_QUERY_SLOT 0
 #define LUDUS_DDGI_INPUT_SLOT 1
 #define LUDUS_DDGI_OUTPUT_SLOT 2
+// A budgeted refresh spreads one whole-field refresh over eight frames. Each frame traces LUDUS_DDGI_RAYS rays in every
+// block of 2 x 2 x 2 probes.
+#define LUDUS_DDGI_SCHEDULE_SLOT 3
+#define LUDUS_DDGI_BLOCK_EDGE 2
+#define LUDUS_DDGI_CYCLE_FRAMES 8
+#define LUDUS_DDGI_FRAME_RAYS (LUDUS_DDGI_RAYS / LUDUS_DDGI_CYCLE_FRAMES)
