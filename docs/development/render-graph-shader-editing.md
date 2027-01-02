@@ -518,7 +518,7 @@ Remaining gaps:
   SwiftShader).
 - RG3b editor preview on Linux/Vulkan is not covered by this evidence.
 - No scheduling, memory or performance claim; RG4 owns measured pooling, aliasing
-  and scheduling (see [RG4a pooling](render-graph-authoring.md#pool-transient-attachments-rg4)). The editor renders runtime generations only through the RG3b
+  and scheduling (see [RG4a pooling](render-graph-pass-scheduling.md#pool-transient-attachments-rg4)). The editor renders runtime generations only through the RG3b
   preview below.
 
 ## Edit shader sources inside Ludus

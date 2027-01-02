@@ -10,7 +10,7 @@
 // https://themaister.net/blog/2017/08/15/render-graphs-and-vulkan-a-deep-dive/, for deriving physical first
 // loads, last stores and external consumers after grouping logical passes. Ludus groups only through the
 // RHI's conservative R5 rule and reports why each boundary remains; see "Qualify pass merging (RG4b)" in
-// docs/development/render-graph-authoring.md.
+// docs/development/render-graph-pass-scheduling.md.
 
 #include <ludus/foundation/base/types.h>
 

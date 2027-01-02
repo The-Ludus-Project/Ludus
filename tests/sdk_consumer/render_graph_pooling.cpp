@@ -9,7 +9,7 @@
 // generation retires with its frame in flight, and finally times CPU Encode over many frames.
 // Every captured export of the pooled run must equal the control's byte for byte. Each run
 // logs one `RG4 run` line of measured allocation counts, RHI telemetry bytes and CPU
-// p50/p95 times; see docs/development/render-graph-authoring.md#pool-transient-attachments-rg4.
+// p50/p95 times; see docs/development/render-graph-pass-scheduling.md#pool-transient-attachments-rg4.
 #include "render_graph_scratch.h"
 #include "renderer_composite.h"
 #include "rg3_runtime_package.h"

@@ -4,7 +4,7 @@
 // resized reloads. The rg2_merge_split control samples the opaque color between two opaque passes, and must keep
 // its boundary and name the read that forces it; Transparent draws are admitted only in all-raster graphs, so its
 // second pass is an opaque Load pass with its own technique. See "Qualify pass merging (RG4b)" in
-// docs/development/render-graph-authoring.md.
+// docs/development/render-graph-pass-scheduling.md.
 
 #include "../src/internal/render_graph_ordered.h"
 #include "render_graph_gpu_fixture.h"

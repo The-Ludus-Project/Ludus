@@ -2977,7 +2977,7 @@ Hans-Kristian Arntzen's [“Render graphs and Vulkan — a deep dive,” August 
 describes reusing an image within a frame when logical lifetimes do not overlap.
 Ludus's current pool returns a backing when its graph releases it and checks
 submission completion before reuse. The
-[authored bilinear Metal qualification](../development/render-graph-authoring.md#qualify-an-authored-bilinear-intermediate-on-metal)
+[authored bilinear Metal qualification](../development/render-graph-pass-scheduling.md#qualify-an-authored-bilinear-intermediate-on-metal)
 compares the full exported image with the serial control and records the cost
 of retaining those intermediate backings across generations.
 
@@ -3030,7 +3030,7 @@ frame and uses the existing RHI state and completion ledger with the direct path
 GPU tests qualify color/depth readback parity, the source-mapped report, the
 capacity rejection and repair, same-frame and delayed export consumers, frames in
 flight and resized generations. See
-[the pilot guide](../development/render-graph-authoring.md#lower-an-offscreen-pass-to-the-ordered-graph-pilot).
+[the pilot guide](../development/render-graph-pass-scheduling.md#lower-an-offscreen-pass-to-the-ordered-graph-pilot).
 
 Passes that a merge could join declare the union of their chain's read-only
 buffer uses, because the RHI merges only passes whose declared uses match; the

@@ -12,7 +12,7 @@
 //     submitted work;
 //   - alternates serial and merged frames in one process and logs GPU frame and CPU Render p50/p95 times with the
 //     paired merged-minus-serial difference, and RHI logical bytes.
-// See "Qualify pass merging (RG4b)" in docs/development/render-graph-authoring.md.
+// See "Qualify pass merging (RG4b)" in docs/development/render-graph-pass-scheduling.md.
 #include "render_graph_scratch.h"
 #include "renderer_composite.h"
 #include "rg4_merge_package.h"
