@@ -235,6 +235,16 @@ jobs:
             ${{ runner.temp }}/world-release-graph/*/play.log
           if-no-files-found: warn
           retention-days: 14
+      - name: Preserve the packaged World failure messages
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: packaged-failure-messages
+          path: |
+            ${{ runner.temp }}/packaged-failure/*.png
+            ${{ runner.temp }}/packaged-failure/*.log
+          if-no-files-found: warn
+          retention-days: 14
       - name: Preserve per-test macOS timings
         if: always()
         uses: actions/upload-artifact@v4

@@ -257,6 +257,37 @@ and the change in
 [#4685](https://github.com/The-Ludus-Project/Ludus/issues/4685) tracks signed
 and notarized packages, which open without this.
 
+**When the app cannot start.** A message names the game, says what went wrong
+and gives the player a step to try. A missing or cut-short `world.luplay`, for
+example, asks them to extract the download again. **Quit** ends the app with
+exit code 1. A game that stops on an error after its first frame shows a message
+too. Quitting normally shows none, and a crash is left to the macOS crash report.
+
+If someone sends you that message, start the same app from a terminal. The player
+logs the detailed cause, followed by the text the player saw:
+
+```sh
+"Ludus World.app/Contents/MacOS/ludus_first_person_player"; echo "exit $?"
+```
+
+The window appears only when Finder, the Dock or `open` starts the app without
+options. Editor Play, terminal and script launches log and exit without waiting
+for a click. `ctest -R ludus_first_person_packaged_failure` checks a cut-short
+World, a missing World and a rejected bound graph this way on macOS. To look at
+the window itself, write the same damaged apps to a new folder and open each one
+from Finder:
+
+```sh
+python3 apps/first_person_player/tests/packaged_failure_fixture.py \
+  /path/to/ludus_first_person_player --keep /path/to/new-folder
+```
+
+If your terminal may control Finder and System Events and record the screen,
+`packaged_failure_desktop.py` in the same folder does this for you. It takes the
+player and a new folder, opens the three damaged apps and a healthy one, reads
+each window, closes it and checks the exit code. The macOS batch job runs it and
+keeps the screenshots as `packaged-failure-messages`.
+
 **Review gap for bound graphs.** The player can come from an explicit
 Release SDK while graph helpers are resolved again from the project default.
 For [#4257](https://github.com/The-Ludus-Project/Ludus/issues/4257), verify the [SDK inputs used during the cook](project-sdk-workflow.md#match-configured-built-and-packaged-sdk-inputs)

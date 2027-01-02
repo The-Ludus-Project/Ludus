@@ -6,6 +6,7 @@
 #include "player_bindings.h"
 #include "player_capture.h"
 #include "player_device.h"
+#include "player_failure.h"
 #include "player_graph_selection.h"
 #include "player_pickup.h"
 #include "player_prompt.h"
@@ -40,6 +41,7 @@
 
 #include <mach-o/dyld.h>
 #include <signal.h>
+#include <unistd.h>
 
 #include <new>
 
@@ -56,6 +58,9 @@ namespace camera = gameplay::camera;
 LUDUS_DEFINE_LOG_CATEGORY(LOG_PLAYER, "FirstPersonPlayer");
 
 volatile sig_atomic_t gShouldStop = 0;
+/// What to tell the player of a packaged World if the session fails now. Each startup stage sets it on entry.
+PlayerFailure gFailure = PlayerFailure::Files;
+bool isPackagedApp = false;
 /// A standalone capture launch (--capture-next-frame); unrequested otherwise.
 PlayerCapture gCapture;
 std::string_view gRasterTrialDirectory;
@@ -1236,6 +1241,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             if (updated == rhi::RasterStatus::CapacityExceeded)
             {
                 constexpr uint64 MEBIBYTE = uint64{1024} * 1024;
+                // The limit is the player's own, so closing other apps would not help.
+                gFailure = hasPresented == true ? PlayerFailure::Stopped : PlayerFailure::World;
                 LUDUS_LOG_ERROR(
                     LOG_PLAYER,
                     "The World needs more GPU memory than the player admits ({} MiB of resources, {} MiB of "
@@ -1288,6 +1295,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         {
             previous = time::NowTicks();
             hasPresented = true;
+            gFailure = PlayerFailure::Stopped;
             if (shouldVerifyFixture == true || gTrial.IsScripted() == true || gWalk.IsEnabled() == true)
             {
                 controls.Actions.RequestReset(input::ResetReason::FocusEntered, { .Focused = true });
@@ -1512,6 +1520,7 @@ bool RunSession(core::UniquePtr<PlayerWorld>& inoutWorld,
     {
         return true;
     }
+    gFailure = PlayerFailure::Window;
     platform::WindowManager manager;
     core::UniquePtr<platform::Window> window;
     constexpr uint32 WINDOW_WIDTH = 640;
@@ -1530,6 +1539,7 @@ bool RunSession(core::UniquePtr<PlayerWorld>& inoutWorld,
         LUDUS_LOG_ERROR(LOG_PLAYER, "Could not open the game window. Start Play from a macOS desktop session.");
         return false;
     }
+    gFailure = PlayerFailure::Device;
     rhi::DeviceHandle device;
     rhi::SurfaceHandle surface;
     rhi::DeviceDescription description = MakePlayerDeviceDescription();
@@ -1547,6 +1557,7 @@ bool RunSession(core::UniquePtr<PlayerWorld>& inoutWorld,
         {
             LUDUS_LOG_WARN(LOG_PLAYER, "Editor frame captures are unavailable: the capture bridge could not attach.");
         }
+        gFailure = PlayerFailure::Drawing;
         isSuccessful = Play(inoutWorld,
                             launchPath,
                             *window,
@@ -1577,13 +1588,16 @@ bool Run(std::string_view path,
     world.Reset(new (std::nothrow) PlayerWorld);
     if (world.Get() == nullptr)
     {
+        gFailure = PlayerFailure::Memory;
         LUDUS_LOG_ERROR(LOG_PLAYER, "Cannot allocate the player World. Close other apps and restart Play.");
         return false;
     }
     if (world->Prepare(path, spawnKey, shouldRunProjectBehavior) == false)
     {
+        gFailure = world->GetPrepareFailure();
         return false;
     }
+    gFailure = PlayerFailure::Graph;
     if (shouldCheckBoundGraph == true)
     {
         return gGraphs.Check(*world);
@@ -1654,16 +1668,19 @@ bool RunPackagedWorld(bool shouldVerifyFixture) noexcept
     uint32 executableCapacity = MAX_BUNDLE_PATH_BYTES;
     if (_NSGetExecutablePath(executablePath, &executableCapacity) != 0)
     {
+        isPackagedApp = true;
+        gFailure = PlayerFailure::Path;
         LUDUS_LOG_ERROR(LOG_PLAYER, "Move the extracted app to a shorter path and open it again.");
         return false;
     }
-    constexpr std::string_view EXECUTABLE_SUFFIX = ".app/Contents/MacOS/ludus_first_person_player";
     const std::string_view executable(executablePath);
+    isPackagedApp = IsPackagedExecutable(executable);
     StaticString<MAX_BUNDLE_PATH_BYTES> resources;
     filesystem::Directory directory;
     filesystem::File spawn;
-    if (executable.ends_with(EXECUTABLE_SUFFIX) == false ||
-        resources.TryAssign(executable.substr(0, executable.size() - EXECUTABLE_SUFFIX.size())) != StringStatus::Ok ||
+    if (isPackagedApp == false ||
+        resources.TryAssign(executable.substr(0, executable.size() - PACKAGED_EXECUTABLE_SUFFIX.size())) !=
+            StringStatus::Ok ||
         resources.TryAppend(".app/Contents/Resources") != StringStatus::Ok ||
         directory.Open(resources.GetView()).Succeeded() == false ||
         directory.OpenRead("spawn.txt", spawn).Succeeded() == false || spawn.Size() == 0 ||
@@ -1691,6 +1708,7 @@ bool RunPackagedWorld(bool shouldVerifyFixture) noexcept
     if (boundGraphs.TryAssign(resourceDirectory) != StringStatus::Ok ||
         boundGraphs.TryAppend(PACKAGED_BOUND_GRAPHS) != StringStatus::Ok)
     {
+        gFailure = PlayerFailure::Path;
         LUDUS_LOG_ERROR(LOG_PLAYER, "Move the extracted app to a shorter path and open it again.");
         return false;
     }
@@ -1699,6 +1717,7 @@ bool RunPackagedWorld(bool shouldVerifyFixture) noexcept
     {
         request.Directory = boundGraphs.GetView();
     }
+    gFailure = PlayerFailure::Graph;
     return gGraphs.Open(request) == true && Run(resources.GetView(), spawnKey, shouldVerifyFixture, true);
 }
 /// Remove the graph options from the arguments, keeping the others in order. False for an option without a value.
@@ -1745,6 +1764,10 @@ bool RunPackagedWorld(bool shouldVerifyFixture) noexcept
 } // namespace
 int main(int argc, char** argv)
 {
+    // Finder, the Dock and `open` launch an app through launchd. A shell, a script and the Editor are their own
+    // parent processes. Read it first, before a parent can exit.
+    constexpr pid_t LAUNCHD_PROCESS = 1;
+    PlayerRun run{ .HasArguments = argc > 1, .IsDesktopLaunch = getppid() == LAUNCHD_PROCESS };
     struct sigaction stopAction{};
     stopAction.sa_handler = RequestStop;
     if (sigemptyset(&stopAction.sa_mask) != 0 || sigaction(SIGTERM, &stopAction, nullptr) != 0)
@@ -1887,6 +1910,17 @@ int main(int argc, char** argv)
                         "choice and exit. Add --verify-walk <plan.json> <empty directory> to walk a planned route. "
                         "Add --trace-render-logic to log the values of its render scripts.");
     }
+    run.IsPackaged = isPackagedApp;
+    run.HasFailed = isSuccessful == false;
+    run.IsStopRequested = gShouldStop != 0;
+    if (ShouldShowFailure(run) == true)
+    {
+        // Nothing polls the latch while a message waits, so let SIGTERM end the process. Read the latch again for a
+        // request that arrived before this.
+        static_cast<void>(signal(SIGTERM, SIG_DFL));
+        run.IsStopRequested = gShouldStop != 0;
+    }
+    ReportPackagedFailure(run, gFailure);
     logging::LogSystem::Shutdown();
     return isSuccessful == true ? 0 : 1;
 }

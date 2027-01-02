@@ -50,6 +50,12 @@ target_link_libraries(ludus_player_prompt PUBLIC Ludus::FoundationStrings "$<COM
     PRIVATE Ludus::Input)
 ludus_apply_project_defaults(ludus_player_prompt)
 
+# Decides when a packaged World explains a failed start to its player, and in which words.
+add_library(ludus_player_failure STATIC player_failure.cpp)
+target_include_directories(ludus_player_failure PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ludus_player_failure PUBLIC Ludus::FoundationStrings)
+ludus_apply_project_defaults(ludus_player_failure)
+
 # Walks a route through the player's controls and reports where it stops.
 add_library(ludus_player_walk_trial STATIC walk_trial.cpp player_voxel_record.cpp)
 target_include_directories(ludus_player_walk_trial PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -247,6 +253,13 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME ludus_first_person_prompt_tests COMMAND ludus_first_person_prompt_tests)
     set_tests_properties(ludus_first_person_prompt_tests PROPERTIES LABELS "unit" TIMEOUT 30)
 
+    add_executable(ludus_first_person_failure_tests tests/player_failure_tests.cpp)
+    target_link_libraries(ludus_first_person_failure_tests PRIVATE ludus_player_failure Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_first_person_failure_tests)
+    ludus_enable_test_exceptions(ludus_first_person_failure_tests)
+    add_test(NAME ludus_first_person_failure_tests COMMAND ludus_first_person_failure_tests)
+    set_tests_properties(ludus_first_person_failure_tests PROPERTIES LABELS "unit" TIMEOUT 30)
+
     add_executable(ludus_first_person_device_tests tests/player_device_tests.cpp)
     target_include_directories(ludus_first_person_device_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(ludus_first_person_device_tests
@@ -303,16 +316,17 @@ endif()
 if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     add_executable(ludus_first_person_player
         main.cpp raster_trial.cpp player_capture.cpp player_behavior.cpp player_world.cpp
-        player_route.cpp player_prompt.mm input_trial.cpp route_hitch.cpp player_sky_control.cpp player_graph_selection.cpp
+        player_route.cpp player_prompt.mm player_failure.mm input_trial.cpp route_hitch.cpp player_sky_control.cpp player_graph_selection.cpp
         player_render_providers.cpp player_render_results.cpp player_render_text.cpp)
-    target_sources(ludus_first_person_player PRIVATE player_capture.h player_prompt.h player_pickup.h player_route.h player_world.h
+    target_sources(ludus_first_person_player PRIVATE player_capture.h player_failure.h player_prompt.h player_pickup.h player_route.h player_world.h
         route_hitch.h player_graph_selection.h player_render_providers.h player_render_results.h player_render_text.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal Ludus::GameplayPlayableWorld
         ludus_player_ambience ludus_player_pickups ludus_player_graph_bindings ludus_player_walk_trial ludus_player_render_logic
-        ludus_player_simulation ludus_player_sequences ludus_player_switches ludus_player_earth_sky ludus_player_prompt
+        ludus_player_simulation ludus_player_sequences ludus_player_switches ludus_player_earth_sky ludus_player_prompt ludus_player_failure
         ludus_cooked_scene Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::FoundationProfiling Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_first_person_player)
+    ludus_configure_cocoa_target(ludus_first_person_player)
     # RS6: C++ render callbacks of one project plan. The cooked logic names the plan, so another project, World set
     # or flavor is rejected before its World starts.
     set(LUDUS_PLAYER_CALLBACKS_PROJECT "" CACHE PATH "Project whose C++ render callbacks the first-person player runs")
@@ -364,7 +378,6 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
     if(LUDUS_BUILD_TESTS AND LUDUS_COMPILED_LOG_LEVEL LESS_EQUAL 2)
         ludus_require_python("Native World route fixture")
         target_sources(ludus_first_person_player PRIVATE tests/route_drawable.mm)
-        ludus_configure_cocoa_target(ludus_first_person_player)
         target_include_directories(ludus_first_person_player PRIVATE "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/src")
         target_compile_definitions(ludus_first_person_player PRIVATE LUDUS_ROUTE_DRAWABLE_TEST)
         target_link_libraries(ludus_first_person_player PRIVATE "-framework Metal" "-framework QuartzCore")
@@ -457,6 +470,11 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
                     "${PROJECT_SOURCE_DIR}/tests/fixtures/first_play/first-play.world.json")
             set_tests_properties(ludus_first_person_world_day_night PROPERTIES TIMEOUT 360 LABELS "native;renderer;editor")
         endif()
+        # A packaged World that cannot start names the problem, and exits at once when nobody can click.
+        add_test(NAME ludus_first_person_packaged_failure
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/packaged_failure_fixture.py"
+                "$<TARGET_FILE:ludus_first_person_player>")
+        set_tests_properties(ludus_first_person_packaged_failure PROPERTIES TIMEOUT 120 LABELS "native;macos")
         # G4 standalone fallback: one capture with Metal's capture layer, then exit.
         add_test(NAME ludus_first_person_standalone_capture
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fixture.py"
