@@ -848,14 +848,20 @@ bool CodeEditorArea::PromptCloseDirtyTab(CodeDocumentTab* tab)
 
 bool CodeEditorArea::HasDirtyBuffers() const
 {
+    return GetUnsavedPaths().isEmpty() == false;
+}
+
+QStringList CodeEditorArea::GetUnsavedPaths() const
+{
+    QStringList paths;
     for (CodeDocumentTab* tab : GetTabs())
     {
-        if (hostOf(tab) != nullptr && tab->IsDirty() == true)
+        if (hostOf(tab) != nullptr && tab->IsDirty() == true && paths.contains(tab->GetPath()) == false)
         {
-            return true;
+            paths.append(tab->GetPath());
         }
     }
-    return false;
+    return paths;
 }
 
 bool CodeEditorArea::ConfirmDiscardAll()

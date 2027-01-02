@@ -55,6 +55,7 @@ struct SceneMaterial;
 namespace ludus::editor
 {
 class WorldPropertyEditor;
+struct WorldTagChange;
 class WorldStripPanel;
 class WorldHumanPanel;
 class WorldHumanPicker;
@@ -163,7 +164,26 @@ public:
     void UseProjectGraph(RendererWorkspace& inoutWorkspace);
     void SetProject(const QString& root, foundation::uint64 epoch);
     [[nodiscard]] bool CreateProjectTag(const QString& id, QString& outError);
-    void ShowNewProjectTag();
+    /// Ask for a new tag over `parentOrNull`, or over this window.
+    void ShowNewProjectTag(QWidget* parentOrNull = nullptr);
+    /// List the project's tags with their use, and offer to create, rename, delete and restore them.
+    void ShowProjectTags();
+    /// Plan renaming tag `id` to `replacement`, or deleting it when that is empty. Writes nothing except to put back
+    /// what an earlier change left unfinished.
+    /// @param outChange The definitions and every saved World that changes; preserved on failure.
+    /// @return False with outError when the ID is refused or a World has unsaved edits, changed on disk or cannot be
+    /// read.
+    [[nodiscard]] bool
+    PlanProjectTagChange(const QString& id, const QString& replacement, WorldTagChange& outChange, QString& outError);
+    /// Write a planned change to every file, or to none, and reload the open World from disk.
+    [[nodiscard]] bool ApplyProjectTagChange(const WorldTagChange& change, QString& outError);
+    /// Put back the definitions and Worlds from before the last rename or deletion, and reload the open World.
+    [[nodiscard]] bool RestorePreviousProjectTags(QString& outError);
+    /// Lists the absolute paths of files with unsaved text edits in `context`.
+    using ListUnsavedText = QStringList (*)(const QObject& context);
+    /// Call `listPaths` with `context` before changing tags. The World does not own `context`; once it is destroyed,
+    /// no file counts as having unsaved text.
+    void SetUnsavedTextSource(const QObject& context, ListUnsavedText listPaths);
     void ShowWorldQuery();
     [[nodiscard]] bool Open(const QString& path);
     /// Open a saved sequence in the timeline, switching to its authored World if necessary.
@@ -486,9 +506,27 @@ private:
     {
         QString Reason;
         QString NextStep = {};
+        /// Project tags the World uses that Restore tag can define again.
+        // Callers that leave it out need the initializer for -Wmissing-designated-field-initializers.
+        // NOLINTNEXTLINE(readability-redundant-member-init)
+        QStringList MissingTags = {};
     };
     [[nodiscard]] bool reportOpenFailure(const QString& path, const WorldOpenFailure& failure);
     void clearOpenFailure();
+    /// Explain a World that failed to load, offering Restore tag when missing project tags are the only cause.
+    [[nodiscard]] WorldOpenFailure
+    describeLoadFailure(const WorldDocument& definition, const QByteArray& bytes, const QString& reason) const;
+    void restoreMissingTags();
+    /// Define `ids` and add them to the open World's schema.
+    [[nodiscard]] bool addProjectTags(const QStringList& ids, QString& outError);
+    /// Whether tags may change now: nothing is running and the open World has no unsaved edits.
+    [[nodiscard]] bool checkProjectTagsEditable(QString& outError);
+    /// Refuse Worlds whose unsaved edits, unfinished save or recovery snapshot a tag change would strand.
+    /// @param tag Only recovery snapshots of Worlds that name it count; every snapshot counts when it is empty.
+    [[nodiscard]] bool checkTaggedWorlds(const QStringList& worlds, const QString& tag, QString& outError) const;
+    /// Load a saved World of this project with the schema it names.
+    [[nodiscard]] bool loadSavedWorld(const QByteArray& bytes, QByteArray& outSchema, QString& outError) const;
+    void reloadTaggedWorld(const QString& message);
     enum class WorldCloseDecision : foundation::uint8
     {
         Proceed,
@@ -865,7 +903,11 @@ private:
     QWidget* mOpenProblem;
     QLabel* mOpenProblemText;
     QPushButton* mRetryOpen;
+    QPushButton* mRestoreTag;
     QString mFailedOpenPath;
+    QStringList mMissingTags;
+    QPointer<const QObject> mUnsavedTextContextOrNull;
+    ListUnsavedText mListUnsavedTextOrNull = nullptr;
     /// Entity hierarchy column of the splitter; SetChromeVisible hides it.
     QWidget* mHierarchy;
     /// The "+" Add World Preset button beside the entity search; hidden for project schemas.

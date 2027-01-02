@@ -2723,8 +2723,10 @@ Undo and Redo change membership. **Save World** persists each attachment as
 `"Stage.Marker": {}` in that entity's components.
 
 To find the tagged entities or select them as a group, enter the tag in
-[Search entities](#selection-and-keyboard-shortcuts). Removing a tag works on
-one selected entity at a time.
+[Search entities](#selection-and-keyboard-shortcuts). Removing a tag from an
+entity works on one selected entity at a time. To change the tag itself
+everywhere, see
+[Rename, delete or restore a project tag](#rename-delete-or-restore-a-project-tag).
 
 Open **Project → Components → World Query** alongside the World. Pick a
 component, optionally require a second tag and filter by **State** or **Kind
@@ -2744,6 +2746,61 @@ stays fixed. Duplicate a tagged entity to see a second key. See the
 for SDK inputs and revision semantics.
 
 ![Two World entities with the Stage.Marker tag and distinct stable keys](images/world-query.png)
+
+### Rename, delete or restore a project tag
+
+Choose **Project → Components → Project Tags**. The list shows each tag and
+how many saved Worlds and entities use it. Point at a tag to see the Worlds.
+
+![Project Tags with the saved Worlds and entities that use each tag](images/project-tags.png)
+
+- **Rename…** asks for a new ID, then updates the definition and every saved
+  World that uses the tag. An ID that is invalid or already used is refused
+  below the field, and your text stays.
+
+![Rename Tag refusing an ID that is already used, above the saved Worlds it would update](images/project-tag-rename.png)
+
+- **Delete…** names the Worlds and the number of entities that lose the tag.
+  Choose **Delete and remove from N entities** to continue. **Cancel** is the
+  default. A tag that no saved World uses only needs **Delete**.
+
+![Delete Tag naming each saved World, its entity count and a script that names the tag](images/project-tag-delete.png)
+
+Save the open World first. The Editor changes every file or none. It stops
+before writing and names the World when that World:
+
+- has unsaved edits, in the World editor or a code tab, or edits from an
+  earlier session that you have not restored
+- was changed outside the Editor after you opened it
+- cannot be read, or is being saved by another Editor
+
+The change covers every World in the project, including one saved with a plain
+`.json` name, except those in hidden, `out`, `build` and `node_modules` folders. Scripts, shaders, World Data
+extractions and C++ sources that name the tag stay as they are. Both dialogs
+list them by file and line so you can update them. The search matches the whole
+ID, in quotes outside shaders. It cannot find an ID that a script assembles from
+parts.
+
+**Restore Previous Tags…** in the same window reverses the last rename or
+deletion, including every entity that had the tag. It is a separate step
+because Undo belongs to one open World, while this change also covers closed
+Worlds and the definition file. Renaming, deleting or restoring reloads the open
+World and keeps the selection and camera. It closes the Voxel Editor and clears
+the Undo history, whose earlier steps could name a tag that no longer exists.
+Only the last change can be reversed, and only until one of its
+files changes again. The Editor then refuses, so your newer edits stay, and
+names the file and what to do instead. Version control covers older changes.
+
+The previous files are kept in `.ludus-trash`, which project templates exclude
+from version control. If the Editor stops halfway through a change, the next
+World you open or tag you change puts the previous files back.
+
+If a World uses a tag that is missing from `authoring/world.tags.json`, for
+example after a merge or an edit by hand, opening it fails and the message
+offers **Restore tag**. This defines the tag again and opens the World without
+changing it.
+
+![A World that could not open because its tag is missing, with Restore tag](images/restore-tag.png)
 
 ### Use cases and review criteria
 

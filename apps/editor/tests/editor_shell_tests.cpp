@@ -1540,6 +1540,55 @@ TEST_CASE("Project Explorer opens a World as text with its references checked",
     CHECK(usages->GetUsages().Uses.at(0).Field == QStringLiteral("scene/material"));
 }
 
+TEST_CASE("Project Tags opens from the Project menu and stops for a World with unsaved text",
+          "[editor][shell][world-tag-changes]")
+{
+    QTemporaryDir directory;
+    QTemporaryDir settings;
+    const QString descriptor = WriteProject(directory);
+    const QDir root(QFileInfo(directory.path()).canonicalFilePath());
+    const QString path = root.filePath(QStringLiteral("level.world.json"));
+    const QByteArray bytes(R"({"schema": "ludus.world.default.v1", "version": 1, "entities": [)"
+                           R"({"id": "a", "name": "A", "components": {"Stage.Marker": {}}}]})");
+    WriteBytes(path, bytes);
+    WriteBytes(root.filePath(QStringLiteral("authoring/world.tags.json")),
+               QByteArrayLiteral(R"({"version":1,"tags":["Stage.Marker"]})"));
+    EditorController controller(ToolingPaths{}, nullptr, QDir(settings.path()).filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, QDir(settings.path()).filePath(QStringLiteral("workspace.json")));
+    window.show();
+    controller.OpenProject(descriptor);
+    Settle();
+    CodeEditorArea* code = window.findChild<CodeEditorArea*>();
+    REQUIRE(code != nullptr);
+    REQUIRE(code->OpenFile(path, false) == true);
+    CodeDocumentTab* tabOrNull = code->GetActiveTabOrNull();
+    REQUIRE(tabOrNull != nullptr);
+    tabOrNull->GetEditor().insertPlainText(QStringLiteral(" "));
+    REQUIRE(tabOrNull->IsDirty() == true);
+
+    Action(window, QStringLiteral("projectTagsAction"))->trigger();
+    const QPointer<QDialog> dialogOrNull = window.findChild<QDialog*>(QStringLiteral("projectTags"));
+    REQUIRE(dialogOrNull.isNull() == false);
+    QTreeWidget* listOrNull = dialogOrNull->findChild<QTreeWidget*>(QStringLiteral("projectTagList"));
+    QPushButton* deleteOrNull = dialogOrNull->findChild<QPushButton*>(QStringLiteral("projectTagDelete"));
+    QLabel* messageOrNull = dialogOrNull->findChild<QLabel*>(QStringLiteral("projectTagMessage"));
+    REQUIRE(listOrNull != nullptr);
+    REQUIRE(deleteOrNull != nullptr);
+    REQUIRE(messageOrNull != nullptr);
+    REQUIRE(listOrNull->topLevelItemCount() == 1);
+    listOrNull->setCurrentItem(listOrNull->topLevelItem(0));
+    WorldWorkspace* world = window.findChild<WorldWorkspace*>();
+    REQUIRE(world != nullptr);
+    REQUIRE(QTest::qWaitFor([&]() { return world->IsSceneBusy() == false; }) == true);
+    deleteOrNull->click();
+    CHECK(messageOrNull->text().contains(QStringLiteral("level.world.json has unsaved text edits")) == true);
+    CHECK(dialogOrNull->findChild<QPushButton*>(QStringLiteral("projectTagDeleteConfirm")) == nullptr);
+    QFile saved(path);
+    REQUIRE(saved.open(QIODevice::ReadOnly) == true);
+    CHECK(saved.readAll() == bytes);
+    dialogOrNull->close();
+}
+
 TEST_CASE("Project Explorer keeps a graph folder in place while a companion Code tab is open",
           "[editor][shell][project-explorer]")
 {

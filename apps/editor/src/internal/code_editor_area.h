@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
 #include <QWidget>
 
 QT_BEGIN_NAMESPACE
@@ -134,6 +135,8 @@ public:
 
     /// Whether any open buffer has unsaved edits, for the project/app close chain.
     [[nodiscard]] bool HasDirtyBuffers() const;
+    /// Absolute paths of the open files with unsaved edits.
+    [[nodiscard]] QStringList GetUnsavedPaths() const;
 
     /// The dirty-close prompt for closing the project or quitting: list every
     /// unsaved code buffer and ask Save All, Don't Save or Cancel (the default).

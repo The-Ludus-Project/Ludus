@@ -1226,6 +1226,11 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_document.cpp
     src/world_transform_parent.cpp
     src/world_project_tags.cpp
+    src/world_project_tags_dialog.cpp
+    src/internal/world_tag_changes.h
+    src/world_tag_changes.cpp
+    src/internal/project_file_list.h
+    src/project_file_list.cpp
     src/world_query.cpp
     src/internal/world_document_data.h src/world_document_data.cpp
     src/internal/world_document_screens.h src/world_document_screens.cpp
@@ -2388,6 +2393,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/viewport_screenshot_tests.cpp
         tests/world_identity_tests.cpp
         tests/world_query_tests.cpp
+        tests/world_tag_changes_tests.cpp
         tests/world_data_authoring_tests.cpp tests/world_data_canvas_tests.cpp tests/world_data_fixture.cpp
         tests/world_data_window_tests.cpp
         tests/world_document_screens_tests.cpp
@@ -3046,6 +3052,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_query COMMAND ludus_editor_tests "[world-query]")
     set_tests_properties(ludus_editor_world_query PROPERTIES LABELS "unit;editor"
+        TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
+    add_test(NAME ludus_editor_world_tag_changes COMMAND ludus_editor_tests "[world-tag-changes]")
+    set_tests_properties(ludus_editor_world_tag_changes PROPERTIES LABELS "unit;editor"
         TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
     add_test(NAME ludus_editor_world_ambience COMMAND ludus_editor_tests "[ambience]")
     set_tests_properties(ludus_editor_world_ambience PROPERTIES LABELS "unit;editor"
