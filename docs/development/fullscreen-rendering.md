@@ -776,7 +776,7 @@ tables or render-pass caches. Owner-thread polling publishes results; pending
 callbacks retain dependencies even after public handles are detached. Shutdown
 joins the preparation lane before releasing the device, shaders, layouts or pass
 cache. Vulkan pipeline work uses no shared `VkPipelineCache`. See the
-[development reload transaction](render-graph-authoring.md#native-shader-worker-and-live-development-builds).
+[development reload transaction](render-graph-packages.md#native-shader-worker-and-live-development-builds).
 
 The historical R1 profile below is deliberately bounded. L1 adds targets/depth,
 L2 adds R8 coverage, and [L3 material/content versions](../architecture/renderer-systems.md#implemented-l3-material-and-content-versions)

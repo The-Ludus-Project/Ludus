@@ -2646,7 +2646,7 @@ use fewer inputs internally but cannot change the slot's declared external
 contract. The runtime receives resolved artifacts and recipes with no slot
 lookup or shader linking during drawing.
 
-The [masked color and depth fixtures](../development/render-graph-authoring.md#masked-coverage)
+The [masked color and depth fixtures](../development/render-graph-packages.md#masked-coverage)
 stage one authored coverage function in each cooked package. Both fragments call
 it through their explicit entry points. Editing the function rebuilds the
 dependent fragments and reuses the vertex stage. An invalid field reference
@@ -2805,11 +2805,11 @@ observations alone cannot prove the completeness of all runtime choices.
 ### Attribute variant cost before optimizing (proposed)
 
 **Status.** The host-tool inventory below is delivered in `build-report.json`;
-see [Attribute shader variant costs](../development/render-graph-authoring.md#attribute-shader-variant-costs)
+see [Attribute shader variant costs](../development/render-graph-packages.md#attribute-shader-variant-costs)
 for its fields and the masked color and depth fixture record. The
 Renderer/RHI device preparation report is delivered as
 `RenderGraph::GetPipelineReport`, keyed by the same recipe keys; see
-[Device pipeline preparation](../development/render-graph-authoring.md#device-pipeline-preparation).
+[Device pipeline preparation](../development/render-graph-packages.md#device-pipeline-preparation).
 Cooked runtime generations carry recipe keys for the same lookup. The native
 [Qt edit trace](../development/editor-workspace.md#trace-a-shader-edit-to-its-first-paint)
 follows a replacement through the selected generation's first paint. Cold and
@@ -3001,7 +3001,7 @@ The intervals are inclusive operation numbers for the selected configuration.
 Logical color and depth can share backing, and histories, exported views and
 presentation can remain in use beyond the last listed operation. Use actual
 physical bindings, consumer leases and completion to establish retirement.
-See [the plan dump](../development/render-graph-authoring.md#initialization-versions-and-order).
+See [the plan dump](../development/render-graph-packages.md#initialization-versions-and-order).
 
 Execution is currently profile-specific. The authored ray sequence already
 builds an `OrderedGraph` through `BuildGpuGraphSequence`, including a visibility
@@ -3260,7 +3260,7 @@ architecture fits Ludus or that current features exist on our pinned tools.
   material's queue number: coverage class is a required contract that a query
   filter must not hide (see [scene coverage](#cameras-reusable-raster-graphs-and-scene-coverage)).
   In a flat `RendererStatic` graph, a second Graphics Pipeline can
-  [select `Transparent` items in `BackToFront` order](../development/render-graph-authoring.md#select-and-order-draw-items).
+  [select `Transparent` items in `BackToFront` order](../development/render-graph-packages.md#select-and-order-draw-items).
   It loads the opaque pass's color and depth, blends premultiplied color and
   leaves depth unchanged. The default lit graph cannot use this unlit pass.
   Coverage still reports intended items that no pass draws. The scene-interface
@@ -3308,7 +3308,7 @@ packing/stage links, cooks explicitly enumerated raster techniques and bounded
 portable pipeline recipes, and publishes content-addressed generations through
 one atomic pointer. Program caches check full identities and artifact integrity;
 source/tool snapshots, cancellation and failed jobs preserve prior publication.
-See [source format, admitted profile and acceptance](../development/render-graph-authoring.md#build-explicit-shader-packages-rg1).
+See [source format, admitted profile and acceptance](../development/render-graph-packages.md#build-explicit-shader-packages-rg1).
 This initial profile rejects unqualified matrix/array/resource/stage extensions;
 shader packages do not establish device pipeline readiness or GPU execution.
 
@@ -3382,7 +3382,7 @@ uses existing RHI surface acquisition/clear/presentation rules. Distinct logical
 depth images cannot share one physical depth, and a plan has one surface owner.
 RG2 itself claims no aliasing, pooling, async scheduling, reduced allocation or
 performance improvement; RG4a's measured pooling results are recorded separately. See
-[RG2 usage, qualified scope and evidence](../development/render-graph-authoring.md#execute-cooked-static-graphs-rg2).
+[RG2 usage, qualified scope and evidence](../development/render-graph-packages.md#execute-cooked-static-graphs-rg2).
 
 RG3a is delivered in the shared `render_graph_authoring` service, `render-graph
 cook-runtime`/`schema-diff`/`migrate`, the neutral `runtime_package.h` layout,
@@ -3517,7 +3517,7 @@ and RHI still owns GPU lifetime retirement. The editor applies a background draf
 only if its captured semantic source/configuration identity is current. Existing
 CPU-interface mismatch continues to mean RestartRequired. Portable shader
 compilation does not guarantee device pipeline readiness or remove driver work.
-See [native worker setup, limits, workflow and measurements](../development/render-graph-authoring.md#native-shader-worker-and-live-development-builds).
+See [native worker setup, limits, workflow and measurements](../development/render-graph-packages.md#native-shader-worker-and-live-development-builds).
 
 ### Module reuse across edits (experiment only)
 

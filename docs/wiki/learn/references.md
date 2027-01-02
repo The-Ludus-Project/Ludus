@@ -187,7 +187,7 @@ in a Ludus World and a separate SDK app. [Rendering and Shaders Overview](https:
    programs. The vertex stage transforms mesh vertices to clip space and supplies
    values for interpolation. The fragment stage consumes interpolated values to
    shade or discard samples. Color and depth passes share a coverage function so
-   their cutout silhouettes agree. [Masked coverage](../../development/render-graph-authoring.md#masked-coverage)
+   their cutout silhouettes agree. [Masked coverage](../../development/render-graph-packages.md#masked-coverage)
 4. Run the native Cornell box SDK sample in lit and `--flat` modes. Keep the
    camera fixed and check that wall colors remain while shadows disappear in
    `--flat`. This app owns its fullscreen shader and chooses its display mode
@@ -203,7 +203,7 @@ starter. [Unreal Engine 4 Rendering Part 1: Introduction, Engine Setup](https://
 1. In a native game project, use **File → New Render Graph** and choose
    **Raster**. With its **Default** configuration selected, run **Build & Preview**
    and copy the baseline report from
-   `out/render-graph/graphs/<name>/main/build/build-report.json`. [Create a saved graph and import it](../../development/render-graph-authoring.md#create-a-saved-graph-and-import-it)
+   `out/render-graph/graphs/<name>/main/build/build-report.json`. [Create a saved graph and import it](../../development/render-graph-packages.md#create-a-saved-graph-and-import-it)
 2. Start a **CPU** or **Both** recording. In `main_shaders/color.slang`, edit
    `MaterialMain` to change only `BaseColor.rgb` in the returned `SurfaceSample`.
    Preserve both `BaseColor.a` and the separate `Alpha` field to keep coverage
@@ -212,7 +212,7 @@ starter. [Unreal Engine 4 Rendering Part 1: Introduction, Engine Setup](https://
 3. Compare the two reports' `inventory.artifacts` by profile and stage. Check
    which stage keys changed and which were reused or read from cache. Use the
    trace for elapsed time to paint and the inventory for compile work. Restore
-   the shader and check that the original color returns. [Attribute shader variant costs](../../development/render-graph-authoring.md#attribute-shader-variant-costs)
+   the shader and check that the original color returns. [Attribute shader variant costs](../../development/render-graph-packages.md#attribute-shader-variant-costs)
 
 On Linux/Vulkan, follow the recorded **Default** and **ZPrepass** replays to see
 how the material draw and its depth attachment appear in a native capture.

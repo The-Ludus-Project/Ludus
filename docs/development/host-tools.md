@@ -23,7 +23,7 @@ CMake and recovery documentation.
 
 The installed CLI includes `render-graph new`, `render-graph validate` and
 `render-graph dump` for RG0 saved/imported graph contracts and serial plans.
-See [render graph authoring](render-graph-authoring.md) for explicit configurations,
+See [render graph authoring](render-graph-packages.md) for explicit configurations,
 camera output routes, the JSON format and validation limits. This offline stage
 does not compile shaders or execute GPU rendering.
 
@@ -43,7 +43,7 @@ Existing-project Editor setup, browser packaging and CI uploading: see
 [Editor-managed game releases](editor-game-releases.md).
 
 RG1 shader/schema packages use the same installed backend. See [build sources,
-pinned SDK helper and immutable publication](render-graph-authoring.md#build-explicit-shader-packages-rg1).
+pinned SDK helper and immutable publication](render-graph-packages.md#build-explicit-shader-packages-rg1).
 RG3 adds `render-graph cook-runtime`, `schema-diff` and `migrate`, and JSON
 failures carry an authored `location`. See [edit and reload graphs](render-graph-authoring.md#edit-and-reload-graphs-rg3).
 `render-graph ray-path-capture` compiles the editor-only diagnostic capture

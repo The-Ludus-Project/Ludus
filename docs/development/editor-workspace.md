@@ -2289,7 +2289,7 @@ until the editor observes setup readiness. **Await graph activation** covers
 the remaining admission and publication wait. Frame and paint tracks then
 record output production and delivery to Qt. These are CPU monotonic wall-clock
 intervals and may include time between callbacks. Use the device pipeline
-report for native creation and queue time by [recipe](render-graph-authoring.md#device-pipeline-preparation).
+report for native creation and queue time by [recipe](render-graph-packages.md#device-pipeline-preparation).
 
 On macOS, the editor's `[shader-edit-trace]` test exercises a warm reload and
 two overlapping replacements with native pipeline work paused. Set
@@ -3790,7 +3790,7 @@ field. In either case the value looks like this:
 
 - `mode` is `opaque` (the default without the field) or `masked`. A masked
   object is drawn only by the graph's authored `DefaultStaticMasked`
-  techniques, as described in [Masked coverage](render-graph-authoring.md#masked-coverage).
+  techniques, as described in [Masked coverage](render-graph-packages.md#masked-coverage).
   A graph without one shows the object in the diagnostic colour.
 - `values` maps uniform field names to a number, or to an array of one to four
   numbers for a `Float2` to `Float4` field. A name is a field ID, such as
@@ -5926,7 +5926,7 @@ The editor starts its own worker from the build tree, with a private socket that
 it removes on exit. Native editor builds with 3D preview include this worker
 automatically, including direct CMake builds and reconfiguration of older build
 caches where `LUDUS_BUILD_SHADER_WORKER` was off; see
-[Native shader worker](render-graph-authoring.md#native-shader-worker-and-live-development-builds).
+[Native shader worker](render-graph-packages.md#native-shader-worker-and-live-development-builds).
 On macOS this needs macOS 15. To use a worker you started yourself, set
 `LUDUS_SHADER_WORKER_SOCKET`, or set **Native shader worker** in **Tools → Options...
 → Render Graph**. Without a worker the overlay explains how to get one. Live shaders

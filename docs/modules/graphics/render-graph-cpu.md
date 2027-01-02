@@ -19,7 +19,7 @@ See [Run scene compute passes](#run-scene-compute-passes) for the lower-level sc
 ## Capture a configuration on the CPU
 
 Install the native SDK, the matching `ludus-tools` package, CMake 3.29 or newer, Ninja,
-a compatible C++23 toolchain and the [pinned Slang compiler](../../development/render-graph-authoring.md).
+a compatible C++23 toolchain and the [pinned Slang compiler](../../development/render-graph-packages.md#build-explicit-shader-packages-rg1).
 Set `SDK` to the install prefix and `SLANGC` to the compiler executable. The SDK provides
 `luslc`, shader helpers and a small C++ consumer under `lib/cmake/Ludus/render_graph/cpu_host`.
 No graphics adapter, display server or Editor is required.

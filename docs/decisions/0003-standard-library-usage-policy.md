@@ -276,7 +276,7 @@ is nonblocking, messages and buffers are bounded, and disconnected sockets
 suppress SIGPIPE. Browser builds return Unavailable without native IPC or Slang.
 Availability, interruption, malformed/disconnected peers and cancellation are
 covered by the native protocol tests. See the
-[native shader-worker contract](../development/render-graph-authoring.md#native-shader-worker-and-live-development-builds).
+[native shader-worker contract](../development/render-graph-packages.md#native-shader-worker-and-live-development-builds).
 
 The macOS first-person player registers its supervisor's stop signal with
 `sigaction` and `sigemptyset`. The signal handler only stores a stop flag in a

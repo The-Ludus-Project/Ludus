@@ -1316,7 +1316,7 @@ environment. Edit `main_shaders/resolve.lusl` to change the shading, or wire
 another pass to the library's color, visibility or depth output. Color is linear
 RGBA8Unorm and clamps at one. The template's producer draws single-sample opaque
 static triangles; to add masked coverage, see
-[Masked visibility producers](render-graph-authoring.md#masked-visibility-producers). The resolve uses the
+[Masked visibility producers](render-graph-packages.md#masked-visibility-producers). The resolve uses the
 native scene-compute profile and issues zero ray queries. Select this template
 explicitly for a new graph.
 

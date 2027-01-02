@@ -1077,7 +1077,7 @@ kill "$watcher" "$worker"
 ```
 
 On Linux use the Linux build tree and pass the pinned `--validator` to the
-watcher. On Windows use the [named pipe and DXC options](../development/render-graph-authoring.md#windows-worker).
+watcher. On Windows use the [named pipe and DXC options](../development/render-graph-packages.md#windows-worker).
 The browser and simulation-only `--headless` mode have no native reload loop.
 
 In the printed file, change `return value.Color;` to `return float4(0,1,0,1);`

@@ -506,7 +506,7 @@ selects `SV_VertexID` for DXIL. DXC is licensed under NCSA and MIT terms;
 [Windows runtime SDK](../development/project-sdk-workflow.md#windows-runtime-sdk)
 uses Slang and DXC as prerequisites for offline shader compilation. Games
 consume cooked DXIL at runtime. The separate
-[Windows shader-worker install](../development/render-graph-authoring.md#windows-worker)
+[Windows shader-worker install](../development/render-graph-packages.md#windows-worker)
 includes the two DLLs and their license texts for authoring and reload.
 
 ## DirectX 12 Agility runtime
@@ -935,7 +935,7 @@ with optional tooling absent.
   its pin, deploys it and Slang beside the worker, and adds their hashes to the
   worker identity. `--stop-with-parent` waits on the launching process, so a killed
   owner cannot leave a compile running. The
-  [Windows worker guide](../development/render-graph-authoring.md#windows-worker)
+  [Windows worker guide](../development/render-graph-packages.md#windows-worker)
   covers setup and limits. In the MSVC Ninja runtime lane,
   `ludus_shader_compiler_tests` covers DXIL compilation, include edits, and syntax
   and missing-entry diagnostics. `ludus_shader_worker_protocol` adds endpoint
@@ -1009,7 +1009,7 @@ with optional tooling absent.
   `DeferredSurfaceChartGBufferFragment` program joined it. The graph build now
   names each stage directory by its job index and target (`12-dxil`), so program
   IDs no longer lengthen staged paths, and reports a path at that limit with the repair
-  ([authoring guide](../development/render-graph-authoring.md#windows-worker)).
+  ([authoring guide](../development/render-graph-packages.md#windows-worker)).
   DXIL validation accepts layout entries a stage does not read, while every
   resource the stage reads must match its layout entry. Texture uploads may
   return `Pending`; the upscaling tests create the texture before copying

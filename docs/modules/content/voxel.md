@@ -215,7 +215,7 @@ vertices are never too small. A material without faces keeps an entry with no in
 `GetChanges` lists, for each mesh, the corners and indices that the last eight updates
 wrote, with a revision that grows when that mesh changes. The player passes them to the
 renderer as a mesh's
-[changed runs](../../development/render-graph-authoring.md#change-part-of-a-mesh), so
+[changed runs](../../development/render-graph-packages.md#change-part-of-a-mesh), so
 the next frame's cost follows the edited chunks too.
 
 The tests check the triangles against the cells face by face, and cast rays at

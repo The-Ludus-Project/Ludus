@@ -16,7 +16,7 @@
 /// the device. Timing is owner-thread wall time from the process monotonic clock;
 /// it is diagnostic and never enters pipeline, recipe or package identity.
 /// Compute pipelines are not counted. See
-/// docs/development/render-graph-authoring.md, "Device pipeline preparation".
+/// docs/development/render-graph-packages.md, "Device pipeline preparation".
 namespace ludus::graphics::rhi
 {
 /// Preparation history of one native raster pipeline on its device.

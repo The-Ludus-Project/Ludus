@@ -55,6 +55,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Browser editor](wiki/guides/browser-editor.md)
 - [Browser smoke packaging and itch.io upload](development/web-packaging.md)
 - [Build Profiling](development/build-profiling.md)
+- [Build render graph packages without the Editor](development/render-graph-packages.md)
 - [Build, run and debug](wiki/guides/build-and-debug.md)
 - [Building Ludus](development/building.md)
 - [Building the browser editor](development/browser-editor.md)

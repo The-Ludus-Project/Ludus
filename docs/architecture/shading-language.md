@@ -1937,7 +1937,7 @@ Slang sources left. Two build limits appeared with this port and are fixed in `l
 - A program whose pass the selected route skips had no Buffer record or named texture type, so one such LUSL program
   failed the whole cook. The build now reads both from the graph document.
 - Each LUSL source and its lowered Slang module both counted against the 4 MiB snapshot limit. Lowered modules now have
-  [their own limit](../development/render-graph-authoring.md#source-ownership-and-finite-choices).
+  [their own limit](../development/render-graph-packages.md#source-ownership-and-finite-choices).
 
 `graphs/Main` cooks for Metal and WGSL and repeats with 19/19 warm cache hits and an identical runtime package. The
 Slang and LUSL packages of each route were rendered twice on one physical Metal device (Apple M5, 128 × 128):

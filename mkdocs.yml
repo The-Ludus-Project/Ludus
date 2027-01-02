@@ -118,6 +118,7 @@ nav:
       - Trace scene optical connections: development/wave-optics-rendering.md
       - Polarimetric wave tracing: development/polarimetric-wave-tracing.md
       - Use diffraction templates and detectors: development/render-graph-diffraction-templates.md
+      - Build render graph packages without the Editor: development/render-graph-packages.md
       - Render graph authoring proposal: architecture/render-graph-authoring.md
       - Rendering contributor workflows: architecture/rendering-workflows.md
       - Composing rendering algorithms: architecture/rendering-algorithms.md

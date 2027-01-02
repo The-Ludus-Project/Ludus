@@ -1794,7 +1794,7 @@ fixed blend or depth state still requires a new native pipeline.
 
 Ludus can enumerate required recipes from the selected cooked configuration.
 Prewarm those recipes and retain the active graph through replacement. The
-[native reload pixel regression](../development/render-graph-authoring.md#benchmark-and-acceptance)
+[native reload pixel regression](../development/render-graph-packages.md#benchmark-and-acceptance)
 exercises drawing while replacement preparation is pending. The first drawable
 graph still depends on its own required pipelines. Defer a hybrid shader until a
 representative cold run attributes a first-draw or frame-time spike to a required
